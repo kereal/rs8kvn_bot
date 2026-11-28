@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { api } from '../lib/api.js'
   import { formatDate, formatTime, humanError } from '../lib/format.js'
+  import { createLatestGuard } from '../lib/latest.js'
 
   const STATUS = {
     pending_add: { label: 'Ожидает добавления', cls: 'badge-warn' },
@@ -24,7 +25,10 @@
   let limit = $state(50)
   let offset = $state(0)
 
+  const latest = createLatestGuard()
+
   async function load() {
+    const isCurrent = latest.begin()
     loading = true
     error = ''
     const params = new URLSearchParams()
@@ -34,13 +38,17 @@
 
     try {
       const data = await api.get(`/admin/api/sync-queue?${params}`)
+      if (!isCurrent()) return
       items = data.items || []
       total = data.total || 0
       updatedAt = new Date().toISOString()
     } catch (err) {
+      if (!isCurrent()) return
+      items = []
+      total = 0
       error = humanError(err)
     } finally {
-      loading = false
+      if (isCurrent()) loading = false
     }
   }
 

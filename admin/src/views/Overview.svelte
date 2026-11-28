@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { api } from '../lib/api.js'
   import { formatDate, formatMoney, formatTime, humanError } from '../lib/format.js'
+  import { createLatestGuard } from '../lib/latest.js'
   import GlobalSearch from '../lib/GlobalSearch.svelte'
 
   /** @type {import('../lib/types.js').Overview|null} */
@@ -16,6 +17,8 @@
   // Валюта агрегата выручки: '' — авто-выбор сервера (RUB при наличии,
   // иначе первая из доступных), иначе конкретный код из revenue.currencies.
   let revenueCurrency = $state('')
+  const latest = createLatestGuard()
+  const revenueLatest = createLatestGuard()
   // Выручка грузится отдельно и молча: сбой агрегата не должен гасить весь
   // экран «Состояние» — карточка показывает «—», остальное остаётся живым.
   let revenueError = $state(false)
@@ -34,15 +37,20 @@
   const PROVIDER_LABEL = { telegram_stars: 'Telegram Stars', platega: 'Platega' }
 
   async function load() {
+    const isCurrent = latest.begin()
     loading = true
     error = ''
     try {
-      data = await api.get('/admin/api/overview')
+      const next = await api.get('/admin/api/overview')
+      if (!isCurrent()) return
+      data = next
       updatedAt = new Date().toISOString()
     } catch (err) {
+      if (!isCurrent()) return
+      data = null
       error = humanError(err)
     } finally {
-      loading = false
+      if (isCurrent()) loading = false
     }
     loadRevenue()
     loadPayment()
@@ -69,12 +77,16 @@
   }
 
   async function loadRevenue() {
+    const isCurrent = revenueLatest.begin()
     revenueError = false
     try {
       const currencyQuery = revenueCurrency ? `&currency=${encodeURIComponent(revenueCurrency)}` : ''
-      revenue = await api.get(`/admin/api/revenue?days=${revenueDays}${currencyQuery}`)
+      const next = await api.get(`/admin/api/revenue?days=${revenueDays}${currencyQuery}`)
+      if (!isCurrent()) return
+      revenue = next
       revenueUpdatedAt = new Date().toISOString()
     } catch {
+      if (!isCurrent()) return
       revenue = null
       revenueError = true
     }

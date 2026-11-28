@@ -20,6 +20,7 @@ import (
 	"github.com/kereal/rs8kvn_bot/internal/database"
 	"github.com/kereal/rs8kvn_bot/internal/interfaces"
 	"github.com/kereal/rs8kvn_bot/internal/logger"
+	"github.com/kereal/rs8kvn_bot/internal/service"
 	"github.com/kereal/rs8kvn_bot/internal/testutil"
 	"github.com/kereal/rs8kvn_bot/internal/vpn"
 	"github.com/kereal/rs8kvn_bot/internal/xui"
@@ -70,6 +71,64 @@ func TestGetVersion(t *testing.T) {
 			t.Log("buildTime is empty (expected in test environment)")
 		}
 	})
+}
+
+// W2: production reloader (nodeRuntimeSync), а не тестовый дубль, обязан
+// применять создание, смену host/token и отключение ноды без рестарта.
+func TestNodeRuntimeSync_AppliesAdminMutation(t *testing.T) {
+	t.Parallel()
+
+	db, err := testutil.NewTestDatabaseService(t)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	opts := &runOptions{
+		xuiClientFn: func(host, apiToken string) (interfaces.XUIClient, error) {
+			return &xui.Client{}, nil
+		},
+		vpnClientFn: func(cfg vpn.Config) (vpn.Client, error) {
+			return &stubVPNClient{}, nil
+		},
+	}
+
+	runtime := service.NewNodeRuntime(nil, nil)
+	sync := nodeRuntimeSync{db: db, runtime: runtime, opts: opts}
+
+	ctx := context.Background()
+	node := &database.Node{
+		Name: "runtime-node", Type: database.NodeType3xUI, IsActive: true,
+		Host: "http://old", APIToken: "old-token", InboundIDs: `[1]`,
+		SubscriptionURL: "https://sub.example.com/s/",
+	}
+	require.NoError(t, db.CreateNodeAdmin(ctx, node))
+	require.NoError(t, sync.SyncNodeRuntime(ctx))
+
+	nodes, clients := runtime.Snapshot()
+	require.Len(t, nodes, 1)
+	assert.Equal(t, "http://old", nodes[0].Host)
+	assert.Contains(t, clients, node.ID)
+	assert.NotNil(t, clients[node.ID].Provision)
+
+	// Update: новый host/token виден без рестарта.
+	updated := *node
+	updated.Host = "http://new"
+	updated.APIToken = "new-token"
+	require.NoError(t, db.UpdateNodeAdmin(ctx, &updated))
+	require.NoError(t, sync.SyncNodeRuntime(ctx))
+
+	nodes, _ = runtime.Snapshot()
+	require.Len(t, nodes, 1)
+	assert.Equal(t, "http://new", nodes[0].Host)
+	assert.Equal(t, "new-token", nodes[0].APIToken)
+
+	// Disable: нода уходит из провижининга, не только из БД-флага.
+	updated.IsActive = false
+	require.NoError(t, db.UpdateNodeAdmin(ctx, &updated))
+	require.NoError(t, sync.SyncNodeRuntime(ctx))
+
+	nodes, clients = runtime.Snapshot()
+	assert.Empty(t, nodes)
+	assert.Empty(t, clients)
 }
 
 func TestBuildRuntimeNodeClients_FiltersInactiveAndInitializes3xUIOnly(t *testing.T) {

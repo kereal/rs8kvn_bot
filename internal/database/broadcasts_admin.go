@@ -239,16 +239,19 @@ func (s *Service) DeleteBroadcast(ctx context.Context, id uint) error {
 //   - failed и залипшие sending получатели → pending, LastError/Attempts
 //     сбрасываются, retry_at снимается; сообщение и аудитория не меняются;
 //   - повторный retry уже перепланированной рассылки (status=scheduled) —
-//     no-op успех: дублей доставки не появляется.
+//     no-op успех: applied=false, дублей доставки не появляется. Вызывающий
+//     не пишет audit: факта повторного планирования не было.
 //
 // Всё одной транзакцией: кампания и её JSON-снимок получателей меняются
 // вместе или не меняются вовсе.
-func (s *Service) ResetBroadcastRetry(ctx context.Context, id uint, now time.Time) error {
+func (s *Service) ResetBroadcastRetry(ctx context.Context, id uint, now time.Time) (bool, error) {
 	if id == 0 {
-		return fmt.Errorf("reset broadcast retry: %w", ErrBroadcastNotFound)
+		return false, fmt.Errorf("reset broadcast retry: %w", ErrBroadcastNotFound)
 	}
 
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	applied := false
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current Broadcast
 
 		err := tx.First(&current, id).Error
@@ -305,8 +308,15 @@ func (s *Service) ResetBroadcastRetry(ctx context.Context, id uint, now time.Tim
 			return fmt.Errorf("reset broadcast retry: %w", result.Error)
 		}
 
+		applied = true
+
 		return nil
 	})
+	if err != nil {
+		return false, err
+	}
+
+	return applied, nil
 }
 
 // countRunes — длина строки в символах (лимиты Telegram считаются символами,

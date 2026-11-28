@@ -185,10 +185,12 @@ api.put(path, body)      api.del(path)
   `TestAPI_RouteRegistry` и `TestAPI_RouteRegistryRequiresToken`
   (`admin/contract_test.go`); новый экран добавляет строку в
   `adminAPIRoutes` и тем самым получает обе проверки (регистрация + 401).
-- **Гонка фильтров.** Списковые экраны используют общий
-  `createLatestGuard()` (`admin/src/lib/latest.js`): ответ, пришедший позже
-  запроса с новыми фильтрами, не перезаписывает строки; при ошибке список
-  очищается, а не показывает данные прошлого фильтра.
+- **Гонка фильтров.** Все списковые экраны и выручка Overview используют
+  общий `createLatestGuard()` (`admin/src/lib/latest.js`): ответ, пришедший
+  позже запроса с новыми фильтрами, не перезаписывает строки; при ошибке
+  список очищается, а не показывает данные прошлого фильтра. Это покрывает
+  Orders, Subscriptions, AuditLog, Broadcasts, SyncQueue, Trials, Invites,
+  Nodes, Products, Plans и `GET /admin/api/revenue`.
 - **`Cache-Control: no-store`** на всех ответах `/admin/api/*` (ADR-0002 P6),
   проверяется `TestAPI_ResponsesAreNotCached`.
 - **Строгие булевы query-параметры.** `?uncertain=` принимает только `true`

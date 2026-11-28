@@ -3,13 +3,13 @@ package admin
 import (
 	"context"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/kereal/rs8kvn_bot/internal/config"
 	"github.com/kereal/rs8kvn_bot/internal/database"
+	"github.com/kereal/rs8kvn_bot/internal/sanitize"
 	"github.com/kereal/rs8kvn_bot/internal/xui"
 )
 
@@ -166,18 +166,12 @@ func pingNode(ctx context.Context, node *database.Node) (bool, int64, string) {
 	return true, latency, ""
 }
 
-// userInfoRe матчит userinfo в URL: «http://user:pass@host» → «http://***@host».
-var userInfoRe = regexp.MustCompile(`://[^/@\s]+@`)
-
 // sanitizeNodeHealthError убирает из текста ошибки секреты: токен панели и
 // credentials в URL хоста. Текст ошибки — свободная строка HTTP-клиента, её
-// нельзя отдавать как есть.
+// нельзя отдавать как есть. Само вычищение общее с live-карточкой ноды
+// (internal/sanitize), здесь добавляется только лимит длины для панели.
 func sanitizeNodeHealthError(message string, node *database.Node) string {
-	if token := strings.TrimSpace(node.APIToken); token != "" {
-		message = strings.ReplaceAll(message, token, "***")
-	}
-
-	message = userInfoRe.ReplaceAllString(message, "://***@")
+	message = sanitize.NodeError(message, node.APIToken)
 
 	runes := []rune(message)
 	if len(runes) > nodeHealthCheckErrorLimit {

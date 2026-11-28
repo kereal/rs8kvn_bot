@@ -383,8 +383,17 @@ func TestAPI_BroadcastsRetry(t *testing.T) {
 	rows := auditRowsByEvent(t, db, "broadcast_retried")
 	require.Len(t, rows, 1)
 
-	// Повтор не-failed — 409 stale.
+	// Повторный retry уже scheduled-рассылки — идемпотентный 200 без второго
+	// audit: дублей доставки и ложных событий быть не должно (W6).
 	rec = do(t, srv, http.MethodPost, fmt.Sprintf("/admin/api/broadcasts/%d/retry", b.ID), testToken, "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &detail))
+	assert.Equal(t, "scheduled", detail["status"])
+	assert.Len(t, auditRowsByEvent(t, db, "broadcast_retried"), 1)
+
+	// Завершённую рассылку повторять нельзя: 409 stale.
+	done := seedBroadcast(t, db, "Завершена", string(database.BroadcastStatusCompleted))
+	rec = do(t, srv, http.MethodPost, fmt.Sprintf("/admin/api/broadcasts/%d/retry", done.ID), testToken, "")
 	require.Equal(t, http.StatusConflict, rec.Code)
 	assert.Contains(t, rec.Body.String(), "stale")
 }

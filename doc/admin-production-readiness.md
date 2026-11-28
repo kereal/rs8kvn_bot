@@ -1,9 +1,9 @@
 # Задание: довести админ-панель до production
 
-- **Статус:** блокеры W1–W10 закрыты в ветке (отчёт — §10), PR намеренно не открыт по указанию владельца. Внешние гейты (CI на ветке, ручной smoke, ревью платёжных путей вторым человеком) остаются за владельцем — см. §10.4.
+- **Статус:** блокеры W1–W10 закрыты в ветке (отчёт — §10); повторная проверка §11 исправила найденные в отчёте дефекты (data race в тестах, контракт повторного retry, неполный guard списков). PR намеренно не открыт по указанию владельца. Внешние гейты (CI на ветке, ручной smoke, ревью платёжных путей вторым человеком) остаются за владельцем — см. §10.4 и §11.3.
 - **Ветка:** `feat/admin-panel-svelte` (HEAD аудита: `51c8086`, база: `300b564`)
 - **Дата аудита:** 2026-11-28
-- **Результат аудита:** 6 направлений ревью + ручной прогон всех экранов в Chromium. Функциональный слой полный и аккуратный, но ветка **не готова к продакшну**: есть money-critical, lifecycle-critical и release-критические проблемы.
+- **Результат аудита (исторический, до W1–W10):** 6 направлений ревью + ручной прогон всех экранов в Chromium. На момент аудита функциональный слой был полным, но ветка **не готова к продакшну**: money-critical, lifecycle-critical и release-критические проблемы.
 
 ## 1. Цель
 
@@ -28,11 +28,11 @@
 
 ## 4. Definition of Done (общий порог)
 
-- [ ] Все блокеры (P1) из §5 закрыты, по каждой — тест, воспроизводящий баг до фикса и доказывающий его отсутствие после.
-- [ ] `make check`, `go test -race ./...`, `golangci-lint run ./...`, `cd admin && npm run check`, `npm run build` (свежий коммиченный `dist/`) — зелёные.
+- [x] Все блокеры (P1) из §5 закрыты, по каждой — тест, воспроизводящий баг до фикса и доказывающий его отсутствие после (повторная проверка и regression-тесты — §11).
+- [x] `make check`, `go test -race ./...`, `golangci-lint run ./...`, `cd admin && npm run check`, `npm run build` (свежий коммиченный `dist/`) — зелёные (прогон §11.2).
 - [ ] Открыт PR в `dev`, CI полностью зелёный, включая job «Admin Bundle Is Fresh».
 - [ ] Ручной smoke на собранной панели: все 11 экранов, CRUD плана/ноды, предпросмотр и отправка рассылки, отзыв/продление/сброс подписки, фильтры и пагинация, светлая/тёмная тема, мобильная ширина.
-- [ ] Спецификации из §7 синхронизированы с фактическим поведением.
+- [x] Спецификации из §7 синхронизированы с фактическим поведением.
 
 ## 5. Работы по блокерам
 
@@ -291,12 +291,12 @@ Acceptance:
 
 | # | Что сделано | Где | Регрессия |
 |---|---|---|---|
-| W1 | gross считается по `paid_at IS NOT NULL` (а не по `status='paid'`), refund — только из `audit_log` с корректными `amount_cents`/валютой | `internal/database/orders_admin.go` | `TestGetRevenueStats_RefundedOrderStaysInGross`, `TestGetRevenueStats_RefundBelongsToItsOwnPeriod`, `TestGetRevenueStats_RefundWithoutAmountIsIgnored` |
+| W1 | gross считается по `paid_at IS NOT NULL` (а не по `status='paid'`), refund — только из `audit_log` с корректными `amount_cents`/валютой | `internal/database/orders_admin.go` | `TestGetRevenueStats_RefundedOrderStaysInGross`, `TestGetRevenueStats_RefundBelongsToItsOwnPeriod`, `TestGetRevenueStats_IgnoresBrokenRefundDetails`, `TestGetRevenueStats_RefundConstructorsFeedAggregate` (§11) |
 | W2 | `service.NodeRuntime` — атомарный реестр нод/клиентов; панель применяет create/update/delete без рестарта | `internal/service/nodes_runtime.go`, `admin/nodes.go`, `cmd/bot/main.go` | `TestNodesAPI_UpdateAppliesRuntimeWithoutRestart`, `TestNodesAPI_DeleteAppliesRuntime`, `nodes_runtime_test.go` |
 | W3 | после `PUT /plans/{id}/nodes` панель сама запускает DB-setup reconcile (pending_add/pending_remove), внешняя отдача — best-effort воркером | `internal/service/plan_nodes_reconcile.go`, `internal/database/subscriptions.go` (`ListActiveSubscriptionIDsByPlan`) | `TestNodesAPI_PutPlanNodesReconcilesSubscriptions`, `plan_nodes_reconcile_test.go` |
 | W4 | имя плана нормализуется один раз, длина — в рунах (`maxPlanNameLen = 50`), `free`/`trial` защищены и после trim; реестр валют `RUB/USD/EUR/XTR` | `internal/database/plans_admin.go`, `products_admin.go` | `plans_admin_test.go`, `products_test.go` |
 | W5 | отзыв — атомарный CAS по статусу; оплата не реактивирует revoked/canceled; привязки уходят в `pending_remove` одним bulk UPDATE | `internal/database/subscriptions.go`, `subscription_nodes.go`, `orders.go`, `internal/service/subscription.go` | `subscription_revoke_cas_test.go` (включая SQLite-триггер на атомарность), `TestSyncPendingNodes_FinishesRevokedDeprovision` |
-| W6 | retry рассылки переоткрывает `failed`/залипшие `sending` в `pending` в одной транзакции, повторный retry — no-op `200` | `internal/database/broadcasts_admin.go` | `TestBroadcastAdmin_ResetRetryReopensFailedRecipients` |
+| W6 | retry рассылки переоткрывает `failed`/залипшие `sending` в `pending` в одной транзакции; повторный retry — `200` no-op без второго audit (исправлено в §11) | `internal/database/broadcasts_admin.go`, `admin/broadcasts.go` | `TestBroadcastAdmin_ResetRetryReopensFailedRecipients`, `TestAPI_BroadcastsRetry` |
 | W7 | единый реестр валют, `formatMoney` не бросает, `humanError` без сырого `message`, общий guard последнего запроса, адаптив ≤768/≤375 px | `admin/src/lib/format.js`, `admin/src/lib/latest.js`, вью, `app.css` | `admin/tests/format.test.js` (7), `TestPanelReadsEveryJSONKey` |
 | W8 | `no-store`, санитизация ошибок health/live, строгий `?uncertain=`, отказ JSON-хвоста, `canceled=false` → 409 без аудита, ложный 409 → 500, `WriteTimeout` 5 мин | `admin/server.go`, `nodes.go`, `orders.go`, `subscriptions.go`, `broadcasts.go` | `contract_test.go`, `nodes_test.go`, `subscriptions`/`broadcasts` HTTP-тесты |
 | W9 | `build-and-push`/`release` зависят от `admin-bundle`, freshness проверяет untracked, bind панели нефатален, runbook отката 042 | `.github/workflows/docker.yml`, `cmd/bot/lifecycle.go`, `doc/operations.md` | `TestStartAdminServer_BindFailureReturnsError`, `migration_test.go` (up→down 042 → версия 41) |
@@ -323,7 +323,7 @@ P2 из §6 закрыты вместе с W7–W8: `LIKE`-экранирова�
 ### 10.3. Прогон проверок
 
 - `go test ./...` — зелёный (включая `tests/e2e`).
-- `go test -race ./internal/service ./internal/database ./admin` — зелёный.
+- `go test -race ./internal/service ./internal/database ./admin` — зелёный после исправления тестовой гонки в §11.
 - `golangci-lint run ./...` — 0 issues.
 - `cd admin && npm run check` — 0 ошибок; `npm test` — 7 pass; `npm run build` — свежий `admin/dist` в коммите.
 
@@ -333,3 +333,41 @@ P2 из §6 закрыты вместе с W7–W8: `LIKE`-экранирова�
 - **Ручной smoke в браузере** (11 экранов, темы, мобильная ширина) не прогонялся в этом заходе: правки UI (адаптив, формы, `latest`-guard) проверены сборкой и `svelte-check`, но глазами не смотрелись.
 - **Код-ревью платёжных путей вторым человеком** не выполнено: в проекте один разработчик. Изменения в платёжной семантике минимальны и покрыты тестами — `ConfirmOrderPaidCAS` получил запрет реактивации `revoked`/`canceled`, gross/refund читают `paid_at`/`audit_log` только на чтение.
 - **Расписание рассылки `planned_at = now+2s`** в e2e заменено на `now`: воркер тикает раз в 15 c, тест на расписание стоил бы 17 секунд без новой информации — due-выборка покрыта юнит-тестами.
+
+## 11. Повторная проверка и доработка (2026-11-28)
+
+Проверка §10 по исходникам и прогонам выявила три расхождения с заявленным результатом: красный `go test -race ./admin`, неверный контракт повторного retry и неполный guard списков. Все три исправлены; ниже — что именно изменилось.
+
+### 11.1. Исправлено
+
+1. **Data race в тестах `admin`.** `TestAPI_RouteRegistryRequiresToken` запускал параллельные подтесты, которые делили один `Server`, а `resetAuthLimiter` заменял `srv.authLimiter` без синхронизации. Добавлен `unlimitedAuthBudget(srv)` (`admin/server_test.go`): бюджет снимается один раз до старта подтестов, общий `Server` дальше только читается, подтесты снова параллельны. `go test -race ./admin` и `go test -race ./...` зелёные.
+2. **W6: повторный retry.** `ResetBroadcastRetry` теперь возвращает `(applied bool, err error)` (`internal/database/broadcasts_admin.go`). `scheduled` — no-op с `applied=false`; хендлер (`admin/broadcasts.go`) допускает `failed|scheduled`, на `applied=false` отвечает `200` без второго `broadcast_retried`. Повторный HTTP-retry больше не даёт `409` и не пишет ложный аудит; `completed` по-прежнему `409 stale`.
+3. **W7: guard последнего запроса.** `createLatestGuard()` теперь используется не только в Orders/Subscriptions/AuditLog, но и в Overview (сводка + выручка отдельными guard'ами), Broadcasts, SyncQueue, Trials (список и статистика), Invites, Nodes, Products, Plans. При ошибке список очищается, а не показывает строки прошлого фильтра. Выручка Overview защищена от гонки при быстрой смене периода/валюты.
+4. **W2: тест production-пути.** Добавлен `TestNodeRuntimeSync_AppliesAdminMutation` (`cmd/bot/main_test.go`): реальный `nodeRuntimeSync` применяет создание, смену host/token и отключение ноды через `NodeRuntime` без рестарта. Прежний admin-тест использовал тестовый дубль reloader'а и не ловил регрессию wiring.
+5. **Общая санитизация ошибок нод.** Правила вынесены в `internal/sanitize/node.go` (`sanitize.NodeError`), используются и в `admin/node_health.go`, и в `internal/service/node_live.go`; панель поверх общего вычищения только обрезает длину. Дублирование `userInfoRe`/`userInfoInURLErrRe` устранено.
+6. **W1: regression на реальные конструкторы.** Добавлен `TestGetRevenueStats_RefundConstructorsFeedAggregate` (`internal/database/orders_admin_test.go`): агрегат читает `details` от `AuditPaymentRefunded` и `AuditChargebackReceived`, а не только вручную собранные поля. Ловит дрейф `amount_cents`/`currency`.
+
+Спецификации `00-common.md` (guard) и `06-broadcasts.md` (повторный retry = `200` no-op) уже описывали целевое поведение — код приведён к ним, новых расхождений нет.
+
+### 11.2. Прогон проверок
+
+- `go test ./...` — зелёный (включая `tests/e2e`).
+- `go test -race ./...` — зелёный (ранее падал на гонке `admin`).
+- `golangci-lint run ./...` — 0 issues.
+- `gofmt -l` / `go vet ./...` — чисто.
+- `cd admin && npm test` — 7 pass; `npm run check` — 0 ошибок/warnings.
+- `cd admin && npm run build` — `admin/dist` пересобран; `git status --porcelain -- admin/dist` не показывает расхождений.
+- `make check` — зелёный (gofmt, vet, svelte-check, `go test ./...`).
+
+### 11.3. Остаточные ограничения
+
+- **PR/CI не запускались** — по указанию владельца; внешний гейт остаётся открытым. CI-джоб уже содержит `go test -race ./...`, поэтому локальный зелёный race-прогон — необходимое, но не достаточное условие.
+- **Ручной smoke в браузере** по-прежнему не пройден: правки UI проверены `svelte-check`, сборкой и юнит-тестом guard'а, но глазами экраны не смотрелись.
+- **Ревью платёжных путей вторым человеком** не выполнено: в проекте один разработчик. Семантика `ConfirmOrderPaidCAS` и чтение `paid_at`/`audit_log` покрыты тестами.
+- **W8:** `WriteTimeout = 5 min` — глобальный компромисс. Деактивация ограничена 25 немедленными sync на прогон, но при многоплановых подписках и медленных нодах худший случай всё ещё может превысить бюджет; надёжнее вынести операцию в фоновую с опросом статуса.
+- **W3:** reconcile активных подписок плана последовательный; при большом плане запрос может упереться в таймаут уже после коммита набора нод. DB-фаза идемпотентна, повтор безопасен, но ручной retry оператора пока обязателен.
+- **W2:** reload после мутации пересобирает снимок целиком; ошибка одной ноды оставляет старый снимок до следующей мутации/рестарта (залогировано).
+
+### 11.4. Вердикт
+
+Кодовая часть production-готовности закрыта: W1–W10 реализованы, найденные проверкой дефекты исправлены, regression-тесты добавлены, локальные гейты зелёные. Формальный вердикт по §4 — **NOT READY до внешних гейтов**: PR/CI, ручной smoke и второе ревью платёжных путей остаются за владельцем.

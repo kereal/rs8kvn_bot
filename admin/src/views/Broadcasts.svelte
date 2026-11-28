@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte'
   import { api } from '../lib/api.js'
   import { formatDate, formatTime, humanError } from '../lib/format.js'
+  import { createLatestGuard } from '../lib/latest.js'
   import Modal from '../lib/Modal.svelte'
 
   // Словарь статусов — локальная константа вью (см. ТЗ 00-common.md).
@@ -85,20 +86,27 @@
     }
   }
 
+  const latest = createLatestGuard()
+
   async function load() {
+    const isCurrent = latest.begin()
     loading = true
     error = ''
     try {
       const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
       if (statusFilter) params.set('status', statusFilter)
       const data = await api.get(`/admin/api/broadcasts?${params.toString()}`)
+      if (!isCurrent()) return
       items = data.items || []
       total = data.total || 0
       updatedAt = new Date().toISOString()
     } catch (err) {
+      if (!isCurrent()) return
+      items = []
+      total = 0
       error = humanError(err)
     } finally {
-      loading = false
+      if (isCurrent()) loading = false
     }
   }
 

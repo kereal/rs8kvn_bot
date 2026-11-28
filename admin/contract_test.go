@@ -527,13 +527,14 @@ func TestAPI_RouteRegistryRequiresToken(t *testing.T) {
 	t.Parallel()
 
 	srv, _ := newTestServer(t)
+	// Проверяем guard маршрута, а не бюджет rate-limiter'а. Бюджет снимается
+	// один раз ДО параллельных подтестов: общий Server только читается, а сам
+	// failedAuthLimiter потокобезопасен.
+	unlimitedAuthBudget(srv)
 
 	for _, route := range adminAPIRoutes {
 		t.Run(route, func(t *testing.T) {
 			t.Parallel()
-
-			// Проверяем guard маршрута, а не бюджет rate-limiter'а.
-			resetAuthLimiter(srv)
 
 			method, path, _ := strings.Cut(route, " ")
 			rec := do(t, srv, method, path, "", "{}")

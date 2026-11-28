@@ -57,6 +57,14 @@ func resetAuthLimiter(srv *Server) {
 	srv.authLimiter = newFailedAuthLimiter(failedAuthBurst, failedAuthRefill, failedAuthPruneAt)
 }
 
+// unlimitedAuthBudget снимает лимит подборов на время теста, который проверяет
+// guard маршрутов, а не бюджет rate-limiter'а. Вызывать до старта параллельных
+// подтестов: указатель authLimiter после этого только читается, а сам лимитер
+// потокобезопасен.
+func unlimitedAuthBudget(srv *Server) {
+	srv.authLimiter = newFailedAuthLimiter(1_000_000, 0, 0)
+}
+
 func do(t *testing.T, srv *Server, method, path, token, body string) *httptest.ResponseRecorder {
 	t.Helper()
 

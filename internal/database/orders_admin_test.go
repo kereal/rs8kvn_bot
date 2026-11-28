@@ -727,6 +727,56 @@ func TestGetRevenueStats_IgnoresBrokenRefundDetails(t *testing.T) {
 	assert.Equal(t, int64(0), stats.Totals.RefundCount)
 }
 
+// W1: агрегат обязан понимать details, которые пишут реальные конструкторы
+// AuditPaymentRefunded/AuditChargebackReceived, а не только вручную
+// собранные поля в тестах. Ловит дрейф имён amount_cents/currency.
+func TestGetRevenueStats_RefundConstructorsFeedAggregate(t *testing.T) {
+	t.Parallel()
+
+	svc := newTestService(t)
+	ctx := context.Background()
+	product, sub := seedRevenueBase(t, svc)
+
+	today := revenueNow.Truncate(24 * time.Hour)
+	paidAt := today.Add(8 * time.Hour)
+
+	rubOrder := &Order{
+		SubscriptionID: sub.ID, ProductID: product.ID, Status: OrderStatusCanceled,
+		AmountCents: 7500, Currency: "RUB", PaidAt: &paidAt,
+		PaymentProvider: "platega", ProviderPaymentID: "ctor-refund",
+	}
+	require.NoError(t, svc.db.Create(rubOrder).Error)
+
+	refund := AuditPaymentRefunded(rubOrder, sub, true)
+	refund.CreatedAt = today.Add(9 * time.Hour)
+	require.NoError(t, svc.InsertAuditLog(ctx, refund))
+
+	xtrOrder := &Order{
+		SubscriptionID: sub.ID, ProductID: product.ID, Status: OrderStatusCanceled,
+		AmountCents: 300, Currency: "XTR", PaidAt: &paidAt,
+		PaymentProvider: "telegram_stars", ProviderPaymentID: "ctor-chargeback",
+	}
+	require.NoError(t, svc.db.Create(xtrOrder).Error)
+
+	chargeback := AuditChargebackReceived(xtrOrder, sub, false)
+	chargeback.CreatedAt = today.Add(10 * time.Hour)
+	require.NoError(t, svc.InsertAuditLog(ctx, chargeback))
+
+	stats, err := svc.GetRevenueStats(ctx, 2, "RUB", revenueNow)
+	require.NoError(t, err)
+	assert.Equal(t, int64(7500), stats.Totals.RevenueCents)
+	assert.Equal(t, int64(7500), stats.Totals.RefundedCents)
+	assert.Equal(t, int64(0), stats.Totals.NetRevenueCents)
+	assert.Equal(t, int64(1), stats.Totals.RefundCount)
+	assert.Equal(t, int64(0), stats.Totals.ChargebackCount)
+
+	stats, err = svc.GetRevenueStats(ctx, 2, "XTR", revenueNow)
+	require.NoError(t, err)
+	assert.Equal(t, int64(300), stats.Totals.RevenueCents)
+	assert.Equal(t, int64(300), stats.Totals.RefundedCents)
+	assert.Equal(t, int64(1), stats.Totals.ChargebackCount)
+}
+
 // История возвратов заказа: только события этого заказа и в хронологии.
 func TestListOrderRefunds_OrderScopedChronological(t *testing.T) {
 	t.Parallel()

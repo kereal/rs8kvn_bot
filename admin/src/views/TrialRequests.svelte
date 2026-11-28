@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { api } from '../lib/api.js'
   import { formatDate, formatTime, humanError } from '../lib/format.js'
+  import { createLatestGuard } from '../lib/latest.js'
 
   // Типы появятся в types.js у интегратора (typedef TrialRequestsResponse);
   // локальная форма — чтобы svelte-check не падал до объединения веток.
@@ -21,8 +22,11 @@
 
   let limit = $state(50)
   let offset = $state(0)
+  const latest = createLatestGuard()
+  const statsLatest = createLatestGuard()
 
   async function load() {
+    const isCurrent = latest.begin()
     loading = true
     error = ''
     try {
@@ -31,21 +35,29 @@
       query.set('offset', String(offset))
 
       const data = await api.get(`/admin/api/trials?${query.toString()}`)
+      if (!isCurrent()) return
       items = data.items || []
       total = data.total || 0
       updatedAt = new Date().toISOString()
     } catch (err) {
+      if (!isCurrent()) return
+      items = []
+      total = 0
       error = humanError(err)
     } finally {
-      loading = false
+      if (isCurrent()) loading = false
     }
   }
 
   async function loadStats() {
+    const isCurrent = statsLatest.begin()
     statsError = false
     try {
-      stats = await api.get('/admin/api/trials/stats')
+      const next = await api.get('/admin/api/trials/stats')
+      if (!isCurrent()) return
+      stats = next
     } catch {
+      if (!isCurrent()) return
       // Карточка покажет «—», остальное остаётся живым.
       stats = null
       statsError = true

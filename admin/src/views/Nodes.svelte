@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { api } from '../lib/api.js'
   import { formatDate, formatTime, humanError } from '../lib/format.js'
+  import { createLatestGuard } from '../lib/latest.js'
   import Modal from '../lib/Modal.svelte'
 
   const NODE_TYPES = [
@@ -53,18 +54,25 @@
     return { id: 0, name: '', type: '3x-ui', host: '', subscription_url: '', inbounds: '', api_token: '', is_active: true }
   }
 
+  const latest = createLatestGuard()
+
   async function load() {
+    const isCurrent = latest.begin()
     loading = true
     error = ''
     try {
       const data = await api.get('/admin/api/nodes')
+      if (!isCurrent()) return
       items = data.items || []
       health = {}
       updatedAt = new Date().toISOString()
     } catch (err) {
+      if (!isCurrent()) return
+      items = []
+      health = {}
       error = humanError(err)
     } finally {
-      loading = false
+      if (isCurrent()) loading = false
     }
   }
 

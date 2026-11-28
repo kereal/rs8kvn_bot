@@ -169,7 +169,9 @@ func TestBroadcastAdmin_ResetRetry(t *testing.T) {
 	require.NoError(t, svc.CreateBroadcast(ctx, failed))
 
 	now := time.Now().UTC()
-	require.NoError(t, svc.ResetBroadcastRetry(ctx, failed.ID, now))
+	applied, err := svc.ResetBroadcastRetry(ctx, failed.ID, now)
+	require.NoError(t, err)
+	require.True(t, applied)
 
 	updated, err := svc.GetBroadcast(ctx, failed.ID)
 	require.NoError(t, err)
@@ -178,14 +180,18 @@ func TestBroadcastAdmin_ResetRetry(t *testing.T) {
 	assert.Equal(t, "infrastructure failure", updated.LastError, "last_error must survive the retry")
 	assert.Equal(t, 3, updated.RetryCount)
 
-	// Повторный retry уже перепланованной рассылки — no-op успех.
-	require.NoError(t, svc.ResetBroadcastRetry(ctx, failed.ID, now))
+	// Повторный retry уже перепланованной рассылки — no-op успех без
+	// повторного применения: вызывающий не должен писать audit.
+	applied, err = svc.ResetBroadcastRetry(ctx, failed.ID, now)
+	require.NoError(t, err)
+	require.False(t, applied, "repeat retry must be an idempotent no-op")
 
-	// Повтор допустим только для failed.
+	// Повтор допустим только для failed/scheduled.
 	done := &Broadcast{Name: "Готова", MessageText: "Т", Status: string(BroadcastStatusCompleted)}
 	require.NoError(t, svc.CreateBroadcast(ctx, done))
-	err = svc.ResetBroadcastRetry(ctx, done.ID, now)
+	applied, err = svc.ResetBroadcastRetry(ctx, done.ID, now)
 	require.ErrorIs(t, err, ErrBroadcastLocked)
+	require.False(t, applied)
 }
 
 // W6: retry сбрасывает failed-получателей в pending — иначе ClaimBroadcastRecipients
@@ -209,7 +215,9 @@ func TestBroadcastAdmin_ResetRetryReopensFailedRecipients(t *testing.T) {
 	require.NoError(t, svc.CreateBroadcast(ctx, failed))
 
 	now := time.Now().UTC()
-	require.NoError(t, svc.ResetBroadcastRetry(ctx, failed.ID, now))
+	applied, err := svc.ResetBroadcastRetry(ctx, failed.ID, now)
+	require.NoError(t, err)
+	require.True(t, applied)
 
 	updated, err := svc.GetBroadcast(ctx, failed.ID)
 	require.NoError(t, err)
@@ -233,7 +241,9 @@ func TestBroadcastAdmin_ResetRetryReopensFailedRecipients(t *testing.T) {
 	assert.Equal(t, 0, byID[2].Attempts)
 
 	// Повторный retry идемпотентен: статусы не разъезжаются и дублей нет.
-	require.NoError(t, svc.ResetBroadcastRetry(ctx, failed.ID, now))
+	applied, err = svc.ResetBroadcastRetry(ctx, failed.ID, now)
+	require.NoError(t, err)
+	require.False(t, applied)
 
 	again, err := svc.GetBroadcast(ctx, failed.ID)
 	require.NoError(t, err)

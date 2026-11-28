@@ -2,13 +2,12 @@ package service
 
 import (
 	"context"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/kereal/rs8kvn_bot/internal/config"
 	"github.com/kereal/rs8kvn_bot/internal/database"
 	"github.com/kereal/rs8kvn_bot/internal/logger"
+	"github.com/kereal/rs8kvn_bot/internal/sanitize"
 
 	"go.uber.org/zap"
 )
@@ -38,17 +37,12 @@ type NodeLiveInfo struct {
 // sanitizeNodeLiveError убирает из текста ошибки токен панели и userinfo в URL
 // (те же правила, что у ручного health-check в admin/node_health.go).
 func sanitizeNodeLiveError(message string, node *database.Node) string {
-	if node != nil {
-		if token := strings.TrimSpace(node.APIToken); token != "" {
-			message = strings.ReplaceAll(message, token, "***")
-		}
+	if node == nil {
+		return sanitize.NodeError(message, "")
 	}
 
-	return userInfoInURLErrRe.ReplaceAllString(message, "://***@")
+	return sanitize.NodeError(message, node.APIToken)
 }
-
-// userInfoInURLErrRe матчит userinfo в URL: «http://user:pass@host» → «://***@host».
-var userInfoInURLErrRe = regexp.MustCompile(`://[^/@\s]+@`)
 
 // GetNodeLive собирает живые данные ноды: пинг панели и трафик всех клиентов,
 // чья подписка активна на этой ноде (subscription_nodes, status='active').

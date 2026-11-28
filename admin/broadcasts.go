@@ -31,7 +31,7 @@ type BroadcastStore interface {
 	UpdateBroadcastDraft(ctx context.Context, b *database.Broadcast) error
 	CancelBroadcast(ctx context.Context, id uint, now time.Time) (bool, error)
 	DeleteBroadcast(ctx context.Context, id uint) error
-	ResetBroadcastRetry(ctx context.Context, id uint, now time.Time) error
+	ResetBroadcastRetry(ctx context.Context, id uint, now time.Time) (bool, error)
 	InsertAuditLog(ctx context.Context, e *database.AuditLog) error
 }
 
@@ -430,13 +430,25 @@ func (s *Server) handleRetryBroadcast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, ok := s.broadcastForAction(w, r, id, "stale", database.BroadcastStatusFailed); !ok {
+	// scheduled допускается ради идемпотентного повтора: после первого retry
+	// кампания уже scheduled, и повторный HTTP-запрос обязан вернуть 200, а не
+	// 409. "Только failed" (W6) применяется к первому запуску и проверяется
+	// внутри ResetBroadcastRetry для всех прочих статусов.
+	if _, ok := s.broadcastForAction(w, r, id, "stale",
+		database.BroadcastStatusFailed, database.BroadcastStatusScheduled); !ok {
 		return
 	}
 
-	err := s.broadcasts.ResetBroadcastRetry(r.Context(), id, time.Now().UTC())
+	applied, err := s.broadcasts.ResetBroadcastRetry(r.Context(), id, time.Now().UTC())
 	if err != nil {
 		s.writeBroadcastStoreError(w, "retry broadcast", err)
+
+		return
+	}
+
+	if !applied {
+		// Уже перепланована: повторный retry — no-op 200 без второго audit.
+		s.writeBroadcastAfter(r.Context(), w, id)
 
 		return
 	}

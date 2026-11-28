@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { api } from '../lib/api.js'
   import { KNOWN_CURRENCIES, formatDays, formatMoney, formatTime, fromMinorUnits, humanError, toMinorUnits } from '../lib/format.js'
+  import { createLatestGuard } from '../lib/latest.js'
   import Modal from '../lib/Modal.svelte'
 
   /** @type {import('../lib/types.js').Product[]} */
@@ -42,7 +43,10 @@
     }
   }
 
+  const latest = createLatestGuard()
+
   async function load() {
+    const isCurrent = latest.begin()
     loading = true
     error = ''
     try {
@@ -50,13 +54,17 @@
         api.get('/admin/api/products'),
         api.get('/admin/api/plans')
       ])
+      if (!isCurrent()) return
       items = products.items || []
       plans = planList.items || []
       updatedAt = new Date().toISOString()
     } catch (err) {
+      if (!isCurrent()) return
+      items = []
+      plans = []
       error = humanError(err)
     } finally {
-      loading = false
+      if (isCurrent()) loading = false
     }
   }
 
