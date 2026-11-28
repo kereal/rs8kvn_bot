@@ -294,6 +294,37 @@ func TestListOrderOverviews_SortAmountAsc(t *testing.T) {
 	}
 }
 
+// Поиск по provider_payment_id экранирует %/_/\\: шаблон «abc%def» не должен
+// возвращать «abcXdef», иначе ручной поиск по платежу находил чужие заказы.
+func TestListOrderOverviews_SearchEscapesLikeWildcards(t *testing.T) {
+	t.Parallel()
+
+	svc := newTestService(t)
+	ctx := context.Background()
+	product, sub := seedRevenueBase(t, svc)
+
+	for _, paymentID := range []string{"abc%def", "abcXdef", "abc_def", "abcZdef"} {
+		require.NoError(t, svc.db.Create(&Order{
+			SubscriptionID: sub.ID, ProductID: product.ID, Status: OrderStatusPending,
+			AmountCents: 1000, Currency: "RUB", ProviderPaymentID: paymentID,
+		}).Error)
+	}
+
+	for _, tc := range []struct {
+		query string
+		want  string
+	}{
+		{"abc%def", "abc%def"},
+		{"abc_def", "abc_def"},
+	} {
+		items, total, err := svc.ListOrderOverviews(ctx, OrderAdminFilter{Query: tc.query, Limit: 50})
+		require.NoError(t, err)
+		require.Equal(t, int64(1), total, "query %q", tc.query)
+		require.Len(t, items, 1)
+		assert.Equal(t, tc.want, items[0].ProviderPaymentID)
+	}
+}
+
 func TestGetOrderOverview_NotFound(t *testing.T) {
 	t.Parallel()
 
@@ -734,6 +765,130 @@ func TestListOrderRefunds_OrderScopedChronological(t *testing.T) {
 	refunds, err = svc.ListOrderRefunds(ctx, other.ID)
 	require.NoError(t, err)
 	require.Len(t, refunds, 1)
+}
+
+// Возвращённый заказ остаётся оплатой: возврат и чарджбэк переводят status в
+// canceled, но paid_at сохраняется, поэтому gross обязан опираться на факт
+// оплаты, а не на текущий статус. Иначе пара «оплата 100 + возврат 100»
+// показывалась как gross=0, refund=100, net=-100.
+func TestGetRevenueStats_RefundedOrderStaysInGross(t *testing.T) {
+	t.Parallel()
+
+	svc := newTestService(t)
+	ctx := context.Background()
+	product, sub := seedRevenueBase(t, svc)
+
+	today := revenueNow.Truncate(24 * time.Hour)
+	paidAt := today.Add(8 * time.Hour)
+
+	// Случай 1: оплата и возврат в одном периоде, заказ уже canceled.
+	order := &Order{
+		SubscriptionID: sub.ID, ProductID: product.ID, Status: OrderStatusCanceled,
+		AmountCents: 10000, Currency: "RUB", PaidAt: &paidAt,
+	}
+	require.NoError(t, svc.db.Create(order).Error)
+	seedRefundEvent(t, svc, AuditEventPaymentRefunded, order, sub, 10000, "RUB", true, today.Add(9*time.Hour))
+
+	// Случай 4: чарджбэк по оплате того же периода.
+	chargebackOrder := &Order{
+		SubscriptionID: sub.ID, ProductID: product.ID, Status: OrderStatusCanceled,
+		AmountCents: 3000, Currency: "RUB", PaidAt: &paidAt,
+	}
+	require.NoError(t, svc.db.Create(chargebackOrder).Error)
+	seedRefundEvent(t, svc, AuditEventChargebackReceived, chargebackOrder, sub, 3000, "RUB", false, today.Add(10*time.Hour))
+
+	// Случай 5: вторая валюта не смешивается с RUB.
+	xtrOrder := &Order{
+		SubscriptionID: sub.ID, ProductID: product.ID, Status: OrderStatusCanceled,
+		AmountCents: 250, Currency: "XTR", PaidAt: &paidAt,
+	}
+	require.NoError(t, svc.db.Create(xtrOrder).Error)
+	seedRefundEvent(t, svc, AuditEventPaymentRefunded, xtrOrder, sub, 250, "XTR", false, today.Add(11*time.Hour))
+
+	stats, err := svc.GetRevenueStats(ctx, 2, "RUB", revenueNow)
+	require.NoError(t, err)
+	assert.Equal(t, int64(13000), stats.Totals.RevenueCents, "gross includes refunded and charged-back payments")
+	assert.Equal(t, int64(2), stats.Totals.PaidOrders)
+	assert.Equal(t, int64(13000), stats.Totals.RefundedCents)
+	assert.Equal(t, int64(0), stats.Totals.NetRevenueCents)
+	assert.Equal(t, int64(2), stats.Totals.RefundCount)
+	assert.Equal(t, int64(1), stats.Totals.ChargebackCount)
+
+	xtr, err := svc.GetRevenueStats(ctx, 2, "XTR", revenueNow)
+	require.NoError(t, err)
+	assert.Equal(t, int64(250), xtr.Totals.RevenueCents)
+	assert.Equal(t, int64(250), xtr.Totals.RefundedCents)
+	assert.Equal(t, int64(0), xtr.Totals.NetRevenueCents)
+	assert.Equal(t, int64(0), xtr.Totals.ChargebackCount)
+}
+
+// Возврат принадлежит периоду возврата, а не периоду оплаты: оплата в текущем
+// окне без возврата и возврат следующего периода не переписывают друг друга.
+func TestGetRevenueStats_RefundBelongsToItsOwnPeriod(t *testing.T) {
+	t.Parallel()
+
+	svc := newTestService(t)
+	ctx := context.Background()
+	product, sub := seedRevenueBase(t, svc)
+
+	today := revenueNow.Truncate(24 * time.Hour)
+
+	// Случай 3: оплата прошлого периода, возврат — в текущем.
+	oldPaidAt := today.AddDate(0, 0, -40).Add(8 * time.Hour)
+	oldOrder := &Order{
+		SubscriptionID: sub.ID, ProductID: product.ID, Status: OrderStatusCanceled,
+		AmountCents: 5000, Currency: "RUB", PaidAt: &oldPaidAt,
+	}
+	require.NoError(t, svc.db.Create(oldOrder).Error)
+	seedRefundEvent(t, svc, AuditEventPaymentRefunded, oldOrder, sub, 5000, "RUB", false, today.Add(9*time.Hour))
+
+	// Случай 2: оплата текущего периода, возврат — в следующем.
+	paidAt := today.Add(8 * time.Hour)
+	freshOrder := &Order{
+		SubscriptionID: sub.ID, ProductID: product.ID, Status: OrderStatusCanceled,
+		AmountCents: 7000, Currency: "RUB", PaidAt: &paidAt,
+	}
+	require.NoError(t, svc.db.Create(freshOrder).Error)
+
+	current, err := svc.GetRevenueStats(ctx, 2, "RUB", revenueNow)
+	require.NoError(t, err)
+	assert.Equal(t, int64(7000), current.Totals.RevenueCents, "only this period's payment is gross")
+	assert.Equal(t, int64(5000), current.Totals.RefundedCents, "past-period payment's refund counts in its own period")
+	assert.Equal(t, int64(2000), current.Totals.NetRevenueCents)
+
+	// Следующий период: возврат свежей оплаты, gross не включает прошлую.
+	seedRefundEvent(t, svc, AuditEventPaymentRefunded, freshOrder, sub, 7000, "RUB", false, today.AddDate(0, 0, 7).Add(9*time.Hour))
+
+	next, err := svc.GetRevenueStats(ctx, 2, "RUB", revenueNow.AddDate(0, 0, 7))
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), next.Totals.RevenueCents)
+	assert.Equal(t, int64(7000), next.Totals.RefundedCents)
+	assert.Equal(t, int64(-7000), next.Totals.NetRevenueCents)
+}
+
+// Возврат без суммы в details — не деньги: в агрегат он не попадает.
+func TestGetRevenueStats_RefundWithoutAmountIsIgnored(t *testing.T) {
+	t.Parallel()
+
+	svc := newTestService(t)
+	ctx := context.Background()
+
+	entityID := "9"
+	for _, details := range []string{
+		`{"currency":"RUB"}`,
+		`{"currency":"RUB","amount_cents":0}`,
+		`{"amount_cents":500}`,
+	} {
+		require.NoError(t, svc.db.Create(&AuditLog{
+			EntityType: EntityOrder, EntityID: &entityID, Event: AuditEventPaymentRefunded,
+			ActorType: ActorPaymentProvider, Details: details, CreatedAt: revenueNow,
+		}).Error)
+	}
+
+	stats, err := svc.GetRevenueStats(ctx, 2, "", revenueNow)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), stats.Totals.RefundedCents)
+	assert.Equal(t, int64(0), stats.Totals.RefundCount)
 }
 
 func TestGetRevenueStats_DaysClampedToAtLeastOne(t *testing.T) {

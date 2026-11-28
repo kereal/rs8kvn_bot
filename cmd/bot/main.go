@@ -121,15 +121,27 @@ func defaultOptions() *runOptions {
 // nodes, a panel reader. Both slots live in the single NodeClients registry
 // indexed by node ID that SubscriptionService and SyncService share.
 func buildRuntimeNodeClients(nodes []database.Node, opts *runOptions) ([]database.Node, service.NodeClients, error) {
+	runtimeNodes, clients, err := buildActiveNodeClients(nodes, opts)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if len(runtimeNodes) == 0 {
+		return nil, nil, fmt.Errorf("no active nodes configured")
+	}
+
+	return runtimeNodes, clients, nil
+}
+
+// buildActiveNodeClients builds the runtime access for every active node. An
+// empty result is valid here (all nodes disabled from the panel): unlike
+// startup, a later admin mutation must not fail on that state.
+func buildActiveNodeClients(nodes []database.Node, opts *runOptions) ([]database.Node, service.NodeClients, error) {
 	runtimeNodes := make([]database.Node, 0, len(nodes))
 	for _, node := range nodes {
 		if node.IsActive {
 			runtimeNodes = append(runtimeNodes, node)
 		}
-	}
-
-	if len(runtimeNodes) == 0 {
-		return nil, nil, fmt.Errorf("no active nodes configured")
 	}
 
 	clients := make(service.NodeClients, len(runtimeNodes))
@@ -169,6 +181,39 @@ func buildRuntimeNodeClients(nodes []database.Node, opts *runOptions) ([]databas
 	}
 
 	return runtimeNodes, clients, nil
+}
+
+// nodeRuntimeSync rebuilds the runtime node registry from the database after a
+// successful admin mutation, so a new host/token/inbound set or an is_active
+// flip takes effect without restarting the bot.
+type nodeRuntimeSync struct {
+	db      *database.Service
+	runtime *service.NodeRuntime
+	opts    *runOptions
+}
+
+// SyncNodeRuntime reloads nodes and swaps the registry snapshot atomically.
+func (n nodeRuntimeSync) SyncNodeRuntime(ctx context.Context) error {
+	if n.runtime == nil {
+		return fmt.Errorf("node runtime is not initialized")
+	}
+
+	nodes, err := n.db.ListNodes(ctx)
+	if err != nil {
+		return fmt.Errorf("reload nodes: %w", err)
+	}
+
+	runtimeNodes, clients, err := buildActiveNodeClients(nodes, n.opts)
+	if err != nil {
+		return err
+	}
+
+	n.runtime.Store(runtimeNodes, clients)
+
+	logger.Info("Runtime node registry refreshed",
+		zap.Int("active_nodes", len(runtimeNodes)))
+
+	return nil
 }
 
 // getVersion returns the service version string prefixed with "rs8kvn_bot@".
@@ -378,7 +423,7 @@ func nodeHealthComponent(source nodeHealthSource) web.ComponentHealth {
 
 // startAdminServer поднимает локальную админку, если задан ADMIN_TOKEN.
 // Пустой токен выключает панель целиком: слушателя нет, атаковать нечего.
-func startAdminServer(cfg *config.Config, dbService *database.Service, subService *service.SubscriptionService, syncSvc *service.SyncService) (*admin.Server, error) {
+func startAdminServer(cfg *config.Config, dbService *database.Service, deps *runtimeDeps, subService *service.SubscriptionService, syncSvc *service.SyncService) (*admin.Server, error) {
 	if strings.TrimSpace(cfg.AdminToken) == "" {
 		logger.Info("Admin panel disabled (ADMIN_TOKEN is empty)")
 
@@ -397,6 +442,16 @@ func startAdminServer(cfg *config.Config, dbService *database.Service, subServic
 	// Живой трафик на карточке подписки: тот же SubscriptionService, что и у бота.
 	server.SetTrafficSource(subService)
 	server.SetNodeLiveSource(subService)
+	// CRUD нод применяется в runtime сразу после коммита: панель пересобирает
+	// реестр клиентов, а не ждёт рестарта.
+	if deps != nil {
+		server.SetNodeRuntimeSync(nodeRuntimeSync{db: dbService, runtime: deps.runtime, opts: defaultOptions()})
+	}
+
+	// PUT /plans/{id}/nodes переносит активные подписки плана на новый набор.
+	if syncSvc != nil {
+		server.SetPlanNodeReconciler(syncSvc)
+	}
 
 	// Deactivate-blocked на экране рассылок вызывает сервис отзыва подписок:
 	// панель только принимает решение, депровижининг идёт через сервис бота.
@@ -777,9 +832,13 @@ func main() {
 
 	// 6b. Start the local admin panel. It is a separate loopback listener with
 	// its own bearer token; the public web server never mounts /admin.
-	adminServer, err := startAdminServer(cfg, dbService, svc.subService, svc.syncService)
+	adminServer, err := startAdminServer(cfg, dbService, deps, svc.subService, svc.syncService)
 	if err != nil {
-		logger.Fatal("Failed to start admin panel", zap.Error(err))
+		// Панель — secondary (ADR-0002): занятый порт или плохой listen-адрес
+		// не должны ронять основной бот и его /healthz. Оператор видит ошибку
+		// в логе, бот продолжает обслуживать пользователей.
+		logger.Error("Failed to start admin panel; bot keeps running without it", zap.Error(err))
+		adminServer = nil
 	}
 
 	if adminServer != nil {

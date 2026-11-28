@@ -109,7 +109,7 @@ Sentinel-ошибки (`models.go` рядом с `ErrInviteNotFound`):
 
 - валидация в репозитории (`validateInviteCode`: regexp `^[a-z0-9]{6,16}$`; `referrer_tg_id > 0`), не только в хендлере;
 - `CreateInviteAdmin`: два предварительных SELECT (`code` занят → `ErrInviteNameTaken{field:"code"}`; `referrer` занят → `{field:"referrer_tg_id"}`), затем `INSERT`; PK/FK-ошибку SQLite из-за гонки маппить в тот же `ErrInviteNameTaken` (классификация по тексту ошибки — образец `classifyPlanWriteError`);
-- `DeleteInvite`: `SELECT COUNT(*) FROM subscriptions WHERE invite_code = ?` → при > 0 `ErrInviteInUse`, иначе `DELETE` и возврат удалённой строки; несуществующий код → `ErrInviteNotFound`;
+- `DeleteInvite`: `SELECT` + `COUNT(*) FROM subscriptions WHERE invite_code = ?` + `DELETE` **в одной транзакции** (гонка «подписка появилась между COUNT и DELETE» иначе стирала бы использованный код); при > 0 `ErrInviteInUse`, иначе удаление и возврат строки; несуществующий код → `ErrInviteNotFound`. Инвариант «использованный код не удаляется» держится и FK-согласованием с `subscriptions.invite_code`.
 - генерация кода — в хендлере `admin/invites.go` (импорт `utils.GenerateInviteCode`): репозиторий получает уже готовый код, не решает «генерировать или нет»;
 - существующие методы `invites.go` (ботовые) не трогаются и экраном не используются — кроме отсутствующих аналогов списка.
 

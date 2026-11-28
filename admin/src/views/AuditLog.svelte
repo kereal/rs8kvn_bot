@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { api } from '../lib/api.js'
   import { formatDate, formatTime, humanError } from '../lib/format.js'
+  import { createLatestGuard } from '../lib/latest.js'
 
   // Русские подписи — локальный словарь экрана (spec 07 §7): опции select
   // приходят с сервера (/admin/api/audit/events), подписи — отсюда. Новое
@@ -157,7 +158,11 @@
     }
   }
 
+  // Гонка фильтров: ответ по старым фильтрам не перезаписывает новые строки.
+  const latest = createLatestGuard()
+
   async function load() {
+    const isCurrent = latest.begin()
     loading = true
     error = ''
     try {
@@ -175,13 +180,17 @@
       if (toDate) query.set('to', toDate)
 
       const data = await api.get(`/admin/api/audit?${query.toString()}`)
+      if (!isCurrent()) return
       items = data.items || []
       total = data.total || 0
       updatedAt = new Date().toISOString()
     } catch (err) {
+      if (!isCurrent()) return
+      items = []
+      total = 0
       error = humanError(err)
     } finally {
-      loading = false
+      if (isCurrent()) loading = false
     }
   }
 

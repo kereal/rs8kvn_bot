@@ -87,6 +87,15 @@ CREATE TABLE audit_log (
 `/admin/api/audit/events`) — новый event из будущего ТЗ автоматически
 допустим, хендлер не правится.
 
+Реестр маршрутов панели — **51** путь `/admin/api/*` (включая три маршрута
+этого экрана); см. 00-common.md.
+
+Финансовая семантика возвратов (§4 08-overview.md): возврат — факт из
+`audit_log` (`payment_refunded`, `payment_auto_refunded`,
+`chargeback_received`), а не столбец `orders`. Факт без суммы или валюты в
+`details` (или с `amount_cents <= 0`) в агрегат **не попадает** — ни в
+refund, ни в счётчик (`TestGetRevenueStats_RefundWithoutAmountIsIgnored`).
+
 Мутаций нет — guard'ов на запись не существует. `writeStoreError`
 (`admin/plans.go`) дополняется кейсом `errors.Is(err, database.ErrAuditLogNotFound)`
 → `404 not_found`.

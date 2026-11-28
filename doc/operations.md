@@ -104,7 +104,31 @@ docker logs --since 10m rs8kvn_bot
 
 База SQLite хранит состояние. Перед релизом проверьте свежесть штатного backup в `data/`; если копии нет — остановите сервис и сделайте offline backup по разделу 3.2. Не копируйте только `rs8kvn.db` во время работы: committed data может находиться в WAL. Commit `4f14de5` не содержит schema migration; запуск включает WAL mode.
 
-**Откат:** верните сохранённый `docker-compose.yml` с предыдущим image tag и выполните `docker compose pull && docker compose up -d --no-deps rs8kvn_bot`. Не восстанавливайте старую БД без необходимости: этот релиз не меняет схему. Повторно проверьте health и readiness.
+**Откат:** верните сохранённый `docker-compose.yml` с предыдущим image tag и выполните `docker compose pull && docker compose up -d --no-deps rs8kvn_bot`. Повторно проверьте health и readiness.
+
+**Схема миграции 042 (`broadcasts.idempotency_key`).** В отличие от прежних релизов, этот релиз **меняет схему**: миграция 042 добавляет колонку `idempotency_key` и уникальный индекс `idx_broadcasts_idempotency_key` (backfill `legacy:<id>`). Старый бинарник на schema 42 не стартует (`runMigrations` отклоняет `version > maxEmbeddedVersion`), поэтому простой откат image без отката схемы невозможен. Точная процедура:
+
+```bash
+# 1. Бэкап (offline или WAL-safe, раздел 3.2) — обязателен
+#    ls -lt ./data/rs8kvn.db.backup.*     # штатный суточный
+# 2. Остановить сервис
+docker compose stop rs8kvn_bot
+# 3. Откатить схему только внутренним down миграции 042 (drop index + drop column).
+#    Отдельного CLI у мигратора нет: используйте сохранённый бинарник текущей
+#    версии и проверенное вспомогательное средство из §2.2 (или SQL выше:
+#    DROP INDEX IF EXISTS idx_broadcasts_idempotency_key;
+#    ALTER TABLE broadcasts DROP COLUMN idempotency_key;
+#    UPDATE schema_migrations SET version = 41, dirty = 0;)
+# 4. Убедитесь, что версия схемы = 41: SELECT version, dirty FROM schema_migrations;
+# 5. Запустить старый image тега, с которого шёл апгрейд
+docker compose up -d --no-deps rs8kvn_bot
+```
+
+Down-миграция 042 (drop index + drop column) покрыта тестом
+`TestMigration_042_BackfillsAndUniquesBroadcastIdempotencyKeys`: он делает
+`up 42 → down 41`, проверяет версию/`dirty=0` и отсутствие колонки. Если
+откат схемы не нужен (релиз принимается) — бэкап всё равно обязателен:
+колонка невосстановима без него.
 
 Это перезапуск одного экземпляра, не zero-downtime rollout. Не запускайте одновременно два процесса бота с одной SQLite БД или Telegram token.
 

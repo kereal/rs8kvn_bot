@@ -47,10 +47,12 @@ CREATE TABLE products (
 | create | план не существует | `400 validation` `details.plan_id` |
 | create | `duration_days` вне 1..3650 | `400 validation` `details.duration_days` |
 | create | `price_cents` < 0 | `400 validation` `details.price_cents` |
-| create | `name` длиннее 100 символов | `400 validation` `details.name` |
+| create | `name` длиннее 100 **символов** (руны, не байты) | `400 validation` `details.name` |
+| create/update | `currency` не из реестра `RUB/USD/EUR/XTR` | `400 validation` `details.currency` |
 | create | пара (`plan_id`, `duration_days`) занята | `409 name_taken`, `details.field=duration_days` |
-| update | `plan_id` отличается от текущего | `409 protected`, `details.reason="plan_id_immutable"` |
+| update | `plan_id` отличается от текущего | `409 protected` (`ErrProductProtected`) |
 | update | `duration_days` меняется при активных подписках | `409 in_use`, `details.subscriptions=N` |
+| update | после первого заказа меняется **любое** экономическое поле (`name`, `plan_id`, `duration_days`, `price_cents`, `currency`) | `409 protected` (`ErrProductImmutable`) — менять можно только `is_active` |
 | delete | есть подписки | `409 in_use`, `details.subscriptions=N` |
 | delete | есть заказы | `409 in_use`, `details.orders=N` |
 | delete | обе причины | `409 in_use`, оба счётчика |
@@ -90,7 +92,10 @@ DTO ответа:
 ```
 
 Тело запроса: `{"plan_id":int,"name":str,"duration_days":int,"price_cents":int,"currency":str,"is_active":bool}`.
-`currency` — три заглавные латинские буквы, по умолчанию `RUB`.
+`currency` — код из единого реестра `database.SupportedCurrencies`
+(`RUB/USD/EUR/XTR`), по умолчанию `RUB`. Свободный трёхбуквенный код больше
+не принимается: `ABC` ломал `Intl.NumberFormat` в панели (`RangeError` на всём
+экране продуктов). В UI — `select`, а не текстовый input.
 `price_cents` хранит minor units выбранной валюты: для `RUB` это копейки
 (1 ₽ = 100), для `XTR` — целые Stars (1 Star = 1). Валюты в одном поле
 не смешивают; конверсия выполняется только в `admin/src/lib/format.js`.

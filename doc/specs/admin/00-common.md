@@ -18,6 +18,17 @@
 | 08 | [08-overview.md](08-overview.md) | Состояние (чтение, экран по умолчанию) | — |
 | 09 | [09-plans.md](09-plans.md) | Планы (CRUD каталога тарифов) | — |
 | 10 | [10-sync-queue.md](10-sync-queue.md) | Очередь синхронизации (чтение) | — |
+| 11 | [11-trials.md](11-trials.md) | Триалы (чтение) | — |
+
+Итого **11 экранов** и **51 маршрут** `/admin/api/*` (сверяется тестами
+`TestAPI_RouteRegistry` и `TestAPI_RouteRegistryRequiresToken`,
+`admin/contract_test.go`; старый счёт «47» относился к промежутку до экранов
+sync-queue и trials).
+
+> **Деплой заблокирован** до закрытия
+> [`doc/admin-production-readiness.md`](../../admin-production-readiness.md):
+> статус «готово к продакшну» снят 2026-11-28 после аудита ветки
+> `feat/admin-panel-svelte`.
 
 ## Статус приёмки ТЗ (2026-11-05)
 
@@ -132,8 +143,15 @@ api.put(path, body)      api.del(path)
 | `formatDate(value)` | RFC3339 → «05.11.2026, 12:30» (локаль) |
 | `formatTime(value)` | RFC3339 → «12:30» — «Обновлено в HH:MM» у кнопки обновления |
 | `formatGib(bytes)` / `bytesToGib` / `gibToBytes` | трафик |
-| `humanError(err)` | код → русский текст, фолбэк на `message` |
-| `errorMessages` | словарь кодов (расширяется интегратором) |
+| `humanError(err)` | код → русский текст; `details.message`/`details.reason` из ответа приоритетнее кода; сырой `message` не показывается никогда |
+| `errorMessages` | словарь кодов: `validation`, `rate_limited`, `conflict`, `unauthorized`, `bad_request`, `not_found`, `name_taken`, `protected`, `in_use`, `stale`, `internal`, `network` |
+| `KNOWN_CURRENCIES` | реестр валют для `select`: `RUB/USD/EUR/XTR` |
+| `createLatestGuard()` | `latest.js`: монотонный id запроса для защиты списков от гонки |
+
+`formatMoney` никогда не бросает: незнакомый/пустой код даёт
+`"{value} {CODE}"` (Intl.NumberFormat на «ABC» выбрасывает `RangeError`,
+который ронял весь экран продуктов). Юнит-тесты — `admin/tests/format.test.js`
+(`npm test`, встроенный `node --test`, без новых зависимостей).
 
 Специфичные словари (статусы заказов, названия событий аудита) держатся
 локально во вью: это часть экрана, а не сквозное форматирование.
@@ -163,9 +181,23 @@ api.put(path, body)      api.del(path)
   `audit_log.go` обязаны быть в реестрах `EntityTypeNames()` /
   `ActorTypeNames()` / `AuditEventNames()`; сверяет тест
   `TestAuditRegistriesMatchConstants`.
-- **Маршруты.** Полный список 47 API-путей закреплён тестом
-  `TestAPI_RouteRegistry` (`admin/contract_test.go`); новый экран добавляет
-  строку и туда.
+- **Маршруты.** Полный список 51 API-пути закреплён тестами
+  `TestAPI_RouteRegistry` и `TestAPI_RouteRegistryRequiresToken`
+  (`admin/contract_test.go`); новый экран добавляет строку в
+  `adminAPIRoutes` и тем самым получает обе проверки (регистрация + 401).
+- **Гонка фильтров.** Списковые экраны используют общий
+  `createLatestGuard()` (`admin/src/lib/latest.js`): ответ, пришедший позже
+  запроса с новыми фильтрами, не перезаписывает строки; при ошибке список
+  очищается, а не показывает данные прошлого фильтра.
+- **`Cache-Control: no-store`** на всех ответах `/admin/api/*` (ADR-0002 P6),
+  проверяется `TestAPI_ResponsesAreNotCached`.
+- **Строгие булевы query-параметры.** `?uncertain=` принимает только `true`
+  или `false`; `1/t/TRUE` → `400 bad_request`.
+- **Адаптивная раскладка.** ≤768 px сайдбар становится горизонтальной
+  полосой, таблицы прокручиваются внутри `.panel` (`overflow-x:auto`),
+  `.page-head`/`.toolbar` переносятся. Единый стиль элементов форм
+  (`input/select/textarea/checkbox/radio`, фокус, disabled, placeholder,
+  chevron у `select`) — в `admin/src/app.css`.
 
 ## Общие технические требования
 

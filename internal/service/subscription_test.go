@@ -1059,14 +1059,14 @@ func TestSubscriptionService_DeleteByID_MarkRevokedBeforeDBDelete(t *testing.T) 
 		GetByIDFunc: func(ctx context.Context, id uint) (*database.Subscription, error) {
 			return &database.Subscription{ID: 1, ClientID: "c", SubscriptionID: "s", TelegramID: 1, Username: "u", Status: "active"}, nil
 		},
-		UpdateSubscriptionFunc: func(ctx context.Context, sub *database.Subscription) error {
-			updatedStatus = sub.Status
-			// Record that Update happened before Delete by checking the flag.
+		MarkSubscriptionRevokedCASFunc: func(context.Context, uint) (bool, error) {
+			updatedStatus = "revoked"
+			// Record that the status flip happened before Delete by checking the flag.
 			if !deleteCalled {
 				updateBeforeDelete = true
 			}
 
-			return nil
+			return true, nil
 		},
 		DeleteSubscriptionByIDFunc: func(ctx context.Context, id uint) (*database.Subscription, error) {
 			deleteCalled = true
@@ -1099,8 +1099,8 @@ func TestSubscriptionService_DeleteByID_RevokeFailureKeepsSubscription(t *testin
 		GetByIDFunc: func(context.Context, uint) (*database.Subscription, error) {
 			return &database.Subscription{ID: 5, ClientID: "c", SubscriptionID: "s", TelegramID: 5, Username: "u", Status: "active"}, nil
 		},
-		UpdateSubscriptionFunc: func(context.Context, *database.Subscription) error {
-			return errors.New("database unavailable")
+		MarkSubscriptionRevokedCASFunc: func(context.Context, uint) (bool, error) {
+			return false, errors.New("database unavailable")
 		},
 		DeleteSubscriptionByIDFunc: func(ctx context.Context, id uint) (*database.Subscription, error) {
 			hardDeleteCalled = true

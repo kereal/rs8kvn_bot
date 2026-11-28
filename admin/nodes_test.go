@@ -1,13 +1,16 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/kereal/rs8kvn_bot/internal/database"
+	"github.com/kereal/rs8kvn_bot/internal/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -211,6 +214,140 @@ func TestNodesAPI_Update(t *testing.T) {
 	stored, err = db.GetNodeByID(t.Context(), uint(id))
 	require.NoError(t, err)
 	assert.Equal(t, "fresh-secret", stored.APIToken)
+}
+
+type fakePlanReconciler struct {
+	err   error
+	calls int
+	plan  uint
+}
+
+func (f *fakePlanReconciler) ReconcilePlanSubscriptions(_ context.Context, planID uint) error {
+	f.calls++
+	f.plan = planID
+
+	return f.err
+}
+
+// W3: замена набора нод плана запускает DB-setup-фазу для активных подписок;
+// её ошибка возвращается оператору, а не теряется в логах.
+func TestNodesAPI_PutPlanNodesReconcilesSubscriptions(t *testing.T) {
+	t.Parallel()
+
+	srv, _ := newTestServer(t)
+	nodeID, _ := createNodeViaAPI(t, srv, nodePayloadBody)
+
+	rec := do(t, srv, http.MethodGet, "/admin/api/plans", testToken, "")
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var plans struct {
+		Items []struct {
+			ID uint `json:"id"`
+		} `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &plans))
+	require.NotEmpty(t, plans.Items)
+	planID := plans.Items[0].ID
+
+	reconciler := &fakePlanReconciler{}
+	srv.SetPlanNodeReconciler(reconciler)
+
+	rec = do(t, srv, http.MethodPut, fmt.Sprintf("/admin/api/plans/%d/nodes", planID), testToken,
+		fmt.Sprintf(`{"node_ids":[%d]}`, nodeID))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, 1, reconciler.calls)
+	assert.Equal(t, planID, reconciler.plan)
+
+	reconciler.err = errors.New("reconcile failed")
+	rec = do(t, srv, http.MethodPut, fmt.Sprintf("/admin/api/plans/%d/nodes", planID), testToken,
+		fmt.Sprintf(`{"node_ids":[%d]}`, nodeID))
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	assert.Equal(t, 2, reconciler.calls)
+}
+
+// runtimeReloader mirrors what cmd/bot wires into the panel: reload nodes from
+// the DB and swap the runtime registry snapshot.
+type runtimeReloader struct {
+	db      *database.Service
+	runtime *service.NodeRuntime
+}
+
+func (r runtimeReloader) SyncNodeRuntime(ctx context.Context) error {
+	nodes, err := r.db.ListNodes(ctx)
+	if err != nil {
+		return err
+	}
+
+	active := make([]database.Node, 0, len(nodes))
+	clients := make(service.NodeClients, len(nodes))
+
+	for _, node := range nodes {
+		if !node.IsActive {
+			continue
+		}
+
+		active = append(active, node)
+		clients[node.ID] = service.NodeAccess{Type: node.Type}
+	}
+
+	r.runtime.Store(active, clients)
+
+	return nil
+}
+
+// W2: мутация ноды применяется в runtime сразу после коммита, без рестарта:
+// новый host/token виден реестру, отключение уводит ноду из провижининга.
+func TestNodesAPI_UpdateAppliesRuntimeWithoutRestart(t *testing.T) {
+	t.Parallel()
+
+	srv, db := newTestServer(t)
+	runtime := service.NewNodeRuntime(nil, nil)
+	srv.SetNodeRuntimeSync(runtimeReloader{db: db, runtime: runtime})
+
+	id, _ := createNodeViaAPI(t, srv, nodePayloadBody)
+
+	nodes, clients := runtime.Snapshot()
+	require.Len(t, nodes, 1)
+	assert.Equal(t, "http://203.0.113.10:2053", nodes[0].Host)
+	require.Contains(t, clients, uint(id))
+
+	update := `{"name":"main-panel","type":"3x-ui","host":"http://198.51.100.7:2053","subscription_url":"https://sub.example.com/s/","inbound_ids":[2],"api_token":"rotated-secret","is_active":true}` // #nosec G101 -- test fixture
+	rec := do(t, srv, http.MethodPut, fmt.Sprintf("/admin/api/nodes/%d", id), testToken, update)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	nodes, _ = runtime.Snapshot()
+	require.Len(t, nodes, 1)
+	assert.Equal(t, "http://198.51.100.7:2053", nodes[0].Host, "new host applies without restart")
+	assert.Equal(t, "rotated-secret", nodes[0].APIToken, "rotated token applies without restart")
+
+	// Отключение уводит ноду из провижининга.
+	disabled := `{"name":"main-panel","type":"3x-ui","host":"http://198.51.100.7:2053","subscription_url":"https://sub.example.com/s/","inbound_ids":[2],"api_token":"","is_active":false}`
+	rec = do(t, srv, http.MethodPut, fmt.Sprintf("/admin/api/nodes/%d", id), testToken, disabled)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	nodes, clients = runtime.Snapshot()
+	assert.Empty(t, nodes)
+	assert.NotContains(t, clients, uint(id))
+}
+
+// DELETE обновляет runtime только после физического удаления строки.
+func TestNodesAPI_DeleteAppliesRuntime(t *testing.T) {
+	t.Parallel()
+
+	srv, db := newTestServer(t)
+	runtime := service.NewNodeRuntime(nil, nil)
+	srv.SetNodeRuntimeSync(runtimeReloader{db: db, runtime: runtime})
+
+	id, _ := createNodeViaAPI(t, srv, nodePayloadBody)
+	_, clients := runtime.Snapshot()
+	require.Contains(t, clients, uint(id))
+
+	rec := do(t, srv, http.MethodDelete, fmt.Sprintf("/admin/api/nodes/%d", id), testToken, "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	nodes, clients := runtime.Snapshot()
+	assert.Empty(t, nodes)
+	assert.NotContains(t, clients, uint(id))
 }
 
 func TestNodesAPI_Delete(t *testing.T) {

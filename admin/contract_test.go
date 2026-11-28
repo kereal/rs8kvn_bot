@@ -440,81 +440,117 @@ func TestAPI_Contract_KeySets(t *testing.T) {
 // the UI. Registration is proven by the mux behaviour: an unregistered path
 // falls through to Go's plain-text "404 page not found", while any registered
 // route answers with a JSON body (200, 400/404 from the handler, whatever).
+// adminAPIRoutes — метод + путь-представитель для каждого маршрута
+// /admin/api/* (динамические сегменты — конкретным id). Один список питает
+// проверки регистрации и токена: новый маршрут не может появиться без обеих.
+var adminAPIRoutes = []string{
+	"GET /admin/api/session",
+	"GET /admin/api/overview",
+	"GET /admin/api/plans",
+	"POST /admin/api/plans",
+	"PUT /admin/api/plans/1",
+	"DELETE /admin/api/plans/1",
+	"GET /admin/api/plans/1/nodes",
+	"PUT /admin/api/plans/1/nodes",
+	"GET /admin/api/nodes",
+	"POST /admin/api/nodes",
+	"PUT /admin/api/nodes/1",
+	"DELETE /admin/api/nodes/1",
+	"POST /admin/api/nodes/1/health",
+	"POST /admin/api/nodes/health/check",
+	"GET /admin/api/nodes/health",
+	"GET /admin/api/nodes/1/live",
+	"GET /admin/api/products",
+	"POST /admin/api/products",
+	"PUT /admin/api/products/1",
+	"DELETE /admin/api/products/1",
+	"GET /admin/api/orders",
+	"GET /admin/api/orders/1",
+	"GET /admin/api/revenue",
+	"GET /admin/api/payment/config",
+	"GET /admin/api/sync-queue",
+	"GET /admin/api/broadcasts",
+	"POST /admin/api/broadcasts",
+	"GET /admin/api/broadcasts/audience",
+	"POST /admin/api/broadcasts/preview",
+	"GET /admin/api/broadcasts/1",
+	"PUT /admin/api/broadcasts/1",
+	"DELETE /admin/api/broadcasts/1",
+	"POST /admin/api/broadcasts/1/cancel",
+	"POST /admin/api/broadcasts/1/retry",
+	"POST /admin/api/broadcasts/1/deactivate-blocked",
+	"GET /admin/api/invites",
+	"POST /admin/api/invites",
+	"DELETE /admin/api/invites/somecode",
+	"GET /admin/api/audit",
+	"GET /admin/api/audit/events",
+	"GET /admin/api/audit/1",
+	"GET /admin/api/trials",
+	"GET /admin/api/trials/stats",
+	"GET /admin/api/subscriptions",
+	"GET /admin/api/subscriptions/1",
+	"GET /admin/api/subscriptions/1/traffic",
+	"POST /admin/api/subscriptions/1/plan",
+	"POST /admin/api/subscriptions/1/revoke",
+	"POST /admin/api/subscriptions/1/reset-traffic",
+	"POST /admin/api/subscriptions/1/sync",
+	"DELETE /admin/api/subscriptions/1",
+}
+
 func TestAPI_RouteRegistry(t *testing.T) {
 	t.Parallel()
 
 	srv, _ := newTestServer(t)
 
-	// Метод + путь-представитель (динамические сегменты — конкретным id).
-	routes := []string{
-		"GET /admin/api/session",
-		"GET /admin/api/overview",
-		"GET /admin/api/plans",
-		"POST /admin/api/plans",
-		"GET /admin/api/plans/1",
-		"PUT /admin/api/plans/1",
-		"DELETE /admin/api/plans/1",
-		"GET /admin/api/plans/1/nodes",
-		"PUT /admin/api/plans/1/nodes",
-		"GET /admin/api/nodes",
-		"POST /admin/api/nodes",
-		"GET /admin/api/nodes/1",
-		"PUT /admin/api/nodes/1",
-		"DELETE /admin/api/nodes/1",
-		"POST /admin/api/nodes/1/health",
-		"POST /admin/api/nodes/health/check",
-		"GET /admin/api/nodes/health",
-		"GET /admin/api/nodes/1/live",
-		"GET /admin/api/products",
-		"POST /admin/api/products",
-		"GET /admin/api/products/1",
-		"PUT /admin/api/products/1",
-		"DELETE /admin/api/products/1",
-		"GET /admin/api/orders",
-		"GET /admin/api/orders/1",
-		"GET /admin/api/revenue",
-		"GET /admin/api/payment/config",
-		"GET /admin/api/sync-queue",
-		"GET /admin/api/broadcasts",
-		"POST /admin/api/broadcasts",
-		"GET /admin/api/broadcasts/audience",
-		"POST /admin/api/broadcasts/preview",
-		"GET /admin/api/broadcasts/1",
-		"PUT /admin/api/broadcasts/1",
-		"DELETE /admin/api/broadcasts/1",
-		"POST /admin/api/broadcasts/1/cancel",
-		"POST /admin/api/broadcasts/1/retry",
-		"POST /admin/api/broadcasts/1/deactivate-blocked",
-		"GET /admin/api/invites",
-		"POST /admin/api/invites",
-		"DELETE /admin/api/invites/somecode",
-		"GET /admin/api/audit",
-		"GET /admin/api/audit/events",
-		"GET /admin/api/audit/1",
-		"GET /admin/api/trials",
-		"GET /admin/api/trials/stats",
-		"GET /admin/api/subscriptions",
-		"GET /admin/api/subscriptions/1",
-		"GET /admin/api/subscriptions/1/traffic",
-		"POST /admin/api/subscriptions/1/plan",
-		"POST /admin/api/subscriptions/1/revoke",
-		"POST /admin/api/subscriptions/1/reset-traffic",
-		"POST /admin/api/subscriptions/1/sync",
-		"DELETE /admin/api/subscriptions/1",
-	}
-
-	for _, route := range routes {
+	for _, route := range adminAPIRoutes {
 		t.Run(route, func(t *testing.T) {
 			t.Parallel()
 
 			method, path, _ := strings.Cut(route, " ")
 			rec := do(t, srv, method, path, testToken, "{}")
-			assert.NotEqual(t, "404 page not found\n", rec.Body.String(),
-				"route %q is not registered in Handler()", route)
+			// JSON, а не HTML: незарегистрированный /admin/api/* попадает в
+			// SPA-фолбэк "/admin/" и отдаёт 200 с index.html — тело «не 404»
+			// ещё не доказывало регистрацию маршрута.
+			assert.Contains(t, rec.Header().Get("Content-Type"), "application/json",
+				"route %q is not registered in Handler() (SPA fallback served)", route)
 		})
 	}
 
 	// SPA-фолбэк живёт на "/admin/": корень отдаёт разметку, не 404 и не 401.
 	rec := do(t, srv, http.MethodGet, "/admin/", testToken, "")
 	assert.NotEqual(t, "404 page not found\n", rec.Body.String())
+}
+
+// W10: каждый маршрут реестра обязан требовать bearer-токен. Отдельная
+// параметризация, чтобы новый экран не мог появиться без 401-проверки.
+func TestAPI_RouteRegistryRequiresToken(t *testing.T) {
+	t.Parallel()
+
+	srv, _ := newTestServer(t)
+
+	for _, route := range adminAPIRoutes {
+		t.Run(route, func(t *testing.T) {
+			t.Parallel()
+
+			// Проверяем guard маршрута, а не бюджет rate-limiter'а.
+			resetAuthLimiter(srv)
+
+			method, path, _ := strings.Cut(route, " ")
+			rec := do(t, srv, method, path, "", "{}")
+			assert.Equal(t, http.StatusUnauthorized, rec.Code, "%s %s must require a token", method, path)
+		})
+	}
+}
+
+// W8: ответы API не кешируются (ADR-0002 P6).
+func TestAPI_ResponsesAreNotCached(t *testing.T) {
+	t.Parallel()
+
+	srv, _ := newTestServer(t)
+
+	for _, path := range []string{"/admin/api/session", "/admin/api/plans", "/admin/api/overview"} {
+		rec := do(t, srv, http.MethodGet, path, testToken, "")
+		require.Equal(t, http.StatusOK, rec.Code, path)
+		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"), path)
+	}
 }

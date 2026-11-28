@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // Guard-предметы экрана «Рассылки» (doc/specs/admin/06-broadcasts.md §5):
@@ -227,34 +229,84 @@ func (s *Service) DeleteBroadcast(ctx context.Context, id uint) error {
 	return nil
 }
 
-// ResetBroadcastRetry возвращает провалившуюся рассылку в расписание:
-// status='scheduled', retry_at=NULL. last_error сознательно сохраняется —
-// администратор должен видеть, почему рассылка провалилась. Допустимо
-// только для failed, иначе ErrBroadcastLocked.
+// ResetBroadcastRetry возвращает провалившуюся рассылку в расписание вместе
+// с её failed-получателями: без сброса статусов ClaimBroadcastRecipients берёт
+// только pending, и повтор «ничего не отправлял».
+//
+// Правила:
+//   - допустимо только для failed; любая другая терминальная/текущая стадия —
+//     ErrBroadcastLocked (HTTP 409 stale);
+//   - failed и залипшие sending получатели → pending, LastError/Attempts
+//     сбрасываются, retry_at снимается; сообщение и аудитория не меняются;
+//   - повторный retry уже перепланированной рассылки (status=scheduled) —
+//     no-op успех: дублей доставки не появляется.
+//
+// Всё одной транзакцией: кампания и её JSON-снимок получателей меняются
+// вместе или не меняются вовсе.
 func (s *Service) ResetBroadcastRetry(ctx context.Context, id uint, now time.Time) error {
 	if id == 0 {
 		return fmt.Errorf("reset broadcast retry: %w", ErrBroadcastNotFound)
 	}
 
-	current, err := s.GetBroadcast(ctx, id)
-	if err != nil {
-		return err
-	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current Broadcast
 
-	if current.Status != string(BroadcastStatusFailed) {
-		return fmt.Errorf("reset broadcast retry %d (status %s): %w", id, current.Status, ErrBroadcastLocked)
-	}
+		err := tx.First(&current, id).Error
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrBroadcastNotFound
+			}
 
-	err = s.db.WithContext(ctx).Model(&Broadcast{}).Where("id = ?", id).Updates(map[string]any{
-		"status":     string(BroadcastStatusScheduled),
-		"retry_at":   nil,
-		"updated_at": now.UTC(),
-	}).Error
-	if err != nil {
-		return fmt.Errorf("reset broadcast retry: %w", err)
-	}
+			return fmt.Errorf("load broadcast for retry: %w", err)
+		}
 
-	return nil
+		if current.Status == string(BroadcastStatusScheduled) {
+			// Уже перепланована: повторный вызов не должен ни сбрасывать, ни
+			// дублировать получателей.
+			return nil
+		}
+
+		if current.Status != string(BroadcastStatusFailed) {
+			return fmt.Errorf("reset broadcast retry %d (status %s): %w", id, current.Status, ErrBroadcastLocked)
+		}
+
+		state, err := parseBroadcastRecipientState(&current)
+		if err != nil {
+			return err
+		}
+
+		for i := range state.Recipients {
+			recipient := &state.Recipients[i]
+			if recipient.Status != BroadcastRecipientFailed && recipient.Status != BroadcastRecipientSending {
+				continue
+			}
+
+			recipient.Status = BroadcastRecipientPending
+			recipient.LastError = ""
+			recipient.Attempts = 0
+			recipient.NextChunk = 0
+			recipient.UpdatedAt = now
+		}
+
+		err = setBroadcastRecipientState(&current, state)
+		if err != nil {
+			return err
+		}
+
+		result := tx.Model(&Broadcast{}).Where("id = ?", id).Updates(map[string]any{
+			"status":     string(BroadcastStatusScheduled),
+			"retry_at":   nil,
+			"updated_at": now.UTC(),
+			// Счётчики доставки не сбрасываются: они — фактическая история
+			// кампании, а retry только добавляет к ней новые исходы.
+			"recipients_state": current.RecipientsState,
+		})
+		if result.Error != nil {
+			return fmt.Errorf("reset broadcast retry: %w", result.Error)
+		}
+
+		return nil
+	})
 }
 
 // countRunes — длина строки в символах (лимиты Telegram считаются символами,

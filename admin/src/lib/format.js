@@ -58,22 +58,39 @@ export function fromMinorUnits(minor, currency = 'RUB') {
   return isStars(currency) ? value : value / 100
 }
 
+// Currency registry the panel can render. Anything else falls back to a plain
+// "value CODE" label instead of throwing: one unknown code must never take a
+// whole screen down (Intl.NumberFormat throws RangeError on "ABC").
+export const KNOWN_CURRENCIES = ['RUB', 'USD', 'EUR', 'XTR']
+
+export function normalizeCurrency(currency) {
+  return String(currency || '').trim().toUpperCase()
+}
+
 // The API never sends formatted strings.
 export function formatMoney(minor, currency = 'RUB') {
   if (minor === null || minor === undefined) return '—'
-  if (isStars(currency)) {
-    const stars = Number(minor)
-    if (!Number.isFinite(stars)) return '—'
+
+  const code = normalizeCurrency(currency) || 'RUB'
+  const value = Number(minor)
+
+  if (code === 'XTR') {
+    if (!Number.isFinite(value)) return '—'
     // Intl has no XTR currency formatting — label whole Stars by hand.
-    return `${new Intl.NumberFormat('ru-RU').format(stars)} Stars`
+    return `${new Intl.NumberFormat('ru-RU').format(value)} Stars`
   }
-  const value = Number(minor) / 100
+
   if (!Number.isFinite(value)) return '—'
+
+  if (!KNOWN_CURRENCIES.includes(code)) {
+    return `${new Intl.NumberFormat('ru-RU').format(value / 100)} ${code}`
+  }
+
   return new Intl.NumberFormat('ru-RU', {
     style: 'currency',
-    currency: currency || 'RUB',
-    maximumFractionDigits: value % 1 === 0 ? 0 : 2
-  }).format(value)
+    currency: code,
+    maximumFractionDigits: (value / 100) % 1 === 0 ? 0 : 2
+  }).format(value / 100)
 }
 
 // Durations are stored in days. Russian plural forms: 1 день, 2 дня, 5 дней.
@@ -90,6 +107,9 @@ export function formatDays(days) {
 export const errorMessages = {
   unauthorized: 'Токен неверный или истёк',
   bad_request: 'Некорректные данные',
+  validation: 'Проверьте поля формы — сервер отклонил значения',
+  conflict: 'Конфликт состояния — обновите список',
+  rate_limited: 'Слишком много попыток — подождите минуту',
   not_found: 'Запись не найдена',
   name_taken: 'Такая запись уже существует',
   protected: 'Эту запись нельзя изменить или удалить',
@@ -99,6 +119,14 @@ export const errorMessages = {
   network: 'Бот недоступен — проверьте, что он запущен и адрес ADMIN_LISTEN верный'
 }
 
+// Русский текст из details (если сервер его прислал) важнее общего описания
+// кода: оператору нужен конкретный отказ, а не ярлык категории. Сырой
+// message никогда не показывается — он англоязычный и технический.
 export function humanError(err) {
-  return errorMessages[err?.code] || err?.message || 'Неизвестная ошибка'
+  const details = err?.details
+  if (details && typeof details === 'object') {
+    const text = details.message || details.reason
+    if (typeof text === 'string' && text.trim()) return text
+  }
+  return errorMessages[err?.code] || 'Неизвестная ошибка'
 }

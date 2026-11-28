@@ -107,8 +107,8 @@ retention.
 - `from` / `to` — дата `YYYY-MM-DD` (инпут `type="date"`), окно по
   `created_at` UTC: `from` — начало дня включительно, `to` — конец дня
   включительно;
-- `uncertain` — `true|false`: заказы с `payment_creation_uncertain` (ручная
-  сверка); иное значение — `400 bad_request`;
+- `uncertain` — строго `true` или `false` (ручная сверка); `1`, `t`, `TRUE`
+  и прочие формы `strconv.ParseBool` — `400 bad_request`;
 - `id` — точный `orders.id` (глобальный поиск «order:42»), положительное число;
 - `sort` — белый список: `id`, `created_at` (по умолчанию), `paid_at`,
   `amount_cents`; `order` — `asc|desc`, по умолчанию `desc`;
@@ -211,6 +211,11 @@ func (s *Service) GetOrderOverview(ctx context.Context, id uint) (*OrderOverview
   (равенство использует `idx_subscriptions_telegram_id`), иначе — только
   `LIKE` по `provider_payment_id`. `LIKE` без префиксного индекса на
   растущей, но низкооборотной таблице приемлем; индекс не добавлять.
+  Ввод экранируется (`escapeLikePattern`: `\`, `%`, `_`) и `LIKE` идёт с
+  `ESCAPE '\'`: «abc%def» ищется буквально, а не как шаблон.
+  Регресс: `TestListOrderOverviews_SearchEscapesLikeWildcards`.
+- Экран read-only: подтверждение оплаты из панели не доступно (только чтение),
+  `payment_creation_uncertain` — фильтр и бейдж, не действие.
 - `GetOrderOverview` при отсутствии строки возвращает `ErrOrderNotFound`
   (существующий sentinel) — хендлер маппит в `404`.
 - Хендлеры в `admin/orders.go`: узкий интерфейс `OrderStore` с двумя методами

@@ -70,7 +70,9 @@ CREATE TABLE subscriptions (
 | revoke | уже `revoked` | `409 stale`, `details.status` |
 | delete | подписки нет | `404 not_found` |
 | reset-traffic | подписка `revoked` или `canceled` | `409 stale` |
-| reset-traffic | нет активных узлов | `409 in_use`, `details.nodes=0` |
+| reset-traffic | ни один узел не ответил (`Reset == 0`, `Failed > 0`) | `409 in_use`, `details.nodes=0` + `details.failed_nodes`; событие `traffic_reset` пишется с фактическими счётчиками |
+| reset-traffic | инфраструктурный сбой (`err != nil` и `Reset == 0`) | `500 internal` + лог; ложный `409 in_use` не отдаётся |
+| set-plan | JSON-хвост после документа (`{"plan_id":3} garbage`) | `400 bad_request` |
 
 Подтверждение в UI обязательно для revoke и delete: обе операции ломают доступ
 пользователя, delete — необратим.
@@ -81,6 +83,7 @@ CREATE TABLE subscriptions (
 |---|---|---|---|
 | GET | `/admin/api/subscriptions` | `?limit=&offset=&status=&plan_id=&q=&sort=&order=&expiring_in=` | `{"items":[…],"total":N}` |
 | GET | `/admin/api/subscriptions/{id}` | — | подписка + узлы |
+| GET | `/admin/api/subscriptions/{id}/traffic` | — | read-only живой трафик (тот же source, что карточка ноды) |
 | POST | `/admin/api/subscriptions/{id}/plan` | `{"plan_id":int,"days":int}` | `200` + подписка |
 | POST | `/admin/api/subscriptions/{id}/revoke` | — | `200` + подписка |
 | POST | `/admin/api/subscriptions/{id}/reset-traffic` | — | `200` + `{"reset_nodes":N}` |
@@ -188,6 +191,21 @@ func (s *SubscriptionService) RevokeSubscription(ctx context.Context, id uint) (
 `revokeAndDeprovisionThenDelete`: выделить общий приватный
 `revokeAndDeprovision(ctx, sub)` и вызвать его из обоих методов.
 
+`markRevokedSub` — **атомарный CAS по статусу** (`MarkSubscriptionRevokedCAS`):
+`UPDATE subscriptions SET status='revoked', updated_at=? WHERE id=? AND
+status NOT IN ('revoked','canceled')`. Остальные поля не переписываются:
+раньше full-row UPDATE мог затереть платную активацию, закоммиченную
+`ConfirmOrderPaidCAS` между чтением и записью. Обратное тоже верно: оплата не
+реактивирует `revoked`/`canceled` — заказ записывается `paid` (деньги пришли),
+но `activated=false` и entitlement не выдаётся. `old_state` аудита снимается
+**до** мутации. Регрессии: `TestMarkSubscriptionRevokedCAS_OnlyStatusChanges`,
+`TestRevokeAndPayment_Commutative`.
+
+`MarkAllForRemoval` — один bulk UPDATE (`MarkAllSubscriptionNodesPendingRemove`),
+а не обход по одной привязке: сбой не оставляет «половину `pending_remove`».
+Фоновый reconcile для `revoked`-подписки не пропускает её, а доводит все
+привязки до `pending_remove` и удаления (`finishRevokedSubscription`).
+
 `ErrAlreadyRevoked` — новый sentinel в `internal/service`, маппится в
 `409 stale`.
 
@@ -196,8 +214,11 @@ func (s *SubscriptionService) RevokeSubscription(ctx context.Context, id uint) (
 ```go
 // ResetSubscriptionTraffic обнуляет счётчик трафика на всех активных узлах
 // подписки. Best-effort по узлам: ошибки агрегируются, успешные узлы
-// учитываются в счётчике. Возвращает число узлов, где сброс удался.
-func (s *SyncService) ResetSubscriptionTraffic(ctx context.Context, subscriptionID uint) (int, error)
+// учитываются в счётчике. Возвращает типизированный результат, чтобы хендлер
+// не парсил текст ошибки.
+func (s *SyncService) ResetSubscriptionTraffic(ctx context.Context, subscriptionID uint) (service.ResetTrafficResult, error)
+
+type ResetTrafficResult struct { Reset, Failed int }
 ```
 
 Итерация по `subscription_nodes` со `status = active`, для каждого —

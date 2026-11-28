@@ -2,11 +2,15 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kereal/rs8kvn_bot/admin"
 	"github.com/kereal/rs8kvn_bot/internal/bot"
 	"github.com/kereal/rs8kvn_bot/internal/config"
 	"github.com/kereal/rs8kvn_bot/internal/database"
@@ -855,4 +859,83 @@ func TestE2E_BroadcastDraftDeliveredAfterCreate(t *testing.T) {
 	require.Len(t, started, 1)
 	assert.Contains(t, started[0].Details, `"recipients_total":1`,
 		"broadcast_started must carry the audience size resolved by the snapshot")
+}
+
+// TestE2E_BroadcastCreatedViaAdminAPI_DeliveredByWorker \u2014 сквозной путь W10:
+// рассылка создаётся HTTP-запросом к реальному Handler() панели (не строкой в
+// БД), а доставляет её прод-воркер бота.
+//
+// planned_at = now, а не now+2s: воркер выбирает due-кампании на старте, а
+// следующий тик — через 15 c; расписание в +2 c проверяется юнит-тестами
+// GetRunnableBroadcasts и стоило бы 17 секунд на прогон без новой информации.
+func TestE2E_BroadcastCreatedViaAdminAPI_DeliveredByWorker(t *testing.T) {
+	t.Parallel()
+
+	env := setupE2EEnv(t)
+	defer func() {
+		err := env.db.Close()
+		if err != nil {
+			t.Logf("Warning: failed to close database: %v", err)
+		}
+	}()
+
+	ctx := context.Background()
+	userChatID := int64(500202)
+	_, err := env.subService.Create(ctx, userChatID, "apiuser", "")
+	require.NoError(t, err)
+
+	const token = "e2e-admin-token"
+
+	srv := admin.NewServer("127.0.0.1:0", token, env.db)
+
+	plannedAt := time.Now().UTC()
+	body := fmt.Sprintf(
+		`{"name":"via api","message_text":"Привет из HTTP панели","filters":{},"planned_at":%q}`,
+		scheduledAt(plannedAt),
+	)
+
+	req := httptest.NewRequest(http.MethodPost, "/admin/api/broadcasts", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Idempotency-Key", "e2e-broadcast-via-api")
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusCreated, rec.Code, "create: %s", rec.Body.String())
+
+	var created struct {
+		ID     uint   `json:"id"`
+		Status string `json:"status"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
+	require.NotZero(t, created.ID)
+	require.NotEqual(t, string(database.BroadcastStatusCompleted), created.Status,
+		"panel must only queue the campaign")
+
+	runCtx, cancel := context.WithCancel(ctx)
+	env.handler.StartBroadcastWorker(runCtx)
+	t.Cleanup(func() {
+		cancel()
+		env.handler.WaitForBackgroundGoroutines()
+	})
+
+	require.Eventually(t, func() bool {
+		cur, err := env.db.GetBroadcast(ctx, created.ID)
+		return err == nil && cur.Status == string(database.BroadcastStatusCompleted)
+	}, 5*time.Second, 10*time.Millisecond)
+
+	var delivered []string
+	for _, msg := range env.botAPI.GetAllSentMessages() {
+		if msg.ChatID == userChatID {
+			delivered = append(delivered, msg.Text)
+		}
+	}
+	require.Len(t, delivered, 1, "HTTP-created campaign must reach the recipient exactly once")
+	assert.Equal(t, "Привет из HTTP панели", delivered[0])
+}
+
+// scheduledAt \u2014 RFC3339 с секундной точностью: панель сериализует planned_at
+// из input[type=datetime-local] так же, без дробной части.
+func scheduledAt(ts time.Time) string {
+	return ts.Truncate(time.Second).Format(time.RFC3339)
 }

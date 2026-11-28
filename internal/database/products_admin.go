@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 )
@@ -250,33 +252,28 @@ func validateProductFields(p *Product) error {
 		return invalidProduct("price_cents", "must be non-negative")
 	}
 
-	if len(p.Name) > maxProductNameLen {
+	p.Name = strings.TrimSpace(p.Name)
+
+	if utf8.RuneCountInString(p.Name) > maxProductNameLen {
 		return invalidProduct("name", fmt.Sprintf("must be at most %d characters", maxProductNameLen))
 	}
-
-	p.Name = strings.TrimSpace(p.Name)
 
 	if p.Currency == "" {
 		p.Currency = "RUB"
 	} else if !isValidCurrency(p.Currency) {
-		return invalidProduct("currency", "must be three uppercase latin letters")
+		return invalidProduct("currency", fmt.Sprintf("must be one of %s", strings.Join(SupportedCurrencies, "/")))
 	}
 
 	return nil
 }
 
+// SupportedCurrencies — единый реестр валют каталога. Провайдер принимает
+// только фиат (RUB/USD/EUR), Telegram Stars — только XTR; свободный трёхбуквенный
+// код ломал форматтер панели (Intl.NumberFormat бросает RangeError).
+var SupportedCurrencies = []string{"RUB", "USD", "EUR", "XTR"}
+
 func isValidCurrency(code string) bool {
-	if len(code) != 3 {
-		return false
-	}
-
-	for i := range len(code) {
-		if code[i] < 'A' || code[i] > 'Z' {
-			return false
-		}
-	}
-
-	return true
+	return slices.Contains(SupportedCurrencies, code)
 }
 
 // classifyProductWriteError maps SQLite's unique-index violation (and a lost

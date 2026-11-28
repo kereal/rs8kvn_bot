@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { api } from '../lib/api.js'
   import { formatDate, formatTime, humanError } from '../lib/format.js'
+  import { createLatestGuard } from '../lib/latest.js'
 
   // Словарь статусов — локальная константа вью (см. 00-common.md).
   const STATUS = {
@@ -38,8 +39,12 @@
   const EXPIRING_LABELS = { 24: '24 ч', 168: '7 дней', 336: '14 дней', 720: '30 дней' }
 
   let debounceTimer
+  // Гонка фильтров: более медленный ответ старого фильтра не должен
+  // перезаписать строки нового.
+  const latest = createLatestGuard()
 
   async function load() {
+    const isCurrent = latest.begin()
     loading = true
     error = ''
     const params = new URLSearchParams()
@@ -54,13 +59,18 @@
 
     try {
       const data = await api.get(`/admin/api/subscriptions?${params}`)
+      if (!isCurrent()) return
       items = data.items || []
       total = data.total || 0
       updatedAt = new Date().toISOString()
     } catch (err) {
+      if (!isCurrent()) return
+      // Строки другого фильтра нельзя оставлять под новым: это чужие данные.
+      items = []
+      total = 0
       error = humanError(err)
     } finally {
-      loading = false
+      if (isCurrent()) loading = false
     }
   }
 

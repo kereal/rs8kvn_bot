@@ -658,7 +658,16 @@ func TestMigration_042_BackfillsAndUniquesBroadcastIdempotencyKeys(t *testing.T)
 		VALUES ('duplicate', 'text', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`, keys[0])
 	require.Error(t, err, "idempotency key must be unique")
 
+	// Down-миграция 042: schema 42 → 41 (drop index + drop column). Релизный
+	// runbook опирается на этот откат — версия и схема должны совпасть.
 	require.NoError(t, m.Migrate(41))
+
+	var rolledBackVersion uint
+	var rolledBackDirty bool
+	require.NoError(t, sqlDB.QueryRow(`SELECT version, dirty FROM schema_migrations`).Scan(&rolledBackVersion, &rolledBackDirty))
+	assert.Equal(t, uint(41), rolledBackVersion)
+	assert.False(t, rolledBackDirty)
+
 	rows, err = sqlDB.Query(`PRAGMA table_info(broadcasts)`)
 	require.NoError(t, err)
 	defer rows.Close()

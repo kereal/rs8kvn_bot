@@ -28,6 +28,9 @@ type SyncService struct {
 	db      interfaces.SyncStore
 	clients NodeClients
 	nodes   []database.Node
+	// runtime, when set, overrides clients/nodes with the live snapshot the
+	// admin panel refreshes after a node mutation (no restart needed).
+	runtime *NodeRuntime
 	// nodeHealth — снимок доступности нод по последнему проходу синка.
 	// Заменяется целиком одним писателем, поэтому читателей не нужно
 	// сериализовать: /readyz читает карту без блокировок.
@@ -57,6 +60,36 @@ func NewSyncService(db interfaces.SyncStore, clients NodeClients, nodes []databa
 		locks:       make(map[uint]*subscriptionSyncLock),
 		lockTimeout: 2 * time.Minute,
 	}
+}
+
+// SetNodeRuntime attaches the live node registry shared with the subscription
+// service and the admin panel.
+func (s *SyncService) SetNodeRuntime(runtime *NodeRuntime) {
+	s.runtime = runtime
+}
+
+// nodeSnapshot resolves the node configuration for one operation (see
+// SubscriptionService.nodeSnapshot).
+func (s *SyncService) nodeSnapshot() ([]database.Node, NodeClients) {
+	if s.runtime != nil {
+		return s.runtime.Snapshot()
+	}
+
+	return s.nodes, s.clients
+}
+
+// nodeClients is the shorthand used on the per-node paths.
+func (s *SyncService) nodeClients() NodeClients {
+	_, clients := s.nodeSnapshot()
+
+	return clients
+}
+
+// runtimeNodes is the shorthand used by the node-list loops.
+func (s *SyncService) runtimeNodes() []database.Node {
+	nodes, _ := s.nodeSnapshot()
+
+	return nodes
 }
 
 // lockSubscription acquires a per-subscription lock and returns an unlock
@@ -199,25 +232,15 @@ func (s *SyncService) markAllForRemovalLocked(ctx context.Context, subscriptionI
 	logger.Debug("mark all nodes for removal",
 		zap.Uint("subscription_id", subscriptionID))
 
-	nodes, err := s.db.GetBySubscriptionID(ctx, subscriptionID)
+	// Один bulk UPDATE: сбой откатывает все статусы разом, а не оставляет
+	// половину привязок active (раньше обход по одной писал частичное состояние).
+	err := s.db.MarkAllSubscriptionNodesPendingRemove(ctx, subscriptionID)
 	if err != nil {
-		return fmt.Errorf("mark all for removal: load nodes: %w", err)
-	}
-
-	for _, sn := range nodes {
-		err := s.db.UpdateSubscriptionNodeStatus(ctx, sn.SubscriptionID, sn.NodeID, database.SyncStatusPendingRemove)
-		if err != nil {
-			return fmt.Errorf("mark all for removal: set pending_remove node %d: %w", sn.NodeID, err)
-		}
-
-		logger.Debug("marked node for removal",
-			zap.Uint("subscription_id", subscriptionID),
-			zap.Uint("node_id", sn.NodeID))
+		return fmt.Errorf("mark all for removal: %w", err)
 	}
 
 	logger.Debug("mark all for removal completed",
-		zap.Uint("subscription_id", subscriptionID),
-		zap.Int("nodes_processed", len(nodes)))
+		zap.Uint("subscription_id", subscriptionID))
 
 	return nil
 }
@@ -279,8 +302,9 @@ func (s *SyncService) syncNodes(ctx context.Context, sub *database.Subscription,
 		return fmt.Errorf("sync subscription: nil subscription")
 	}
 
-	nodeTypes := make(map[uint]database.NodeType, len(s.nodes))
-	for _, n := range s.nodes {
+	runtimeNodes := s.runtimeNodes()
+	nodeTypes := make(map[uint]database.NodeType, len(runtimeNodes))
+	for _, n := range runtimeNodes {
 		nodeTypes[n.ID] = n.Type
 	}
 
@@ -488,7 +512,7 @@ func (s *SyncService) fallbackUpdateToCreate(ctx context.Context, sn *database.S
 // The auto-renew profile is preserved from the panel (read-modify-write):
 // manual admin edits must not be overwritten by product defaults.
 func (s *SyncService) processPendingUpdate(ctx context.Context, sn *database.SubscriptionNode, sub *database.Subscription) error {
-	client, ok := s.clients.Provision(sn.NodeID)
+	client, ok := s.nodeClients().Provision(sn.NodeID)
 	if !ok {
 		return s.retryUnavailableNode(ctx, sn, sub, "pending_update")
 	}
@@ -606,7 +630,7 @@ func (s *SyncService) buildNodeProvision(ctx context.Context, sub *database.Subs
 			case profileDefault:
 				defaultRenewProfile(&provision)
 			case profilePreserve:
-				reader, hasReader := s.clients.Reader(nodeID)
+				reader, hasReader := s.nodeClients().Reader(nodeID)
 				if !hasReader {
 					defaultRenewProfile(&provision)
 
@@ -671,7 +695,7 @@ func panelRenewProfile(ctx context.Context, reader interfaces.XUIClientReader, e
 // The auto-renew profile is the product default written explicitly (monthly/1,
 // reset=config.SubscriptionResetDay, resetMax=0), not the panel-side profile.
 func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.SubscriptionNode, sub *database.Subscription) error {
-	client, ok := s.clients.Provision(sn.NodeID)
+	client, ok := s.nodeClients().Provision(sn.NodeID)
 	if !ok {
 		return s.retryUnavailableNode(ctx, sn, sub, "pending_add")
 	}
@@ -756,7 +780,7 @@ func (s *SyncService) processPendingRemove(ctx context.Context, sn *database.Sub
 		return nil
 	}
 
-	client, ok := s.clients.Provision(sn.NodeID)
+	client, ok := s.nodeClients().Provision(sn.NodeID)
 	if !ok {
 		return s.retryUnavailableNode(ctx, sn, sub, "pending_remove")
 	}
@@ -1136,7 +1160,7 @@ func (s *SyncService) releaseRecoveredNodes(ctx context.Context) {
 			return
 		}
 
-		reader, ok := s.clients.Reader(nodeID)
+		reader, ok := s.nodeClients().Reader(nodeID)
 		if !ok {
 			continue
 		}
@@ -1171,14 +1195,15 @@ func (s *SyncService) releaseRecoveredNodes(ctx context.Context) {
 // снимок доступности. /readyz и алерты видят результат без живого запроса к
 // панели: проверка готовности не должна ходить по сети.
 func (s *SyncService) refreshNodeHealth(ctx context.Context) {
-	health := make(map[uint]bool, len(s.nodes))
+	runtimeNodes := s.runtimeNodes()
+	health := make(map[uint]bool, len(runtimeNodes))
 
-	for _, node := range s.nodes {
+	for _, node := range runtimeNodes {
 		if !node.IsActive || ctx.Err() != nil {
 			continue
 		}
 
-		reader, ok := s.clients.Reader(node.ID)
+		reader, ok := s.nodeClients().Reader(node.ID)
 		if !ok {
 			continue
 		}
@@ -1373,7 +1398,7 @@ func (s *SubscriptionService) activeReaders(activeNodeIDs map[uint]struct{}, ema
 			}
 		}
 
-		reader, ok := s.clients.Reader(node.ID)
+		reader, ok := s.nodeClients().Reader(node.ID)
 		if !ok {
 			continue
 		}
@@ -1423,7 +1448,7 @@ func (s *SyncService) ResetSubscriptionTraffic(ctx context.Context, subscription
 			continue
 		}
 
-		client, ok := s.clients.Provision(sn.NodeID)
+		client, ok := s.nodeClients().Provision(sn.NodeID)
 		if !ok {
 			errs = append(errs, fmt.Errorf("node %d: client is not configured", sn.NodeID))
 			result.Failed++

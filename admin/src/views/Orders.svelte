@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { api } from '../lib/api.js'
   import { formatDate, formatMoney, formatTime, humanError } from '../lib/format.js'
+  import { createLatestGuard } from '../lib/latest.js'
 
   // Словарь статусов — локальная константа вью: форматирование сущности — не
   // забота общего format.js (см. ТЗ 07 §7).
@@ -35,8 +36,11 @@
 
   let debounceTimer
   let updatedAt = $state(null)
+  // Гонка фильтров: медленный ответ старого фильтра не перезаписывает новый.
+  const latest = createLatestGuard()
 
   async function load() {
+    const isCurrent = latest.begin()
     loading = true
     error = ''
     const params = new URLSearchParams()
@@ -53,13 +57,18 @@
 
     try {
       const data = await api.get(`/admin/api/orders?${params}`)
+      if (!isCurrent()) return
       items = data.items || []
       total = data.total || 0
       updatedAt = new Date().toISOString()
     } catch (err) {
+      if (!isCurrent()) return
+      // Не показываем строки предыдущего фильтра как результат нового.
+      items = []
+      total = 0
       error = humanError(err)
     } finally {
-      loading = false
+      if (isCurrent()) loading = false
     }
   }
 

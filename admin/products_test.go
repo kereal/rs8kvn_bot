@@ -112,6 +112,28 @@ func TestAPI_ProductsCreateRejectsZeroDuration(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), `"duration_days"`)
 }
 
+// W7: валюта — из единого реестра. Незнакомый код обязан получить 400
+// validation details.currency: раньше "ABC" доходил до БД и ломал
+// Intl.NumberFormat во фронтенде (RangeError на всём экране).
+func TestAPI_ProductsRejectUnknownCurrency(t *testing.T) {
+	t.Parallel()
+
+	srv, db := newTestServer(t)
+
+	plan := &database.Plan{Name: "currency-plan", IsActive: true, DevicesLimit: 2}
+	require.NoError(t, db.GetDB().Create(plan).Error)
+
+	rec := do(t, srv, http.MethodPost, "/admin/api/products", testToken,
+		`{"plan_id":`+strconv.FormatUint(uint64(plan.ID), 10)+`,"name":"Bad","duration_days":30,"price_cents":100,"currency":"ABC","is_active":true}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"validation"`)
+	assert.Contains(t, rec.Body.String(), `"currency"`)
+
+	var count int64
+	require.NoError(t, db.GetDB().Model(&database.Product{}).Count(&count).Error)
+	assert.Zero(t, count, "invalid currency must not reach the catalogue")
+}
+
 func TestAPI_ProductsRequireToken(t *testing.T) {
 	t.Parallel()
 

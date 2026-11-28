@@ -149,6 +149,48 @@ func (s *Service) DeleteSubscriptionByID(ctx context.Context, id uint) (*Subscri
 	return &deleted, nil
 }
 
+// MarkSubscriptionRevokedCAS flips the subscription to revoked only when the
+// current status allows it. The transition rewrites status and updated_at and
+// nothing else: the previous full-row UPDATE could overwrite a paid activation
+// that ConfirmOrderPaidCAS committed between the read and the write.
+//
+// applied=false means the row was already revoked/canceled (or gone); the caller
+// treats that as "nothing to revoke" instead of reporting a false success.
+func (s *Service) MarkSubscriptionRevokedCAS(ctx context.Context, id uint) (bool, error) {
+	result := s.db.WithContext(ctx).Model(&Subscription{}).
+		Where("id = ? AND status NOT IN ?", id, []string{
+			string(SubscriptionStatusRevoked),
+			string(SubscriptionStatusCanceled),
+		}).
+		Updates(map[string]any{
+			"status":     string(SubscriptionStatusRevoked),
+			"updated_at": time.Now().UTC(),
+		})
+	if result.Error != nil {
+		return false, fmt.Errorf("mark subscription %d revoked: %w", id, result.Error)
+	}
+
+	return result.RowsAffected > 0, nil
+}
+
+// ListActiveSubscriptionIDsByPlan returns the IDs of active subscriptions on
+// the plan. The admin panel calls it after replacing a plan's node set so the
+// DB-setup phase can move every affected subscription onto the new nodes.
+func (s *Service) ListActiveSubscriptionIDsByPlan(ctx context.Context, planID uint) ([]uint, error) {
+	var ids []uint
+
+	err := s.db.WithContext(ctx).
+		Model(&Subscription{}).
+		Where("plan_id = ? AND status = ?", planID, string(SubscriptionStatusActive)).
+		Order("id ASC").
+		Pluck("id", &ids).Error
+	if err != nil {
+		return nil, fmt.Errorf("list active subscriptions for plan %d: %w", planID, err)
+	}
+
+	return ids, nil
+}
+
 // GetLatestSubscriptions retrieves the latest N subscriptions ordered by creation date.
 func (s *Service) GetLatestSubscriptions(ctx context.Context, limit int) ([]Subscription, error) {
 	var subs []Subscription

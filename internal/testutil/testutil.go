@@ -532,6 +532,7 @@ type ServiceStoreFake struct {
 	GetPendingBySubscriptionIDFunc              func(ctx context.Context, subscriptionID uint) ([]database.SubscriptionNode, error)
 	GetPendingSyncFunc                          func(ctx context.Context) ([]database.SubscriptionNode, error)
 	GetNodesWithParkedSyncFunc                  func(ctx context.Context, parkedAfter time.Time) ([]uint, error)
+	ListActiveSubscriptionIDsByPlanFunc         func(ctx context.Context, planID uint) ([]uint, error)
 	GetPlanByIDFunc                             func(ctx context.Context, planID uint) (*database.Plan, error)
 	GetPlanByNameFunc                           func(ctx context.Context, name string) (*database.Plan, error)
 	GetProductByIDFunc                          func(ctx context.Context, id uint) (*database.Product, error)
@@ -539,6 +540,7 @@ type ServiceStoreFake struct {
 	InsertAuditLogFunc                          func(ctx context.Context, e *database.AuditLog) error
 	CountSubscriptionNodesByStatusFunc          func(ctx context.Context) (map[string]int64, error)
 	CountParkedSubscriptionNodesFunc            func(ctx context.Context, parkedAfter time.Time) (int64, error)
+	MarkAllSubscriptionNodesPendingRemoveFunc   func(ctx context.Context, subscriptionID uint) error
 	MarkActiveNodesPendingUpdateFunc            func(ctx context.Context, subID uint, targetNodeIDs []uint) error
 	MarkPaymentCreationUncertainFunc            func(ctx context.Context, orderID uint, uncertain bool) (bool, error)
 	ReleaseReminderFunc                         func(ctx context.Context, id uint, bit int, expiresAt time.Time) error
@@ -551,6 +553,7 @@ type ServiceStoreFake struct {
 	ExpirePendingOrderFunc                      func(ctx context.Context, orderID uint) (bool, error)
 	UpdateRetryFunc                             func(ctx context.Context, subID, nodeID uint, retryCount int, retryAt *time.Time, lastErr *string) error
 	UpdateSubscriptionFunc                      func(ctx context.Context, sub *database.Subscription) error
+	MarkSubscriptionRevokedCASFunc              func(ctx context.Context, id uint) (bool, error)
 	UpdateSubscriptionNodeStatusFunc            func(ctx context.Context, subID, nodeID uint, status database.SyncStatus) error
 	UpsertSubscriptionNodeFunc                  func(ctx context.Context, sn *database.SubscriptionNode) error
 }
@@ -998,6 +1001,14 @@ func (m *ServiceStoreFake) GetNodesByPlanID(ctx context.Context, planID uint) ([
 	return nil, gorm.ErrRecordNotFound
 }
 
+func (m *ServiceStoreFake) ListActiveSubscriptionIDsByPlan(ctx context.Context, planID uint) ([]uint, error) {
+	if m.ListActiveSubscriptionIDsByPlanFunc != nil {
+		return m.ListActiveSubscriptionIDsByPlanFunc(ctx, planID)
+	}
+
+	return nil, nil
+}
+
 func (m *ServiceStoreFake) GetNodesByPlanName(ctx context.Context, planName string) ([]database.Node, error) {
 	if m.GetNodesByPlanNameFunc != nil {
 		return m.GetNodesByPlanNameFunc(ctx, planName)
@@ -1259,6 +1270,33 @@ func (m *ServiceStoreFake) InsertAuditLog(ctx context.Context, e *database.Audit
 	return nil
 }
 
+func (m *ServiceStoreFake) MarkAllSubscriptionNodesPendingRemove(ctx context.Context, subscriptionID uint) error {
+	if m.MarkAllSubscriptionNodesPendingRemoveFunc != nil {
+		return m.MarkAllSubscriptionNodesPendingRemoveFunc(ctx, subscriptionID)
+	}
+
+	// The fake has no shared binding storage: drive the per-node hook the test
+	// already provided. Atomicity of the real bulk UPDATE is covered against
+	// SQLite in internal/database.
+	rows, err := m.GetBySubscriptionID(ctx, subscriptionID)
+	if err != nil {
+		return err
+	}
+
+	for _, row := range rows {
+		if m.UpdateSubscriptionNodeStatusFunc == nil {
+			continue
+		}
+
+		err := m.UpdateSubscriptionNodeStatusFunc(ctx, row.SubscriptionID, row.NodeID, database.SyncStatusPendingRemove)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 func (m *ServiceStoreFake) MarkActiveNodesPendingUpdate(ctx context.Context, subID uint, targetNodeIDs []uint) error {
 	if m.MarkActiveNodesPendingUpdateFunc != nil {
 		return m.MarkActiveNodesPendingUpdateFunc(ctx, subID, targetNodeIDs)
@@ -1381,6 +1419,41 @@ func (m *ServiceStoreFake) UpdateRetry(ctx context.Context, subID, nodeID uint, 
 	}
 
 	return nil
+}
+
+func (m *ServiceStoreFake) MarkSubscriptionRevokedCAS(ctx context.Context, id uint) (bool, error) {
+	if m.MarkSubscriptionRevokedCASFunc != nil {
+		return m.MarkSubscriptionRevokedCASFunc(ctx, id)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	sub, ok := m.SubscriptionsByID[id]
+	if !ok {
+		for _, candidate := range m.Subscriptions {
+			if candidate.ID == id {
+				sub, ok = candidate, true
+
+				break
+			}
+		}
+	}
+
+	if !ok {
+		// Тесты часто обходятся одним GetByIDFunc: строку они считают
+		// существующей, а CAS на реальной БД её бы нашёл.
+		return true, nil
+	}
+
+	switch sub.Status {
+	case string(database.SubscriptionStatusRevoked), string(database.SubscriptionStatusCanceled):
+		return false, nil
+	}
+
+	sub.Status = string(database.SubscriptionStatusRevoked)
+
+	return true, nil
 }
 
 func (m *ServiceStoreFake) UpdateSubscription(ctx context.Context, sub *database.Subscription) error {

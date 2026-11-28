@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "check": "svelte-check --tsconfig ./jsconfig.json --output human"
+    "check": "svelte-check --tsconfig ./jsconfig.json --output human",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "svelte": "^5.46.0"

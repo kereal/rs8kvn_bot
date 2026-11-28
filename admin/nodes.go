@@ -11,8 +11,11 @@ import (
 
 	"github.com/kereal/rs8kvn_bot/internal/config"
 	"github.com/kereal/rs8kvn_bot/internal/database"
+	"github.com/kereal/rs8kvn_bot/internal/logger"
 	"github.com/kereal/rs8kvn_bot/internal/service"
 	"github.com/kereal/rs8kvn_bot/internal/xui"
+
+	"go.uber.org/zap"
 )
 
 // NodeStore — узкий контракт экрана «Ноды». Конкретный *database.Service
@@ -97,6 +100,8 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.refreshNodeRuntime(r.Context(), "create node")
+
 	writeNode(w, http.StatusCreated, s, r, node.ID)
 }
 
@@ -121,6 +126,8 @@ func (s *Server) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.refreshNodeRuntime(r.Context(), "update node")
+
 	writeNode(w, http.StatusOK, s, r, id)
 }
 
@@ -136,6 +143,10 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+
+	// Runtime-снимок обновляется только после физического удаления строки:
+	// guard 409 in_use выше уже отсёк ссылающиеся ноды.
+	s.refreshNodeRuntime(r.Context(), "delete node")
 
 	// Удалённая строка без счётчиков (они обнулились вместе с зависимостями):
 	// UI показывает, что именно удалил.
@@ -183,11 +194,38 @@ func (s *Server) handlePutPlanNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// DB-setup-фаза для существующих активных подписок плана: новые ноды →
+	// pending_add, удалённые → pending_remove. Ошибка возвращается оператору:
+	// без неё воркеру нечего ретраить (внешняя отдача — best-effort внутри).
+	if s.planNodesReconciler != nil {
+		err = s.planNodesReconciler.ReconcilePlanSubscriptions(r.Context(), id)
+		if err != nil {
+			s.writeStoreError(w, "reconcile plan subscriptions", err)
+
+			return
+		}
+	}
+
 	if ids == nil {
 		ids = []uint{}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"node_ids": ids})
+}
+
+// refreshNodeRuntime пересобирает runtime-реестр клиентов после коммита
+// DB-мутации ноды. Мутация уже состоялась, поэтому ошибка не превращается в
+// 500 для оператора (иначе «сделано на сервере, ошибка в панели»): она
+// логируется, а следующий mutation/рестарт восстановит снимок.
+func (s *Server) refreshNodeRuntime(ctx context.Context, op string) {
+	if s.nodeRuntime == nil {
+		return
+	}
+
+	err := s.nodeRuntime.SyncNodeRuntime(ctx)
+	if err != nil {
+		logger.Warn("admin: failed to refresh node runtime after "+op, zap.Error(err))
+	}
 }
 
 // nodeHealthResult — результат ручной диагностики. Ошибка сети — данные, а не
@@ -238,7 +276,7 @@ func (s *Server) checkNodeHealth(r *http.Request, node *database.Node) nodeHealt
 	// Кривой host — результат диагностики (available:false), а не ошибка API.
 	client, err := xui.NewClient(node.Host, node.APIToken)
 	if err != nil {
-		result.Error = err.Error()
+		result.Error = sanitizeNodeHealthError(err.Error(), node)
 
 		return result
 	}
@@ -252,7 +290,7 @@ func (s *Server) checkNodeHealth(r *http.Request, node *database.Node) nodeHealt
 	result.LatencyMS = time.Since(start).Milliseconds()
 
 	if err != nil {
-		result.Error = err.Error()
+		result.Error = sanitizeNodeHealthError(err.Error(), node)
 
 		return result
 	}

@@ -95,7 +95,7 @@ func buildSubscriptionAdminQuery(s *Service, ctx context.Context, f Subscription
 			// Строковый запрос: точное совпадение по публичному
 			// subscription_id или частичное по username — в одном WHERE,
 			// чтобы поиск «на глаз» находил обе сущности.
-			q = q.Where("(subscriptions.subscription_id = ? OR subscriptions.username LIKE ?)", f.Query, "%"+f.Query+"%")
+			q = q.Where("(subscriptions.subscription_id = ? OR subscriptions.username LIKE ? ESCAPE '\\')", f.Query, "%"+escapeLikePattern(f.Query)+"%")
 		}
 	}
 

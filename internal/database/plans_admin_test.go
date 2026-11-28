@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -108,6 +109,78 @@ func TestUpdatePlan_GuardsDefaultPlans(t *testing.T) {
 	freeRenamed := *free
 	freeRenamed.Name = "renamed-free"
 	require.ErrorIs(t, svc.UpdatePlan(ctx, &freeRenamed), ErrPlanProtected)
+}
+
+func TestUpdatePlan_ProtectedNameWithWhitespace(t *testing.T) {
+	t.Parallel()
+
+	svc := newTestService(t)
+	ctx := context.Background()
+
+	free, err := svc.GetPlanByName(ctx, FreePlanName)
+	require.NoError(t, err)
+
+	padded := *free
+	padded.Name = "  free  "
+	require.ErrorIs(t, svc.UpdatePlan(ctx, &padded), ErrPlanProtected)
+
+	still, err := svc.GetPlanByID(ctx, free.ID)
+	require.NoError(t, err)
+	assert.Equal(t, FreePlanName, still.Name, "protected plan must keep its name")
+
+	trial, err := svc.GetPlanByName(ctx, TrialPlanName)
+	require.NoError(t, err)
+
+	trialPadded := *trial
+	trialPadded.Name = "\ttrial "
+	require.ErrorIs(t, svc.UpdatePlan(ctx, &trialPadded), ErrPlanProtected)
+
+	stillTrial, err := svc.GetPlanByID(ctx, trial.ID)
+	require.NoError(t, err)
+	assert.Equal(t, TrialPlanName, stillTrial.Name)
+}
+
+func TestUpdatePlan_NormalisesWhitespace(t *testing.T) {
+	t.Parallel()
+
+	svc := newTestService(t)
+	ctx := context.Background()
+
+	plan := &Plan{Name: "normalised", IsActive: true, DevicesLimit: 1}
+	require.NoError(t, svc.CreatePlan(ctx, plan))
+
+	plan.Name = "  edited-with-spaces  "
+	require.NoError(t, svc.UpdatePlan(ctx, plan))
+
+	got, err := svc.GetPlanByID(ctx, plan.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "edited-with-spaces", got.Name)
+}
+
+func TestPlanAndProductNameLimitsCountRunes(t *testing.T) {
+	t.Parallel()
+
+	svc := newTestService(t)
+	ctx := context.Background()
+
+	// 30 Cyrillic characters = 60 bytes: the byte-based check rejected this.
+	plan := &Plan{Name: strings.Repeat("п", 30), IsActive: true, DevicesLimit: 1}
+	require.NoError(t, svc.CreatePlan(ctx, plan))
+
+	tooLong := &Plan{Name: strings.Repeat("п", maxPlanNameLen+1), IsActive: true, DevicesLimit: 1}
+	require.ErrorIs(t, svc.CreatePlan(ctx, tooLong), ErrPlanInvalid)
+
+	product := &Product{
+		PlanID: plan.ID, Name: strings.Repeat("п", 60), DurationDays: 30,
+		Currency: "RUB", IsActive: true,
+	}
+	require.NoError(t, svc.CreateProduct(ctx, product))
+
+	tooLongProduct := &Product{
+		PlanID: plan.ID, Name: strings.Repeat("п", maxProductNameLen+1), DurationDays: 60,
+		Currency: "RUB", IsActive: true,
+	}
+	require.ErrorIs(t, svc.CreateProduct(ctx, tooLongProduct), ErrProductInvalid)
 }
 
 func TestUpdatePlan_ChangesFields(t *testing.T) {

@@ -72,11 +72,11 @@ func buildOrderAdminQuery(s *Service, ctx context.Context, f OrderAdminFilter) *
 		if tgid, ok := numericTelegramID(f.Query); ok {
 			// Равенство по telegram_id использует idx_subscriptions_telegram_id.
 			q = q.Where(
-				"(CAST(subscriptions.telegram_id AS TEXT) = ? OR orders.provider_payment_id LIKE ?)",
-				strconv.FormatInt(tgid, 10), "%"+f.Query+"%",
+				"(CAST(subscriptions.telegram_id AS TEXT) = ? OR orders.provider_payment_id LIKE ? ESCAPE '\\')",
+				strconv.FormatInt(tgid, 10), "%"+escapeLikePattern(f.Query)+"%",
 			)
 		} else {
-			q = q.Where("orders.provider_payment_id LIKE ?", "%"+f.Query+"%")
+			q = q.Where("orders.provider_payment_id LIKE ? ESCAPE '\\'", "%"+escapeLikePattern(f.Query)+"%")
 		}
 	}
 
@@ -88,6 +88,16 @@ func buildOrderAdminQuery(s *Service, ctx context.Context, f OrderAdminFilter) *
 	}
 
 	return q
+}
+
+// escapeLikePattern экранирует спецсимволы LIKE (\\, % и _) в пользовательском
+// вводе: «100%» и «a_b» должны искаться буквально, а не как шаблоны.
+// Вызывающий обязан добавить ESCAPE '\\' к LIKE.
+func escapeLikePattern(s string) string {
+	s = strings.ReplaceAll(s, "\\", "\\\\")
+	s = strings.ReplaceAll(s, "%", "\\%")
+
+	return strings.ReplaceAll(s, "_", "\\_")
 }
 
 // numericTelegramID распознаёт поиск по цифрам со знаком (trial-подписки имеют
@@ -269,8 +279,9 @@ type revenueRefundTotals struct {
 	ChargebackCount int64
 }
 
-// parseRefundDetails разбирает details события возврата. Пустые/битые details
-// или отсутствие суммы дают ok=false: факт без суммы в агрегат не попадает.
+// parseRefundDetails разбирает details события возврата. Пустые/битые details,
+// отсутствие суммы или валюты дают ok=false: факт без денег в агрегат не
+// попадает (сумма в minor units, поэтому 0 — тоже «нет суммы»).
 func parseRefundDetails(raw string) (auditRefundDetails, bool) {
 	var details auditRefundDetails
 	err := json.Unmarshal([]byte(raw), &details)
@@ -278,7 +289,7 @@ func parseRefundDetails(raw string) (auditRefundDetails, bool) {
 		return details, false
 	}
 
-	if details.Currency == "" {
+	if details.Currency == "" || details.AmountCents <= 0 {
 		return details, false
 	}
 
@@ -350,6 +361,12 @@ func pickRevenueCurrency(currencies []string) string {
 // разность. Возврат приходит из audit_log, поэтому возврат в периоде может
 // относиться к оплате прошлого периода — это период возврата, а не оплаты.
 //
+// Факт оплаты определяется по paid_at, а не по текущему status: возврат и
+// чарджбэк переводят заказ в canceled, сохраняя paid_at, и оплата 100 ₽ с
+// возвратом 100 ₽ обязана остаться gross=100, refund=100, net=0. Поэтому
+// canceled-заказ с заполненным paid_at входит в выручку, а «оплачен и затем
+// истёк» — тоже (paid_at не сбрасывается). Pending/expired без paid_at — нет.
+//
 // Дни без оплаченных заказов заполняются нулями в Go — SQL не порождает пустые
 // дни. Отменённые и истёкшие считаются по created_at в том же окне (paid_at у
 // них не заполняется); оплаченные — по paid_at. now передаётся вызывающей
@@ -364,14 +381,14 @@ func (s *Service) GetRevenueStats(ctx context.Context, days int, currency string
 	from := today.AddDate(0, 0, -(days - 1))
 	to := today.AddDate(0, 0, 1) // to — исключающая граница следующего дня
 
-	// Все валюты оплаченных заказов периода в стабильном порядке. Выбор
-	// валюты делается по оплаченным: сумма всегда относится к валюте, в
-	// которой были оплаты; canceled/expired фильтруются той же валютой.
+	// Все валюты оплат периода в стабильном порядке. Выбор валюты делается
+	// по оплатам (paid_at), а не по текущему статусу: возврат не должен
+	// прятать валюту уже состоявшейся оплаты.
 	var currencies []string
 	err := s.db.WithContext(ctx).Raw(`
 		SELECT DISTINCT currency FROM orders
-		WHERE status = ? AND paid_at >= ? AND paid_at < ?
-		ORDER BY currency`, OrderStatusPaid, from, to).Scan(&currencies).Error
+		WHERE paid_at IS NOT NULL AND paid_at >= ? AND paid_at < ?
+		ORDER BY currency`, from, to).Scan(&currencies).Error
 	if err != nil {
 		return RevenueStats{}, fmt.Errorf("failed to list revenue currencies: %w", err)
 	}
@@ -399,8 +416,8 @@ func (s *Service) GetRevenueStats(ctx context.Context, days int, currency string
 	err = s.db.WithContext(ctx).Raw(`
 		SELECT date(paid_at) AS day, COUNT(*) AS orders, SUM(`+revenueExpr+`) AS revenue
 		FROM orders
-		WHERE status = ? AND currency = ? AND paid_at >= ? AND paid_at < ?
-		GROUP BY date(paid_at)`, OrderStatusPaid, selected, from, to).Scan(&rows).Error
+		WHERE paid_at IS NOT NULL AND currency = ? AND paid_at >= ? AND paid_at < ?
+		GROUP BY date(paid_at)`, selected, from, to).Scan(&rows).Error
 	if err != nil {
 		return RevenueStats{}, fmt.Errorf("failed to aggregate daily revenue: %w", err)
 	}
@@ -425,8 +442,8 @@ func (s *Service) GetRevenueStats(ctx context.Context, days int, currency string
 	err = s.db.WithContext(ctx).Raw(`
 		SELECT COUNT(*) AS paid_orders, COALESCE(SUM(`+revenueExpr+`), 0) AS revenue
 		FROM orders
-		WHERE status = ? AND currency = ? AND paid_at >= ? AND paid_at < ?`,
-		OrderStatusPaid, selected, from, to).Scan(&paid).Error
+		WHERE paid_at IS NOT NULL AND currency = ? AND paid_at >= ? AND paid_at < ?`,
+		selected, from, to).Scan(&paid).Error
 	if err != nil {
 		return RevenueStats{}, fmt.Errorf("failed to aggregate paid totals: %w", err)
 	}

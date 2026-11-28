@@ -2,9 +2,12 @@ package service
 
 import (
 	"context"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/kereal/rs8kvn_bot/internal/config"
+	"github.com/kereal/rs8kvn_bot/internal/database"
 	"github.com/kereal/rs8kvn_bot/internal/logger"
 
 	"go.uber.org/zap"
@@ -32,6 +35,21 @@ type NodeLiveInfo struct {
 	LastOnline int64
 }
 
+// sanitizeNodeLiveError убирает из текста ошибки токен панели и userinfo в URL
+// (те же правила, что у ручного health-check в admin/node_health.go).
+func sanitizeNodeLiveError(message string, node *database.Node) string {
+	if node != nil {
+		if token := strings.TrimSpace(node.APIToken); token != "" {
+			message = strings.ReplaceAll(message, token, "***")
+		}
+	}
+
+	return userInfoInURLErrRe.ReplaceAllString(message, "://***@")
+}
+
+// userInfoInURLErrRe матчит userinfo в URL: «http://user:pass@host» → «://***@host».
+var userInfoInURLErrRe = regexp.MustCompile(`://[^/@\s]+@`)
+
 // GetNodeLive собирает живые данные ноды: пинг панели и трафик всех клиентов,
 // чья подписка активна на этой ноде (subscription_nodes, status='active').
 // Best-effort по образцу GetWithTraffic: ошибка на клиенте — Warn и продолжаем;
@@ -39,11 +57,22 @@ type NodeLiveInfo struct {
 func (s *SubscriptionService) GetNodeLive(ctx context.Context, nodeID uint) (*NodeLiveInfo, error) {
 	info := &NodeLiveInfo{NodeID: nodeID}
 
-	reader, ok := s.clients.Reader(nodeID)
+	nodes, clients := s.nodeSnapshot()
+	reader, ok := clients.Reader(nodeID)
 	if !ok {
 		info.PingError = "у ноды нет читателя панели (тип или нода выключена)"
 
 		return info, nil
+	}
+
+	var node *database.Node
+
+	for i := range nodes {
+		if nodes[i].ID == nodeID {
+			node = &nodes[i]
+
+			break
+		}
 	}
 
 	// Общий таймаут на весь опрос — как в ручной диагностике панели.
@@ -53,7 +82,9 @@ func (s *SubscriptionService) GetNodeLive(ctx context.Context, nodeID uint) (*No
 	start := time.Now()
 	err := reader.Ping(ctx)
 	if err != nil {
-		info.PingError = err.Error()
+		// Текст сетевой ошибки — свободная строка HTTP-клиента: токен панели и
+		// credentials в URL не должны попасть в ответ.
+		info.PingError = sanitizeNodeLiveError(err.Error(), node)
 
 		return info, nil
 	}

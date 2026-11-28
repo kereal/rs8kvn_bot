@@ -50,6 +50,9 @@ type SubscriptionNodeRepository interface {
 type SubscriptionCRUD interface {
 	CreateSubscription(ctx context.Context, sub *database.Subscription, inviteCode string) error
 	UpdateSubscription(ctx context.Context, sub *database.Subscription) error
+	// MarkSubscriptionRevokedCAS — атомарный переход в revoked только из
+	// не-revoked/canceled состояния (защита от гонки с оплатой).
+	MarkSubscriptionRevokedCAS(ctx context.Context, id uint) (bool, error)
 	DeleteSubscriptionByID(ctx context.Context, id uint) (*database.Subscription, error)
 }
 
@@ -272,6 +275,7 @@ type DatabaseService interface {
 type SubscriptionStore interface {
 	CreateSubscription(ctx context.Context, sub *database.Subscription, inviteCode string) error
 	UpdateSubscription(ctx context.Context, sub *database.Subscription) error
+	MarkSubscriptionRevokedCAS(ctx context.Context, id uint) (bool, error)
 	DeleteSubscriptionByID(ctx context.Context, id uint) (*database.Subscription, error)
 	GetByTelegramID(ctx context.Context, telegramID int64) (*database.Subscription, error)
 	GetAnyByTelegramID(ctx context.Context, telegramID int64) (*database.Subscription, error)
@@ -316,6 +320,8 @@ type SyncStore interface {
 	GetPendingBySubscriptionID(ctx context.Context, subscriptionID uint) ([]database.SubscriptionNode, error)
 	GetNodeByID(ctx context.Context, id uint) (*database.Node, error)
 	GetNodesByPlanID(ctx context.Context, planID uint) ([]database.Node, error)
+	// ListActiveSubscriptionIDsByPlan питает reconcile после смены нод плана.
+	ListActiveSubscriptionIDsByPlan(ctx context.Context, planID uint) ([]uint, error)
 	GetPlanByID(ctx context.Context, planID uint) (*database.Plan, error)
 	GetByTelegramID(ctx context.Context, telegramID int64) (*database.Subscription, error)
 	GetInviteByCode(ctx context.Context, code string) (*database.Invite, error)
@@ -324,6 +330,9 @@ type SyncStore interface {
 	DeleteSubscriptionNodesBySubscriptionID(ctx context.Context, subID uint) error
 	UpdateSubscriptionNodeStatus(ctx context.Context, subID, nodeID uint, status database.SyncStatus) error
 	UpsertSubscriptionNode(ctx context.Context, sn *database.SubscriptionNode) error
+	// MarkAllSubscriptionNodesPendingRemove — один атомарный UPDATE всех
+	// привязок подписки (депровизия при отзыве/удалении).
+	MarkAllSubscriptionNodesPendingRemove(ctx context.Context, subscriptionID uint) error
 	MarkActiveNodesPendingUpdate(ctx context.Context, subID uint, targetNodeIDs []uint) error
 	UpdateRetry(ctx context.Context, subID, nodeID uint, retryCount int, retryAt *time.Time, lastErr *string) error
 	// Parked-node recovery: парковка снимается, когда нода снова отвечает.

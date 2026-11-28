@@ -59,8 +59,11 @@
   function canDeactivate() {
     return (row.status === 'completed' || row.status === 'failed') && row.blocked_count + row.unreachable_count > 0
   }
+  // «Только чтение» = нет ни одной доступной мутации. Completed с
+  // заблокировавшими получателями — не read-only: деактивация остаётся
+  // доступной, поэтому баннер не должен противоречить кнопке рядом.
   function readOnly() {
-    return row.status === 'completed' || row.status === 'canceled'
+    return !canCancel() && !canRetry() && !canDeactivate()
   }
 
   async function cancelBroadcast() {
@@ -146,7 +149,9 @@
   </div>
 
   {#if readOnly()}
-    <div class="notice notice-ok" style="margin-bottom:12px">Рассылка завершена — только чтение</div>
+    <div class="notice notice-ok" style="margin-bottom:12px">
+      {row.status === 'canceled' ? 'Рассылка отменена' : 'Рассылка завершена'} — только чтение
+    </div>
   {/if}
   {#if notice}
     <div class="notice notice-ok">{notice}</div>

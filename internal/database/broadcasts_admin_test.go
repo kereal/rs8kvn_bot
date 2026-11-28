@@ -178,11 +178,74 @@ func TestBroadcastAdmin_ResetRetry(t *testing.T) {
 	assert.Equal(t, "infrastructure failure", updated.LastError, "last_error must survive the retry")
 	assert.Equal(t, 3, updated.RetryCount)
 
+	// Повторный retry уже перепланованной рассылки — no-op успех.
+	require.NoError(t, svc.ResetBroadcastRetry(ctx, failed.ID, now))
+
 	// Повтор допустим только для failed.
 	done := &Broadcast{Name: "Готова", MessageText: "Т", Status: string(BroadcastStatusCompleted)}
 	require.NoError(t, svc.CreateBroadcast(ctx, done))
 	err = svc.ResetBroadcastRetry(ctx, done.ID, now)
 	require.ErrorIs(t, err, ErrBroadcastLocked)
+}
+
+// W6: retry сбрасывает failed-получателей в pending — иначе ClaimBroadcastRecipients
+// не берёт их и повтор ничего не отправляет. Сообщение и аудитория сохраняются.
+func TestBroadcastAdmin_ResetRetryReopensFailedRecipients(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc := newTestService(t)
+
+	failed := &Broadcast{
+		Name:        "Провал с failed-получателем",
+		MessageText: "Текст, который должен сохраниться",
+		Status:      string(BroadcastStatusFailed),
+		Filters:     `{"audience":"all"}`,
+		SentCount:   1,
+		FailedCount: 1,
+		RecipientsState: `{"snapshot":true,"recipients":[` +
+			`{"id":1,"telegram_id":101,"status":"sent"},` +
+			`{"id":2,"telegram_id":102,"status":"failed","last_error":"timeout","attempts":2}]}`,
+	}
+	require.NoError(t, svc.CreateBroadcast(ctx, failed))
+
+	now := time.Now().UTC()
+	require.NoError(t, svc.ResetBroadcastRetry(ctx, failed.ID, now))
+
+	updated, err := svc.GetBroadcast(ctx, failed.ID)
+	require.NoError(t, err)
+	assert.Equal(t, string(BroadcastStatusScheduled), updated.Status)
+	assert.Equal(t, "Текст, который должен сохраниться", updated.MessageText)
+	assert.Equal(t, `{"audience":"all"}`, updated.Filters, "audience filters survive the retry")
+	assert.Equal(t, int64(1), updated.SentCount, "delivery counters are history, not reset")
+
+	state, err := parseBroadcastRecipientState(updated)
+	require.NoError(t, err)
+	require.Len(t, state.Recipients, 2)
+
+	byID := make(map[uint]BroadcastRecipient, len(state.Recipients))
+	for _, r := range state.Recipients {
+		byID[r.ID] = r
+	}
+
+	assert.Equal(t, BroadcastRecipientSent, byID[1].Status, "delivered recipients are not resent")
+	assert.Equal(t, BroadcastRecipientPending, byID[2].Status)
+	assert.Empty(t, byID[2].LastError)
+	assert.Equal(t, 0, byID[2].Attempts)
+
+	// Повторный retry идемпотентен: статусы не разъезжаются и дублей нет.
+	require.NoError(t, svc.ResetBroadcastRetry(ctx, failed.ID, now))
+
+	again, err := svc.GetBroadcast(ctx, failed.ID)
+	require.NoError(t, err)
+	state, err = parseBroadcastRecipientState(again)
+	require.NoError(t, err)
+	assert.Len(t, state.Recipients, 2)
+
+	for _, r := range state.Recipients {
+		if r.ID == 2 {
+			assert.Equal(t, BroadcastRecipientPending, r.Status)
+		}
+	}
 }
 
 func TestBroadcastAdmin_ListPagination(t *testing.T) {

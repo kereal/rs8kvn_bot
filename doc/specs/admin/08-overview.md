@@ -92,7 +92,13 @@
 
 Финансовая семантика (2026-11, без миграции):
 
-- `gross_revenue_cents` (= прежний `revenue_cents`) — оплаты периода;
+- `gross_revenue_cents` (= прежний `revenue_cents`) — оплаты периода по
+  **факту оплаты**: `paid_at IS NOT NULL AND paid_at ∈ [from,to)`, независимо
+  от текущего `status`. Возврат/чарджбэк переводят заказ в `canceled` с
+  сохранённым `paid_at`, поэтому оплата 100 ₽ + возврат 100 ₽ дают
+  `gross=100`, `refund=100`, `net=0`, а не `gross=0, net=-100`. «Оплачен и
+  затем истёк» (`canceled`/`expired` с `paid_at`) тоже входит в gross;
+  `paid_orders`, `avg_check_cents` — по той же базе;
 - `refunded_cents` — возвраты, **случившиеся** в периоде: сумма и валюта из
   `details` событий аудита `payment_refunded`, `payment_auto_refunded`,
   `chargeback_received`. Возврат по оплате прошлого периода уменьшает net

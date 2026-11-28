@@ -70,6 +70,14 @@ type Server struct {
 	nodeLive   NodeLiveSource // node detail: live panel read (SetNodeLiveSource)
 	syncQueue  SyncQueueStore // screen: sync queue (read-only)
 
+	// nodeRuntime — пересборка runtime-реестра клиентов после мутации ноды
+	// (SetNodeRuntimeSync). Без неё новый host/token и is_active применяются
+	// только после рестарта бота.
+	nodeRuntime NodeRuntimeSync
+	// planNodesReconciler — DB-setup-фаза для активных подписок плана после
+	// замены набора нод (SetPlanNodeReconciler).
+	planNodesReconciler PlanNodeReconciler
+
 	// screen: overview — aggregates over the domain tables (see database
 	// GetOverviewSnapshot) plus the build stamp and uptime.
 	overview  OverviewStore
@@ -148,6 +156,29 @@ func (s *Server) SetBuildInfo(b BuildInfo) {
 // truth, and it carries no credentials.
 func (s *Server) SetPaymentConfig(cfg PaymentConfig) {
 	s.payment = cfg
+}
+
+// NodeRuntimeSync пересобирает runtime-реестр клиентов нод из БД. Реализация
+// живёт в composition root: фабрики XUI/VPN-клиентов — не дело панели.
+type NodeRuntimeSync interface {
+	SyncNodeRuntime(ctx context.Context) error
+}
+
+// SetNodeRuntimeSync wires the runtime-registry refresh performed after every
+// successful node mutation. The DB commit already happened when it runs, so a
+// failure is logged, not reflected as a failed mutation.
+func (s *Server) SetNodeRuntimeSync(sync NodeRuntimeSync) {
+	s.nodeRuntime = sync
+}
+
+// PlanNodeReconciler переносит активные подписки плана на новый набор нод.
+type PlanNodeReconciler interface {
+	ReconcilePlanSubscriptions(ctx context.Context, planID uint) error
+}
+
+// SetPlanNodeReconciler wires the DB-setup phase of PUT /plans/{id}/nodes.
+func (s *Server) SetPlanNodeReconciler(rec PlanNodeReconciler) {
+	s.planNodesReconciler = rec
 }
 
 // SetBroadcastDeactivator wires the subscription service used by the
@@ -261,8 +292,13 @@ func (s *Server) Start() error {
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		// Деактивация заблокировавших бот идёт синхронно: до 25 нод × 10 c
+		// (~250 c) на каждого получателя. При WriteTimeout 30 c ответ
+		// обрывался, а работа уже была выполнена («сделано на сервере, 500
+		// оператору»). Бюджет согласован с максимальной длительностью глубоких
+		// сервисных вызовов; быстрые экраны от этого не страдают.
+		WriteTimeout: 5 * time.Minute,
+		IdleTimeout:  60 * time.Second,
 	}
 	server := s.server
 	s.mu.Unlock()
@@ -398,6 +434,13 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+
+		// ADR-0002 P6: ответы API не кешируются ни прокси, ни браузером —
+		// в них деньги, персональные данные и секретные для оператора срезы.
+		if strings.HasPrefix(r.URL.Path, "/admin/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+
 		next.ServeHTTP(w, r)
 	})
 }

@@ -561,7 +561,7 @@ func TestStartAdminServer_StartsAndStopsPanel(t *testing.T) {
 		AdminToken:  "test-admin-token",
 	}
 
-	srv, err := startAdminServer(cfg, db, nil, nil)
+	srv, err := startAdminServer(cfg, db, nil, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, srv)
 	// LIFO: остановка панели раньше закрытия тестовой БД, даже при падении
@@ -603,6 +603,22 @@ func TestStartAdminServer_StartsAndStopsPanel(t *testing.T) {
 
 // TestStartAdminServer_EmptyTokenDisablesPanel: пустой/пробельный ADMIN_TOKEN
 // полностью выключает панель — сервер не создаётся, слушателя нет.
+// W9: занятый порт панели — обычная ошибка запуска, а не паника: вызывающая
+// сторона (main) логирует её и продолжает работу без панели.
+func TestStartAdminServer_BindFailureReturnsError(t *testing.T) {
+	t.Parallel()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+
+	cfg := &config.Config{AdminListen: listener.Addr().String(), AdminToken: "test-admin-token"}
+
+	srv, err := startAdminServer(cfg, nil, nil, nil, nil)
+	require.Error(t, err)
+	assert.Nil(t, srv)
+}
+
 func TestStartAdminServer_EmptyTokenDisablesPanel(t *testing.T) {
 	t.Parallel()
 
@@ -611,7 +627,7 @@ func TestStartAdminServer_EmptyTokenDisablesPanel(t *testing.T) {
 		AdminToken:  "   ",
 	}
 
-	srv, err := startAdminServer(cfg, nil, nil, nil)
+	srv, err := startAdminServer(cfg, nil, nil, nil, nil)
 	require.NoError(t, err)
 	require.Nil(t, srv)
 }

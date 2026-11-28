@@ -191,7 +191,8 @@
 `UpdateBroadcastDraft`/`DeleteBroadcast`/`CountBroadcastAudience`
 (`internal/database/broadcasts_admin.go`), конструкторы аудита для планов,
 продуктов, нод, привязок, инвайтов и рассылок — в `internal/database/audit_log.go`.
-Полный список маршрутов — `admin/server.go` (`Handler()`): 47 путей `/admin/api/*`
-+ SPA-фолбэк `mux.HandleFunc("/admin/", s.handleSPA)`. Все 10 экранов заведены;
-полный список маршрутов закреплён тестом `TestAPI_RouteRegistry`
-(`admin/contract_test.go`).
+Полный список маршрутов — `admin/server.go` (`Handler()`): 51 путь `/admin/api/*`
++ SPA-фолбэк `mux.HandleFunc("/admin/", s.handleSPA)`. Все **11** экранов
+заведены (включая read-only «Очередь синхронизации» и «Триалы»); полный
+список маршрутов закреплён тестами `TestAPI_RouteRegistry` и
+`TestAPI_RouteRegistryRequiresToken` (`admin/contract_test.go`).

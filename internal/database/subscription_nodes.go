@@ -100,6 +100,26 @@ func (s *Service) UpdateSubscriptionNodeStatus(ctx context.Context, subID, nodeI
 	return nil
 }
 
+// MarkAllSubscriptionNodesPendingRemove moves every binding of the subscription
+// to pending_remove in one UPDATE. Single-statement, so a failure leaves all
+// statuses untouched: a half-marked subscription cannot exist. Retry metadata
+// is reset on every row, which also unparks a previously exhausted removal.
+func (s *Service) MarkAllSubscriptionNodesPendingRemove(ctx context.Context, subscriptionID uint) error {
+	result := s.db.WithContext(ctx).Model(&SubscriptionNode{}).
+		Where("subscription_id = ?", subscriptionID).
+		Updates(map[string]any{
+			"status":      SyncStatusPendingRemove,
+			"retry_count": 0,
+			"retry_at":    nil,
+			"last_error":  nil,
+		})
+	if result.Error != nil {
+		return fmt.Errorf("mark subscription nodes for removal: %w", result.Error)
+	}
+
+	return nil
+}
+
 // UpsertSubscriptionNode inserts or updates a subscription node by its composite key.
 // Only mutable fields (status, retry_count, retry_at, last_error) are updated on conflict.
 func (s *Service) UpsertSubscriptionNode(ctx context.Context, sn *SubscriptionNode) error {

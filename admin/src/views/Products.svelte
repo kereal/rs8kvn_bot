@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte'
   import { api } from '../lib/api.js'
-  import { formatDays, formatMoney, formatTime, fromMinorUnits, humanError, toMinorUnits } from '../lib/format.js'
+  import { KNOWN_CURRENCIES, formatDays, formatMoney, formatTime, fromMinorUnits, humanError, toMinorUnits } from '../lib/format.js'
   import Modal from '../lib/Modal.svelte'
 
   /** @type {import('../lib/types.js').Product[]} */
@@ -391,13 +391,13 @@
   </div>
   <div class="field">
     <label for="product-currency">Валюта</label>
-    <input
-      id="product-currency"
-      type="text"
-      maxlength="3"
-      placeholder="RUB или XTR"
-      bind:value={form.currency}
-    />
+    <!-- Реестр валют, а не свободный текст: незнакомый код сервер отклонит, а
+         панель без него не отрендерит суммы (Intl.NumberFormat). -->
+    <select id="product-currency" bind:value={form.currency}>
+      {#each KNOWN_CURRENCIES as code}
+        <option value={code}>{code}</option>
+      {/each}
+    </select>
   </div>
   <label class="checkbox">
     <input type="checkbox" bind:checked={form.is_active} />

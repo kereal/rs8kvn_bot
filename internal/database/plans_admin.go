@@ -6,9 +6,14 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 )
+
+// maxPlanNameLen caps the plan display name. The limit is in characters, not
+// bytes: the column is 255 and the bot renders Cyrillic names.
+const maxPlanNameLen = 50
 
 // PlanOverview is a plan row enriched with usage counts. The admin panel needs
 // both to disable destructive actions before they hit a foreign key.
@@ -78,7 +83,11 @@ func (s *Service) UpdatePlan(ctx context.Context, plan *Plan) error {
 		return fmt.Errorf("update plan: %w", ErrPlanNotFound)
 	}
 
-	name := strings.TrimSpace(plan.Name)
+	// Normalise once, before every check: the comparison below and the UPDATE
+	// must see the same value, otherwise " free " slips past the protected-name
+	// guard and renames the system plan.
+	rawName := plan.Name
+	name := strings.TrimSpace(rawName)
 
 	var before map[string]any
 
@@ -86,6 +95,8 @@ func (s *Service) UpdatePlan(ctx context.Context, plan *Plan) error {
 	if err != nil {
 		return err
 	}
+
+	plan.Name = name
 
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current Plan
@@ -99,7 +110,7 @@ func (s *Service) UpdatePlan(ctx context.Context, plan *Plan) error {
 			return fmt.Errorf("load plan for update: %w", err)
 		}
 
-		if isProtectedPlanName(current.Name) && current.Name != name {
+		if isProtectedPlanName(current.Name) && rawName != current.Name {
 			return fmt.Errorf("cannot rename plan %q: %w", current.Name, ErrPlanProtected)
 		}
 
@@ -110,7 +121,7 @@ func (s *Service) UpdatePlan(ctx context.Context, plan *Plan) error {
 		before = planAuditState(current)
 
 		result := tx.Model(&Plan{}).Where("id = ?", plan.ID).Updates(map[string]any{
-			"name": plan.Name, "devices_limit": plan.DevicesLimit,
+			"name": name, "devices_limit": plan.DevicesLimit,
 			"traffic_limit": plan.TrafficLimit, "is_active": plan.IsActive,
 		})
 		if result.Error != nil {
@@ -201,8 +212,8 @@ func validatePlanFields(name string, plan *Plan) error {
 		return fmt.Errorf("plan name is required: %w", ErrPlanInvalid)
 	}
 
-	if len(name) > 50 {
-		return fmt.Errorf("plan name must be at most 50 characters: %w", ErrPlanInvalid)
+	if utf8.RuneCountInString(name) > maxPlanNameLen {
+		return fmt.Errorf("plan name must be at most %d characters: %w", maxPlanNameLen, ErrPlanInvalid)
 	}
 
 	if plan.DevicesLimit < 0 {

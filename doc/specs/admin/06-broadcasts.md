@@ -94,8 +94,9 @@ Down-миграция удаляет индекс и колонку.
 | create replay | тот же ключ, тот же payload | `201` + деталь существующей рассылки, **без** нового `broadcast_created` |
 | update | статус ≠ `scheduled` (уже пишется или завершена) | `409 in_use`, `details.status` |
 | cancel | статус не `scheduled`/`running` | `409 stale` |
+| cancel | `CancelBroadcast` вернул `canceled=false` (состояние изменилось между pre-check и UPDATE) | `409 stale`, аудит `broadcast_canceled` **не** пишется |
 | delete | статус `running` | `409 in_use` |
-| retry | статус не `failed` | `409 stale` |
+| retry | статус не `failed` (кроме уже перепланованной `scheduled` — повторный retry = `200`, no-op) | `409 stale` |
 | deactivate-blocked | статус не `completed`/`failed` | `409 stale` |
 | deactivate-blocked | нет заблокировавших или недоступных | `409 in_use`, `details.blocked=0` |
 
@@ -170,8 +171,8 @@ Down-миграция удаляет индекс и колонку.
 | POST | `/admin/api/broadcasts` | broadcast + header `Idempotency-Key` | `201` + деталь; replay — та же деталь без второго аудита, конфликт payload — `409 conflict` |
 | PUT | `/admin/api/broadcasts/{id}` | broadcast | `200` + деталь |
 | POST | `/admin/api/broadcasts/{id}/cancel` | — | `200` + деталь |
-| POST | `/admin/api/broadcasts/{id}/retry` | — | `200` + деталь |
-| POST | `/admin/api/broadcasts/{id}/deactivate-blocked` | — | `200` + `{"targets":N,"revoked":N,"failed":N}` |
+| POST | `/admin/api/broadcasts/{id}/retry` | — | `200` + деталь; `failed`- и залипшие `sending`-получатели сбрасываются в `pending` (сообщение и аудитория сохраняются), повтор идемпотентен |
+| POST | `/admin/api/broadcasts/{id}/deactivate-blocked` | — | `200` + `{"targets":N,"revoked":N,"failed":N}`; длительная синхронная операция — `WriteTimeout` сервера панели поднят до 5 мин (25 нод × 10 c), чтобы не было «сделано на сервере, 500 оператору» |
 | DELETE | `/admin/api/broadcasts/{id}` | — | `200` + `{"id":N,"deleted":true}` |
 | GET | `/admin/api/broadcasts/audience` | `?plan_type=&subscription_status=&inactive_days=&ever_paid=&registered_after=&registered_before=` | `{"count":N}` |
 | POST | `/admin/api/broadcasts/preview` | broadcast | `200` + предпросмотр (ничего не создаёт) |
@@ -385,8 +386,11 @@ MarkdownV2: `*жирный*`, `_курсив_`, `~зачёркнутый~`, `` `
 карточка «Текст» (monospace, без рендера MarkdownV2), таблица первых 20 ошибок
 (`telegram_id`, причина), панель действий.
 
-Состояния: загрузка, пусто («Рассылок ещё не было»), ошибка, «только чтение»
-для `completed`/`canceled`.
+Состояния: загрузка, пусто («Рассылок ещё не было»), ошибка, «только чтение».
+Баннер «только чтение» показывается тогда и только тогда, когда недоступна
+**ни одна** мутация (`!canCancel() && !canRetry() && !canDeactivate()`):
+`completed` с заблокировавшими получателями остаётся деактивируемым, и
+баннер не должен противоречить кнопке рядом.
 
 ## 8. Тесты
 

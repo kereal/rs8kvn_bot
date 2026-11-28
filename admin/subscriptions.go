@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -333,6 +334,14 @@ func (s *Server) handleSetSubscriptionPlan(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// JSON-хвост после документа отвергается, как во всех остальных декодерах:
+	// иначе `{"plan_id":3} garbage` считался бы успешным запросом.
+	_, err = dec.Token()
+	if err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+
 	days := 0
 	if payload.Days != nil {
 		days = *payload.Days
@@ -410,10 +419,28 @@ func (s *Server) handleResetSubscriptionTraffic(w http.ResponseWriter, r *http.R
 	}
 
 	reset, err := s.subSync.ResetSubscriptionTraffic(service.WithAuditAdmin(r.Context(), 0), id)
+	if err != nil && reset.Reset == 0 {
+		// Сбой инфраструктуры, а не «нода занята»: 500 с логом, иначе оператор
+		// получает ложный 409 in_use и не видит настоящую причину.
+		logger.Error("admin: reset subscription traffic failed",
+			zap.Uint("subscription_id", id),
+			zap.Error(err))
+		writeError(w, http.StatusInternalServerError, "internal", "failed to reset traffic")
+
+		return
+	}
+
 	if reset.Reset == 0 {
-		// Ни один узел не ответил — счётчик не изменился нигде.
+		// Ни один узел не ответил — счётчик не изменился нигде. Аудит всё равно
+		// фиксирует попытку с фактическими счётчиками (спека 04 §6).
+		auditErr := s.subs.InsertAuditLog(r.Context(), database.AuditTrafficReset(sub, reset.Reset, reset.Failed))
+		if auditErr != nil {
+			logger.Warn("admin: traffic_reset audit failed", zap.Error(auditErr))
+		}
+
 		writeError(w, http.StatusConflict, "in_use", "no active nodes answered the reset",
-			map[string]any{"nodes": 0})
+			map[string]any{"nodes": 0, "failed_nodes": reset.Failed})
+
 		return
 	}
 

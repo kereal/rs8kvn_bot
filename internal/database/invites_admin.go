@@ -125,32 +125,41 @@ func (s *Service) CreateInviteAdmin(ctx context.Context, invite *Invite, origin 
 func (s *Service) DeleteInvite(ctx context.Context, code string) (Invite, error) {
 	var invite Invite
 
-	err := s.db.WithContext(ctx).Where("code = ?", code).First(&invite).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return Invite{}, fmt.Errorf("invite %q: %w", code, ErrInviteNotFound)
+	// SELECT/COUNT/DELETE — одной транзакцией: подписка с этим кодом может
+	// появиться между COUNT и DELETE, и тогда использованный код стирался бы,
+	// оставляя у подписок invite_code без строки-источника.
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		err := tx.Where("code = ?", code).First(&invite).Error
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("invite %q: %w", code, ErrInviteNotFound)
+			}
+
+			return fmt.Errorf("load invite for delete: %w", err)
 		}
 
-		return Invite{}, fmt.Errorf("load invite for delete: %w", err)
-	}
+		var used int64
 
-	var used int64
+		err = tx.Model(&Subscription{}).
+			Where("invite_code = ?", code).
+			Count(&used).Error
+		if err != nil {
+			return fmt.Errorf("count invite subscriptions: %w", err)
+		}
 
-	err = s.db.WithContext(ctx).
-		Model(&Subscription{}).
-		Where("invite_code = ?", code).
-		Count(&used).Error
+		if used > 0 {
+			return &InviteInUseError{Details: map[string]int64{"subscriptions": used}}
+		}
+
+		err = tx.Where("code = ?", code).Delete(&Invite{}).Error
+		if err != nil {
+			return fmt.Errorf("delete invite: %w", err)
+		}
+
+		return nil
+	})
 	if err != nil {
-		return Invite{}, fmt.Errorf("count invite subscriptions: %w", err)
-	}
-
-	if used > 0 {
-		return Invite{}, &InviteInUseError{Details: map[string]int64{"subscriptions": used}}
-	}
-
-	err = s.db.WithContext(ctx).Where("code = ?", code).Delete(&Invite{}).Error
-	if err != nil {
-		return Invite{}, fmt.Errorf("delete invite: %w", err)
+		return Invite{}, err
 	}
 
 	_ = s.insertAuditLogBestEffort(ctx, AuditInviteDeleted(&invite))

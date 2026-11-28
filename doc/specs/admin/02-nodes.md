@@ -6,7 +6,9 @@
 
 Экран управляет конфигурацией VPN-нод: панели 3x-ui, proxman-источники, fetch-источники, и привязывает их к планам (`plan_nodes`). Привязка плана к ноде определяет, на каких нодах бот провижинирует подписки этого плана (`SyncService.ReconcilePlanNodes`).
 
-Не входит: health-мониторинг в фоне (только ручная кнопка), правка `subscription_nodes` (read-only по контракту, экран 04), просмотр инбаундов панели, синхронизация нод вручную, статистика трафика нод.
+Не входит: health-мониторинг в фоне (только ручная кнопка), правка `subscription_nodes` (read-only по контракту, экран 04), просмотр инбаундов панели, синхронизация нод вручную, агрегированная статистика трафика нод.
+
+В скоуп входит read-only живая карточка `GET /admin/api/nodes/{id}/live` (пинг + трафик клиентов ноды, best-effort, без записи в БД) и здоровье нод из списка/детали.
 
 ## 2. Данные
 
@@ -69,7 +71,7 @@ CREATE TABLE plan_nodes (
 - **Смена `type` запрещена**: тип определяет клиента провижининга, существующие `subscription_nodes` этой ноды провижинены старым типом. Правильный путь — удалить ноду и создать заново.
 - `inbound_ids` имеет смысл только для 3x-ui; для `proxman`/`fetch` принимается `[]` (сервер не навязывает, но UI скрывает поле).
 - Health-проверка требует заданного `api_token` у 3x-ui-ноды; без токена — `400 validation` `details.api_token="not set"`. На удаление токен не влияет.
-- **Привязки к планам**: `PUT /admin/api/plans/{id}/nodes` — полная замена набора, идемпотентно (повтор того же набора = no-op). Отвязать ноду, у которой есть `subscription_nodes`, — **можно**: панель меняет конфигурацию, а не состояния (ADR-0002 §2); фактическое удаление клиентов с ноды выполнит `SyncService.ReconcilePlanNodes` (REMOVE → `pending_remove`) при следующей синхронизации подписок плана [INFERENCE: точный момент запуска reconcile для уже существующих подписок плана — по коду он вызывается из `SyncPendingNodes`/`SyncSubscription`; ТЗ не требует его вызывать]. Гард «нельзя отвязать используемую ноду» в коде не подтверждён и **не вводится** — он заставил бы панель писать в state machine.
+- **Привязки к планам**: `PUT /admin/api/plans/{id}/nodes` — полная замена набора, идемпотентно (повтор того же набора = no-op). Отвязать ноду, у которой есть `subscription_nodes`, — **можно**: панель меняет конфигурацию, а не состояния (ADR-0002 §2); после успешной замены хендлер **сам** запускает DB-setup-фазу для всех активных подписок плана: `SyncService.ReconcilePlanSubscriptions` → `pending_add` для новых нод, `pending_remove` для удалённых (идемпотентно, повтор — no-op). Ошибка DB-setup возвращается оператору; внешняя отдача (реальное создание/удаление клиентов) — best-effort: `SyncSubscription` вызывается сразу, а неудача остаётся в очереди воркера `SyncPendingNodes`. Гард «нельзя отвязать используемую ноду» в коде не подтверждён и **не вводится** — он заставил бы панель писать в state machine.
 - Добавлять неактивную ноду в план можно (ADR-0002 §2 `plan_nodes`), UI помечает.
 
 ## 4. API
@@ -188,6 +190,10 @@ type NodeStore interface {
 ```
 
 `CreateNode` уже существует и удовлетворяет интерфейсу (переиспользуется, не дублируется). Маппинг sentinel'ов — ветки в общем `writeStoreError` (`admin/plans.go`): `ErrNodeNotFound`→404, `ErrNodeInvalid`→400, `ErrNodeTypeProtected`→409 `protected`, `ErrNodeInUse`→409 `in_use` (числа зависимостей — в `details`).
+
+Runtime-применение изменений (2026-11-28): `POST/PUT/DELETE /admin/api/nodes*` пересобирают общий атомарный реестр `service.NodeRuntime` (хук `SetNodeRuntimeSync`, реализация — `nodeRuntimeSync` в `cmd/bot`), поэтому новый `host`/`api_token`/`inbound_ids` и смена `is_active` действуют без рестарта. Удаление ноды обновляет реестр только после физического удаления строки (guard `409 in_use` идёт раньше). Регрессии: `TestNodesAPI_UpdateAppliesRuntimeWithoutRestart`, `TestNodesAPI_DeleteAppliesRuntime`, `TestReconcilePlanSubscriptions_*`.
+
+Санитизация ошибок health обязательна на **всех** путях: `sanitizeNodeHealthError` применяется и к ошибке построения клиента, и к ошибке `Ping` в `checkNodeHealth`, и к ручному прогону; `GET /api/nodes/{id}/live` санитизирует текст через `service.sanitizeNodeLiveError` (токен панели и `user:pass@` в URL → `***`).
 
 Health-хендлер (`POST /admin/api/nodes/{id}/health`) живёт в `admin/nodes.go`:
 

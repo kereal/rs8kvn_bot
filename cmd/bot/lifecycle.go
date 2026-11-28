@@ -63,6 +63,9 @@ func initLogger(cfg *config.Config) (*logger.Service, error) {
 type runtimeDeps struct {
 	nodes   []database.Node
 	clients service.NodeClients
+	// runtime — общий атомарный снимок конфигурации нод: его обновляют
+	// сервисы, воркеры и админ-панель без рестарта.
+	runtime *service.NodeRuntime
 }
 
 // initDatabase initializes the database service and loads runtime node clients.
@@ -106,6 +109,7 @@ func initDatabase(cfg *config.Config) (dbService *database.Service, deps *runtim
 	return dbService, &runtimeDeps{
 		nodes:   runtimeNodes,
 		clients: clients,
+		runtime: service.NewNodeRuntime(runtimeNodes, clients),
 	}, nil
 }
 
@@ -123,6 +127,9 @@ type appServices struct {
 func initServices(cfg *config.Config, dbService *database.Service, deps *runtimeDeps, botAPI *tgbotapi.BotAPI, botConfig *bot.BotConfig) *appServices {
 	syncSvc := service.NewSyncService(dbService, deps.clients, deps.nodes)
 	subService := service.NewSubscriptionService(dbService, deps.clients, deps.nodes, cfg)
+	// Живой реестр нод: мутации панели применяются без рестарта.
+	syncSvc.SetNodeRuntime(deps.runtime)
+	subService.SetNodeRuntime(deps.runtime)
 	subService.SetBot(botAPI)
 	subService.SetSyncService(syncSvc)
 

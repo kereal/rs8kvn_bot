@@ -202,11 +202,13 @@ func parseOrderFilter(w http.ResponseWriter, r *http.Request) (database.OrderAdm
 	}
 
 	if raw := query.Get("uncertain"); raw != "" {
-		value, err := strconv.ParseBool(raw)
-		if err != nil {
+		// Строго true|false: ParseBool принял бы 1/t/T/TRUE и т.п.
+		if raw != "true" && raw != "false" {
 			writeError(w, http.StatusBadRequest, "bad_request", "uncertain must be true or false")
 			return f, false
 		}
+
+		value := raw == "true"
 		f.Uncertain = &value
 	}
 

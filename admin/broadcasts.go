@@ -403,9 +403,18 @@ func (s *Server) handleCancelBroadcast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err := s.broadcasts.CancelBroadcast(r.Context(), id, time.Now().UTC())
+	canceled, err := s.broadcasts.CancelBroadcast(r.Context(), id, time.Now().UTC())
 	if err != nil {
 		s.writeBroadcastStoreError(w, "cancel broadcast", err)
+
+		return
+	}
+
+	// canceled=false — кампания ушла из scheduled/running между pre-check и
+	// UPDATE (воркер или другой оператор). Ложный 200 + broadcast_canceled
+	// сообщал бы об отмене, которой не было.
+	if !canceled {
+		writeError(w, http.StatusConflict, "stale", "broadcast is no longer cancellable")
 
 		return
 	}

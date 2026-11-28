@@ -539,3 +539,90 @@ input[type='radio'] {
   align-items: center;
   gap: 8px;
 }
+
+/* ── Адаптивная раскладка ────────────────────────────────────────────────
+   До 768 px сайдбар становится горизонтальной полосой навигации, а таблицы
+   прокручиваются внутри панели: иначе на 390 px контент сжимался до ~90 px,
+   а широкие таблицы просто обрезались `overflow: hidden` у .panel. */
+@media (max-width: 768px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+
+  .sidebar {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    padding: 8px 10px;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+
+  .brand {
+    padding: 0 10px 0 4px;
+    white-space: nowrap;
+  }
+
+  .brand small {
+    display: none;
+  }
+
+  .nav-item {
+    width: auto;
+    white-space: nowrap;
+  }
+
+  .sidebar-footer {
+    margin-top: 0;
+    margin-left: auto;
+    padding: 0 4px;
+    white-space: nowrap;
+  }
+
+  .main {
+    padding: 16px 12px 48px;
+  }
+
+  .page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .toolbar {
+    flex-wrap: wrap;
+  }
+
+  .search {
+    max-width: none;
+  }
+
+  /* Таблица не обрезается: панель получает горизонтальную прокрутку. */
+  .panel {
+    overflow-x: auto;
+  }
+
+  table {
+    min-width: 620px;
+  }
+}
+
+@media (max-width: 375px) {
+  .main {
+    padding: 12px 8px 40px;
+  }
+
+  h1 {
+    font-size: 19px;
+  }
+}

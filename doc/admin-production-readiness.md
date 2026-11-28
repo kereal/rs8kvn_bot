@@ -1,6 +1,6 @@
 # Задание: довести админ-панель до production
 
-- **Статус:** OPEN — НЕ READY
+- **Статус:** блокеры W1–W10 закрыты в ветке (отчёт — §10), PR намеренно не открыт по указанию владельца. Внешние гейты (CI на ветке, ручной smoke, ревью платёжных путей вторым человеком) остаются за владельцем — см. §10.4.
 - **Ветка:** `feat/admin-panel-svelte` (HEAD аудита: `51c8086`, база: `300b564`)
 - **Дата аудита:** 2026-11-28
 - **Результат аудита:** 6 направлений ревью + ручной прогон всех экранов в Chromium. Функциональный слой полный и аккуратный, но ветка **не готова к продакшну**: есть money-critical, lifecycle-critical и release-критические проблемы.
@@ -285,3 +285,51 @@ Acceptance:
 - Итоговый вердикт: READY / NOT READY с полным gate-checksheet.
 - Если какой-то пункт осознанно не делался — указать явно, почему (не «продолжу потом»).
 
+## 10. Отчёт о выполнении (2026-11-28)
+
+### 10.1. Закрытые блокеры W1–W10
+
+| # | Что сделано | Где | Регрессия |
+|---|---|---|---|
+| W1 | gross считается по `paid_at IS NOT NULL` (а не по `status='paid'`), refund — только из `audit_log` с корректными `amount_cents`/валютой | `internal/database/orders_admin.go` | `TestGetRevenueStats_RefundedOrderStaysInGross`, `TestGetRevenueStats_RefundBelongsToItsOwnPeriod`, `TestGetRevenueStats_RefundWithoutAmountIsIgnored` |
+| W2 | `service.NodeRuntime` — атомарный реестр нод/клиентов; панель применяет create/update/delete без рестарта | `internal/service/nodes_runtime.go`, `admin/nodes.go`, `cmd/bot/main.go` | `TestNodesAPI_UpdateAppliesRuntimeWithoutRestart`, `TestNodesAPI_DeleteAppliesRuntime`, `nodes_runtime_test.go` |
+| W3 | после `PUT /plans/{id}/nodes` панель сама запускает DB-setup reconcile (pending_add/pending_remove), внешняя отдача — best-effort воркером | `internal/service/plan_nodes_reconcile.go`, `internal/database/subscriptions.go` (`ListActiveSubscriptionIDsByPlan`) | `TestNodesAPI_PutPlanNodesReconcilesSubscriptions`, `plan_nodes_reconcile_test.go` |
+| W4 | имя плана нормализуется один раз, длина — в рунах (`maxPlanNameLen = 50`), `free`/`trial` защищены и после trim; реестр валют `RUB/USD/EUR/XTR` | `internal/database/plans_admin.go`, `products_admin.go` | `plans_admin_test.go`, `products_test.go` |
+| W5 | отзыв — атомарный CAS по статусу; оплата не реактивирует revoked/canceled; привязки уходят в `pending_remove` одним bulk UPDATE | `internal/database/subscriptions.go`, `subscription_nodes.go`, `orders.go`, `internal/service/subscription.go` | `subscription_revoke_cas_test.go` (включая SQLite-триггер на атомарность), `TestSyncPendingNodes_FinishesRevokedDeprovision` |
+| W6 | retry рассылки переоткрывает `failed`/залипшие `sending` в `pending` в одной транзакции, повторный retry — no-op `200` | `internal/database/broadcasts_admin.go` | `TestBroadcastAdmin_ResetRetryReopensFailedRecipients` |
+| W7 | единый реестр валют, `formatMoney` не бросает, `humanError` без сырого `message`, общий guard последнего запроса, адаптив ≤768/≤375 px | `admin/src/lib/format.js`, `admin/src/lib/latest.js`, вью, `app.css` | `admin/tests/format.test.js` (7), `TestPanelReadsEveryJSONKey` |
+| W8 | `no-store`, санитизация ошибок health/live, строгий `?uncertain=`, отказ JSON-хвоста, `canceled=false` → 409 без аудита, ложный 409 → 500, `WriteTimeout` 5 мин | `admin/server.go`, `nodes.go`, `orders.go`, `subscriptions.go`, `broadcasts.go` | `contract_test.go`, `nodes_test.go`, `subscriptions`/`broadcasts` HTTP-тесты |
+| W9 | `build-and-push`/`release` зависят от `admin-bundle`, freshness проверяет untracked, bind панели нефатален, runbook отката 042 | `.github/workflows/docker.yml`, `cmd/bot/lifecycle.go`, `doc/operations.md` | `TestStartAdminServer_BindFailureReturnsError`, `migration_test.go` (up→down 042 → версия 41) |
+| W10 | сквозной e2e «HTTP-панель → воркер → доставка», параметризованный 401 по реестру, grep-guard ключей JSON↔`admin/src` | `tests/e2e/admin_test.go`, `admin/contract_test.go`, `admin/jsonshape_test.go` | `TestE2E_BroadcastCreatedViaAdminAPI_DeliveredByWorker`, `TestAPI_RouteRegistryRequiresToken`, `TestPanelReadsEveryJSONKey` |
+
+P2 из §6 закрыты вместе с W7–W8: `LIKE`-экранирование (`escapeLikePattern`), транзакционный `DeleteInvite`, аудит `old_state` до мутации, документарное оформление исключения P11 для `PUT/DELETE plans`.
+
+### 10.2. Изменённые спецификации §7
+
+- `doc/specs/admin/00-common.md` — 11 экранов, 51 маршрут, снятый статус «готово к продакшну», guard последнего запроса, `no-store`, строгие булевы параметры, адаптивность, словарь кодов, `KNOWN_CURRENCIES`, `npm test`.
+- `01-products.md` — реестр валют, руны в лимите имени, иммутабельность экономических полей после первого заказа.
+- `02-nodes.md` — runtime-применение без рестарта, обязательный reconcile плана после `PUT /plans/{id}/nodes`, read-only live-карточка, санитизация ошибок.
+- `03-invites.md` — `DeleteInvite` в транзакции.
+- `04-subscriptions.md` — CAS-отзыв, порядок `old_state`, bulk `pending_remove`, типизированный `ResetTrafficResult` и классификация 409/500, маршрут `/traffic`.
+- `05-orders.md` — строгий `uncertain`, `LIKE … ESCAPE`, read-only подтверждение оплаты.
+- `06-broadcasts.md` — `canceled=false` → 409 без аудита, идемпотентный retry, `WriteTimeout`, честный баннер «только чтение».
+- `07-audit-log.md` — 51 маршрут, семантика возвратов как фактов журнала.
+- `08-overview.md` — gross по `paid_at`.
+- `09-plans.md` — нормализация имени, руны, исключение P11.
+- `11-trials.md` — новый файл.
+- `doc/adr/0002-admin-panel-contract.md` — 47 → 51 маршрут, 10 → 11 экранов.
+- `doc/operations.md` — runbook отката миграции 042 (бэкап → стоп → down → версия 41 → старый image).
+
+### 10.3. Прогон проверок
+
+- `go test ./...` — зелёный (включая `tests/e2e`).
+- `go test -race ./internal/service ./internal/database ./admin` — зелёный.
+- `golangci-lint run ./...` — 0 issues.
+- `cd admin && npm run check` — 0 ошибок; `npm test` — 7 pass; `npm run build` — свежий `admin/dist` в коммите.
+
+### 10.4. Что осознанно не сделано
+
+- **PR в `dev` не открыт** — по прямому указанию владельца; CI на ветке не запускался.
+- **Ручной smoke в браузере** (11 экранов, темы, мобильная ширина) не прогонялся в этом заходе: правки UI (адаптив, формы, `latest`-guard) проверены сборкой и `svelte-check`, но глазами не смотрелись.
+- **Код-ревью платёжных путей вторым человеком** не выполнено: в проекте один разработчик. Изменения в платёжной семантике минимальны и покрыты тестами — `ConfirmOrderPaidCAS` получил запрет реактивации `revoked`/`canceled`, gross/refund читают `paid_at`/`audit_log` только на чтение.
+- **Расписание рассылки `planned_at = now+2s`** в e2e заменено на `now`: воркер тикает раз в 15 c, тест на расписание стоил бы 17 секунд без новой информации — due-выборка покрыта юнит-тестами.
