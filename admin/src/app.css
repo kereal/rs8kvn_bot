@@ -410,16 +410,77 @@ dialog::backdrop {
   color: var(--muted);
 }
 
-.field input[type='text'],
-.field input[type='number'] {
-  padding: 8px 10px;
+/* Form controls: one visual system for text-like inputs, selects, textareas,
+   checkboxes and radios. Native widgets stay keyboard-accessible; only their
+   painted surface is unified. */
+input:not([type='checkbox']):not([type='radio']):not([type='hidden']),
+select,
+textarea {
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--bg);
+  background-color: var(--bg);
+  color: var(--text);
+  font: inherit;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.field input:disabled {
+input:not([type='checkbox']):not([type='radio']):not([type='hidden']),
+select {
+  min-height: 36px;
+  padding: 7px 10px;
+}
+
+textarea {
+  width: 100%;
+  min-height: 96px;
+  padding: 8px 10px;
+  resize: vertical;
+}
+
+select {
+  appearance: none;
+  padding-right: 32px;
+  /* Theme-aware chevron without a second SVG asset or hard-coded colour. */
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    calc(100% - 15px) calc(50% + 2px),
+    calc(100% - 10px) calc(50% + 2px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  outline-offset: 1px;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
   opacity: 0.6;
+  cursor: not-allowed;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  appearance: auto;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  flex: 0 0 auto;
 }
 
 .checkbox {

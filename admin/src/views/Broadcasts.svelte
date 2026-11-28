@@ -764,22 +764,12 @@
     gap: 10px;
   }
 
-  .filters select,
   .datetime {
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg);
+    width: 100%;
   }
 
   textarea {
-    width: 100%;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg);
-    font: inherit;
-    resize: vertical;
+    background-color: var(--bg);
   }
 
   .audience {

@@ -552,11 +552,11 @@
     position: absolute;
     top: 12px;
     right: 12px;
+    min-height: 28px;
     font-size: 12px;
-    padding: 2px 6px;
-    border: 1px solid var(--border);
+    padding: 2px 24px 2px 8px;
     border-radius: 6px;
-    background: var(--bg);
+    background-color: var(--bg);
     color: inherit;
   }
 

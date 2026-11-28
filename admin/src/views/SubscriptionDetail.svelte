@@ -683,10 +683,6 @@
     display: block;
     width: 100%;
     margin-top: 4px;
-    padding: 7px 10px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg);
     color: inherit;
   }
 
