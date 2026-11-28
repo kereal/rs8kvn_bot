@@ -275,6 +275,10 @@ type DatabaseService interface {
 type SubscriptionStore interface {
 	CreateSubscription(ctx context.Context, sub *database.Subscription, inviteCode string) error
 	UpdateSubscription(ctx context.Context, sub *database.Subscription) error
+	// UpdateSubscriptionAdminPlan — атомарная запись полей AdminSetPlan под
+	// row-lock транзакции (см. database.UpdateSubscriptionAdminPlan): панельный
+	// сетплан не затирает поля оплаты конкурентного ConfirmOrderPaidCAS.
+	UpdateSubscriptionAdminPlan(ctx context.Context, p database.UpdateSubscriptionAdminPlanParams) (*database.Subscription, error)
 	MarkSubscriptionRevokedCAS(ctx context.Context, id uint) (bool, error)
 	DeleteSubscriptionByID(ctx context.Context, id uint) (*database.Subscription, error)
 	GetByTelegramID(ctx context.Context, telegramID int64) (*database.Subscription, error)

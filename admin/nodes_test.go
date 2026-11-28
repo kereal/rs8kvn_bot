@@ -290,7 +290,7 @@ func (r runtimeReloader) SyncNodeRuntime(ctx context.Context) error {
 		clients[node.ID] = service.NodeAccess{Type: node.Type}
 	}
 
-	r.runtime.Store(active, clients)
+	r.runtime.Store(active, clients, nil)
 
 	return nil
 }
@@ -301,7 +301,7 @@ func TestNodesAPI_UpdateAppliesRuntimeWithoutRestart(t *testing.T) {
 	t.Parallel()
 
 	srv, db := newTestServer(t)
-	runtime := service.NewNodeRuntime(nil, nil)
+	runtime := service.NewNodeRuntime(nil, nil, nil)
 	srv.SetNodeRuntimeSync(runtimeReloader{db: db, runtime: runtime})
 
 	id, _ := createNodeViaAPI(t, srv, nodePayloadBody)
@@ -335,7 +335,7 @@ func TestNodesAPI_DeleteAppliesRuntime(t *testing.T) {
 	t.Parallel()
 
 	srv, db := newTestServer(t)
-	runtime := service.NewNodeRuntime(nil, nil)
+	runtime := service.NewNodeRuntime(nil, nil, nil)
 	srv.SetNodeRuntimeSync(runtimeReloader{db: db, runtime: runtime})
 
 	id, _ := createNodeViaAPI(t, srv, nodePayloadBody)

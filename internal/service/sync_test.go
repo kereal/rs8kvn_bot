@@ -1346,6 +1346,94 @@ func TestSyncService_SyncSubscription_PendingRemove_InactiveNodeDropsBinding(t *
 	assert.Empty(t, rows, "pending_remove on an inactive node must drop the stale binding")
 }
 
+// An inactive node is out of provisioning, but its server may still serve the
+// already-provisioned VPN clients. Revoke must delete the client through the
+// removal-only registry BEFORE dropping the binding: otherwise /sub answers 404
+// while the imported profile keeps connecting.
+func TestSyncService_SyncSubscription_PendingRemove_InactiveNodeRemovesClient(t *testing.T) {
+	t.Parallel()
+
+	db, err := testutil.NewTestDatabaseService(t)
+	require.NoError(t, err)
+
+	ctx := context.Background()
+
+	plan := &database.Plan{Name: "test-plan-sync-rm-live", DevicesLimit: 1, TrafficLimit: 1024}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(plan).Error)
+
+	node1 := &database.Node{Name: "sync-rm-live-node", Host: "http://srl", APIToken: "trl", InboundIDs: `[1]`}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(node1).Error)
+	require.NoError(t, db.GetDB().WithContext(ctx).Model(&database.Node{}).Where("id = ?", node1.ID).Update("is_active", false).Error)
+
+	sub := &database.Subscription{
+		TelegramID:     9999,
+		Username:       "syncrmlive",
+		ClientID:       "c-syncrmlive",
+		SubscriptionID: "s-syncrmlive",
+		Status:         "active",
+		PlanID:         plan.ID,
+		ExpiresAt:      testutil.PtrTime(time.Now().Add(24 * time.Hour)),
+	}
+	require.NoError(t, db.CreateSubscription(ctx, sub, ""))
+	require.NoError(t, db.CreateSubscriptionNode(ctx, &database.SubscriptionNode{SubscriptionID: sub.ID, NodeID: node1.ID, Status: database.SyncStatusPendingRemove}))
+
+	removal := &mockVPNClient{}
+	svc := NewSyncService(db, NodeClients{}, []database.Node{*node1})
+	svc.SetRemovalClients(RemovalClients{node1.ID: removal})
+
+	require.NoError(t, svc.SyncSubscription(ctx, sub.ID))
+
+	assert.True(t, removal.deleteCalled, "inactive node must still have its VPN client removed")
+	assert.Equal(t, "s-syncrmlive", removal.deleteProvision.SubID, "removal must carry the subscription id of the deprovisioned binding")
+
+	rows, err := db.GetBySubscriptionID(ctx, sub.ID)
+	require.NoError(t, err)
+	assert.Empty(t, rows, "binding must be closed after the external removal")
+}
+
+// A removal client whose panel refuses the delete (or is unreachable) must not
+// park the pending_remove row: the binding is dropped anyway — best-effort
+// removal cannot leave an endless retry the operator cannot resolve.
+func TestSyncService_SyncSubscription_PendingRemove_InactiveNodeRemovalFailureStillDropsBinding(t *testing.T) {
+	t.Parallel()
+
+	db, err := testutil.NewTestDatabaseService(t)
+	require.NoError(t, err)
+
+	ctx := context.Background()
+
+	plan := &database.Plan{Name: "test-plan-sync-rm-fail", DevicesLimit: 1, TrafficLimit: 1024}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(plan).Error)
+
+	node1 := &database.Node{Name: "sync-rm-fail-node", Host: "http://srf", APIToken: "trf", InboundIDs: `[1]`}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(node1).Error)
+	require.NoError(t, db.GetDB().WithContext(ctx).Model(&database.Node{}).Where("id = ?", node1.ID).Update("is_active", false).Error)
+
+	sub := &database.Subscription{
+		TelegramID:     9997,
+		Username:       "syncrmfail",
+		ClientID:       "c-syncrmfail",
+		SubscriptionID: "s-syncrmfail",
+		Status:         "active",
+		PlanID:         plan.ID,
+		ExpiresAt:      testutil.PtrTime(time.Now().Add(24 * time.Hour)),
+	}
+	require.NoError(t, db.CreateSubscription(ctx, sub, ""))
+	require.NoError(t, db.CreateSubscriptionNode(ctx, &database.SubscriptionNode{SubscriptionID: sub.ID, NodeID: node1.ID, Status: database.SyncStatusPendingRemove}))
+
+	removal := &mockVPNClient{deleteError: errors.New("panel unreachable")}
+	svc := NewSyncService(db, NodeClients{}, []database.Node{*node1})
+	svc.SetRemovalClients(RemovalClients{node1.ID: removal})
+
+	require.NoError(t, svc.SyncSubscription(ctx, sub.ID), "best-effort removal failure must not fail the sync")
+
+	assert.True(t, removal.deleteCalled)
+
+	rows, err := db.GetBySubscriptionID(ctx, sub.ID)
+	require.NoError(t, err)
+	assert.Empty(t, rows, "binding must be dropped even when the external removal failed")
+}
+
 // The former TestSyncService_SyncSubscription_PendingRemove_MissingNodeDropsBinding
 // was removed: with SQLite foreign-key enforcement enabled (DSN _foreign_keys=on)
 // and the ON DELETE CASCADE on subscription_nodes.node_id (migration 022), a

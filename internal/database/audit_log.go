@@ -624,6 +624,42 @@ func AuditPaymentConfirmed(order *Order, sub *Subscription, product *Product, ne
 	}
 }
 
+// AuditPaymentConfirmedWithoutActivation фиксирует подтверждение оплаты, по
+// которой entitlement НЕ выдан: подписка была revoked/canceled на момент
+// колбэка, ConfirmOrderPaidCAS оставляет заказ paid, но не активирует её.
+// Оплата — факт (заказ переведён в paid), поэтому базовое событие то же
+// (payment_confirmed), а details дополнительно фиксируют activated=false и
+// статус подписки — оператору для ручного refund/reconcile. Вызывается внутри
+// той же транзакции, что и обычное подтверждение.
+func AuditPaymentConfirmedWithoutActivation(order *Order, product *Product, reason string) *AuditLog {
+	details := map[string]any{
+		"order_id":        order.ID,
+		"subscription_id": order.SubscriptionID,
+		"amount_cents":    order.AmountCents,
+		"currency":        order.Currency,
+		"provider":        order.PaymentProvider,
+		"activated":       false,
+		"reason":          reason,
+	}
+	if strings.TrimSpace(order.ProviderPaymentID) != "" {
+		details["provider_payment_id"] = order.ProviderPaymentID
+	}
+	if product != nil {
+		details["product_id"] = product.ID
+		details["product_name"] = product.Name
+	}
+
+	return &AuditLog{
+		EntityType: EntityOrder,
+		EntityID:   marshalAuditJSONString(fmt.Sprintf("%d", order.ID)),
+		Event:      AuditEventPaymentConfirmed,
+		ActorType:  ActorPaymentProvider,
+		ActorID:    marshalAuditJSONString(order.PaymentProvider),
+		NewState:   marshalAuditJSON(map[string]any{"order_status": string(OrderStatusPaid), "activated": false}),
+		Details:    marshalAuditDetails(details),
+	}
+}
+
 // AuditOrderExpired фиксирует истечение неоплаченного заказа.
 func AuditOrderExpired(order *Order) *AuditLog {
 	return &AuditLog{

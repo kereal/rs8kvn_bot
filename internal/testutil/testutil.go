@@ -553,6 +553,7 @@ type ServiceStoreFake struct {
 	ExpirePendingOrderFunc                      func(ctx context.Context, orderID uint) (bool, error)
 	UpdateRetryFunc                             func(ctx context.Context, subID, nodeID uint, retryCount int, retryAt *time.Time, lastErr *string) error
 	UpdateSubscriptionFunc                      func(ctx context.Context, sub *database.Subscription) error
+	UpdateSubscriptionAdminPlanFunc             func(ctx context.Context, p database.UpdateSubscriptionAdminPlanParams) (*database.Subscription, error)
 	MarkSubscriptionRevokedCASFunc              func(ctx context.Context, id uint) (bool, error)
 	UpdateSubscriptionNodeStatusFunc            func(ctx context.Context, subID, nodeID uint, status database.SyncStatus) error
 	UpsertSubscriptionNodeFunc                  func(ctx context.Context, sn *database.SubscriptionNode) error
@@ -1454,6 +1455,55 @@ func (m *ServiceStoreFake) MarkSubscriptionRevokedCAS(ctx context.Context, id ui
 	sub.Status = string(database.SubscriptionStatusRevoked)
 
 	return true, nil
+}
+
+// UpdateSubscriptionAdminPlan эмулирует row-lock-запись AdminSetPlan: поля
+// параметров применяются к строке (из GetByID-функции, когда тест подменяет
+// чтение), money-поля не трогаются без ClearPaidState.
+func (m *ServiceStoreFake) UpdateSubscriptionAdminPlan(ctx context.Context, p database.UpdateSubscriptionAdminPlanParams) (*database.Subscription, error) {
+	if m.UpdateSubscriptionAdminPlanFunc != nil {
+		return m.UpdateSubscriptionAdminPlanFunc(ctx, p)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	sub, ok := m.SubscriptionsByID[p.SubscriptionID]
+	if !ok {
+		for _, candidate := range m.Subscriptions {
+			if candidate.ID == p.SubscriptionID {
+				sub, ok = candidate, true
+
+				break
+			}
+		}
+	}
+	if !ok {
+		// Тесты часто обходятся одним GetByIDFunc: строку они считают
+		// существующей, а lock-чтение реальной БД её бы нашло.
+		loaded, loadErr := m.GetByID(ctx, p.SubscriptionID)
+		if loadErr != nil || loaded == nil {
+			return nil, gorm.ErrRecordNotFound
+		}
+
+		sub = loaded
+	}
+
+	sub.PlanID = p.PlanID
+	sub.Status = p.Status
+	sub.ExpiresAt = p.ExpiresAt
+	sub.StartedAt = p.StartedAt
+	sub.RemindersSent = 0
+
+	if p.ClearPaidState {
+		sub.ProductID = nil
+		sub.PricePaidCents = 0
+		sub.Currency = nil
+	}
+
+	stored := *sub
+
+	return &stored, nil
 }
 
 func (m *ServiceStoreFake) UpdateSubscription(ctx context.Context, sub *database.Subscription) error {

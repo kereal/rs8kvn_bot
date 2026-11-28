@@ -83,6 +83,81 @@ func TestConfirmOrderPaidCAS_WritesAuditEventInTx(t *testing.T) {
 	assert.Contains(t, newState, "expires_at")
 }
 
+// TestConfirmOrderPaidCAS_KeepsPaidWithoutEntitlementForRevokedSub verifies the
+// terminal-decline branch: a callback for a revoked/canceled subscription keeps
+// the order paid (money received, visible in revenue), grants no entitlement,
+// and still writes payment_confirmed in the same transaction — an order paid
+// without a single financial event in the journal would be invisible to
+// reconciliation. No subscription_renewed event and no subscription update.
+func TestConfirmOrderPaidCAS_KeepsPaidWithoutEntitlementForRevokedSub(t *testing.T) {
+	tests := []struct {
+		name   string
+		status string
+	}{
+		{name: "revoked before callback", status: string(SubscriptionStatusRevoked)},
+		{name: "canceled by chargeback", status: string(SubscriptionStatusCanceled)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			svc := newTestService(t)
+			ctx := context.Background()
+
+			sub := createTestSubscription(t, svc, 994003, "audit-no-activation", "audit-no-activation-client")
+			require.NoError(t, svc.db.WithContext(ctx).Model(&Subscription{}).
+				Where("id = ?", sub.ID).
+				Update("status", tt.status).Error)
+			sub.Status = tt.status
+
+			plan := &Plan{Name: "audit-no-activation-plan", IsActive: true}
+			require.NoError(t, svc.db.Create(plan).Error)
+			product := &Product{PlanID: plan.ID, Name: "NoActivation 30", DurationDays: 30, PriceCents: 500, Currency: "RUB", IsActive: true}
+			require.NoError(t, svc.db.Create(product).Error)
+
+			order := &Order{SubscriptionID: sub.ID, ProductID: product.ID, Status: OrderStatusPending, AmountCents: 500, Currency: "RUB", PaymentProvider: "platega", CreatedAt: time.Now().UTC()}
+			require.NoError(t, svc.db.WithContext(ctx).Create(order).Error)
+
+			activatedAt := time.Now().UTC()
+			activated, err := svc.ConfirmOrderPaidCAS(ctx, ConfirmPaidOrderParams{OrderID: order.ID, PaidAt: activatedAt, ActivatedAt: activatedAt, Subscription: sub, Product: product, ApplyPlan: nil, CallbackAmountCents: 500, ProviderPaymentID: ""})
+			require.NoError(t, err)
+			assert.False(t, activated, "revoked/canceled subscription must not be reactivated by a payment")
+
+			// Заказ оплачен — деньги получены и видны в выручке.
+			var paid Order
+			require.NoError(t, svc.db.WithContext(ctx).First(&paid, order.ID).Error)
+			assert.Equal(t, OrderStatusPaid, paid.Status)
+
+			// Подписка не тронута.
+			var untouched Subscription
+			require.NoError(t, svc.db.WithContext(ctx).First(&untouched, sub.ID).Error)
+			assert.Equal(t, tt.status, untouched.Status)
+
+			// payment_confirmed записан, в details — отказ от активации.
+			events, err := svc.GetAuditLogByEvent(ctx, AuditEventPaymentConfirmed, 10)
+			require.NoError(t, err)
+			require.Len(t, events, 1, "paid order must have exactly one payment_confirmed event")
+
+			details := map[string]any{}
+			require.NoError(t, json.Unmarshal([]byte(events[0].Details), &details))
+			assert.Equal(t, false, details["activated"])
+			assert.Equal(t, tt.status, details["reason"])
+
+			var newState map[string]any
+			require.NotNil(t, events[0].NewState)
+			require.NoError(t, json.Unmarshal([]byte(*events[0].NewState), &newState))
+			assert.Equal(t, string(OrderStatusPaid), newState["order_status"])
+			assert.Equal(t, false, newState["activated"])
+
+			// Событие в таймлайне подписки отсутствует: продления не было.
+			renewed, err := svc.GetAuditLogByEvent(ctx, AuditEventSubscriptionRenewed, 10)
+			require.NoError(t, err)
+			assert.Empty(t, renewed)
+		})
+	}
+}
+
 // TestConfirmOrderPaidCAS_RollsBackAuditWithTransaction verifies that a failed
 // confirmation (applyPlan error) leaves no orphaned audit event: the journal
 // reflects only committed facts.

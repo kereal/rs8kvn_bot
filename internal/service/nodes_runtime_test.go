@@ -19,7 +19,7 @@ func TestNodeRuntime_SnapshotIsIsolated(t *testing.T) {
 	node := database.Node{ID: 1, Name: "a", Host: "http://a:1", IsActive: true}
 	clients := NodeClients{1: NodeAccess{Provision: &mockVPNClient{}}}
 
-	runtime := NewNodeRuntime([]database.Node{node}, clients)
+	runtime := NewNodeRuntime([]database.Node{node}, clients, nil)
 
 	nodes, snapshot := runtime.Snapshot()
 	require.Len(t, nodes, 1)
@@ -34,7 +34,7 @@ func TestNodeRuntime_SnapshotIsIsolated(t *testing.T) {
 	assert.Contains(t, againClients, uint(1))
 
 	// Store replaces the snapshot wholesale.
-	runtime.Store([]database.Node{{ID: 2, Name: "b"}}, NodeClients{2: NodeAccess{}})
+	runtime.Store([]database.Node{{ID: 2, Name: "b"}}, NodeClients{2: NodeAccess{}}, nil)
 
 	nodes, snapshot = runtime.Snapshot()
 	require.Len(t, nodes, 1)
@@ -51,6 +51,7 @@ func TestNodeRuntime_ConcurrentSwap(t *testing.T) {
 	runtime := NewNodeRuntime(
 		[]database.Node{{ID: 1, Name: "a", Host: "http://a:1", IsActive: true}},
 		NodeClients{1: NodeAccess{Provision: &mockVPNClient{}}},
+		nil,
 	)
 
 	var wg sync.WaitGroup
@@ -66,6 +67,7 @@ func TestNodeRuntime_ConcurrentSwap(t *testing.T) {
 				runtime.Store(
 					[]database.Node{{ID: id, Name: "n", Host: "http://n:1", IsActive: true}},
 					NodeClients{id: NodeAccess{Provision: &mockVPNClient{}}},
+					nil,
 				)
 			}
 		}(i)
@@ -98,7 +100,7 @@ func TestSyncService_UsesRuntimeSnapshot(t *testing.T) {
 	startupClient := &mockVPNClient{}
 	svc := NewSyncService(testutil.NewServiceStoreFake(), NodeClients{1: NodeAccess{Provision: startupClient}}, nil)
 
-	svc.SetNodeRuntime(NewNodeRuntime(nil, NodeClients{}))
+	svc.SetNodeRuntime(NewNodeRuntime(nil, NodeClients{}, nil))
 
 	_, ok := svc.nodeClients().Provision(1)
 	assert.False(t, ok, "startup clients must be ignored once the registry is attached")
@@ -107,6 +109,7 @@ func TestSyncService_UsesRuntimeSnapshot(t *testing.T) {
 	svc.runtime.Store(
 		[]database.Node{{ID: 2, Name: "live", Host: "http://live", IsActive: true}},
 		NodeClients{2: NodeAccess{Provision: liveClient}},
+		nil,
 	)
 
 	got, ok := svc.nodeClients().Provision(2)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // GetByTelegramID retrieves an active subscription by Telegram ID.
@@ -171,6 +172,80 @@ func (s *Service) MarkSubscriptionRevokedCAS(ctx context.Context, id uint) (bool
 	}
 
 	return result.RowsAffected > 0, nil
+}
+
+// UpdateSubscriptionAdminPlanParams carries exactly the fields an admin plan
+// override owns. Fields absent here (PricePaidCents, Currency, ProductID) are
+// never touched by the write, so a payment that commits between the admin's
+// read and the write keeps its money fields.
+type UpdateSubscriptionAdminPlanParams struct {
+	SubscriptionID uint
+	PlanID         uint
+	Status         string
+	ExpiresAt      *time.Time
+	StartedAt      *time.Time
+	// ClearPaidState zeroes product/price/currency (free-plan downgrade).
+	ClearPaidState bool
+}
+
+// UpdateSubscriptionAdminPlan atomically applies an admin plan override to the
+// subscription row. The read-modify-write runs in one transaction that takes
+// the same row lock ConfirmOrderPaidCAS takes: a payment confirmed concurrently
+// either lands before the lock (the admin write then starts from the paid row)
+// or after the commit (the payment wins and the admin write cannot resurrect
+// the pre-payment snapshot). What is permanently gone is the round-trip where
+// the admin's pre-payment read-model overwrote plan/expiry/price committed by
+// a payment callback.
+//
+// Payment-owned fields (price_paid_cents, currency, product_id) are preserved
+// from the locked row unless ClearPaidState explicitly resets them (free plan).
+// Returns the subscription as it stands after the write.
+func (s *Service) UpdateSubscriptionAdminPlan(ctx context.Context, p UpdateSubscriptionAdminPlanParams) (*Subscription, error) {
+	var updated Subscription
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current Subscription
+
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, p.SubscriptionID).Error
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("subscription %d: %w", p.SubscriptionID, ErrSubscriptionNotFound)
+			}
+
+			return fmt.Errorf("load subscription %d for admin plan update: %w", p.SubscriptionID, err)
+		}
+
+		updates := map[string]any{
+			"plan_id":        p.PlanID,
+			"status":         p.Status,
+			"expires_at":     p.ExpiresAt,
+			"started_at":     p.StartedAt,
+			"reminders_sent": 0,
+		}
+
+		if p.ClearPaidState {
+			updates["product_id"] = nil
+			updates["price_paid_cents"] = 0
+			updates["currency"] = nil
+		}
+
+		err = tx.Model(&Subscription{}).Where("id = ?", p.SubscriptionID).Updates(updates).Error
+		if err != nil {
+			return fmt.Errorf("admin plan update subscription %d: %w", p.SubscriptionID, err)
+		}
+
+		err = tx.First(&updated, p.SubscriptionID).Error
+		if err != nil {
+			return fmt.Errorf("reload subscription %d after admin plan update: %w", p.SubscriptionID, err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &updated, nil
 }
 
 // ListActiveSubscriptionIDsByPlan returns the IDs of active subscriptions on

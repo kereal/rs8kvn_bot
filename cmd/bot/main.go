@@ -120,17 +120,24 @@ func defaultOptions() *runOptions {
 // runtime access: a VPN provisioning client (every node type) and, for 3x-ui
 // nodes, a panel reader. Both slots live in the single NodeClients registry
 // indexed by node ID that SubscriptionService and SyncService share.
-func buildRuntimeNodeClients(nodes []database.Node, opts *runOptions) ([]database.Node, service.NodeClients, error) {
+// The third return value is the removal-only registry covering every node,
+// active or not (see buildRemovalNodeClients).
+func buildRuntimeNodeClients(nodes []database.Node, opts *runOptions) ([]database.Node, service.NodeClients, service.RemovalClients, error) {
 	runtimeNodes, clients, err := buildActiveNodeClients(nodes, opts)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	if len(runtimeNodes) == 0 {
-		return nil, nil, fmt.Errorf("no active nodes configured")
+		return nil, nil, nil, fmt.Errorf("no active nodes configured")
 	}
 
-	return runtimeNodes, clients, nil
+	removal, err := buildRemovalNodeClients(nodes, opts)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	return runtimeNodes, clients, removal, nil
 }
 
 // buildActiveNodeClients builds the runtime access for every active node. An
@@ -183,6 +190,62 @@ func buildActiveNodeClients(nodes []database.Node, opts *runOptions) ([]database
 	return runtimeNodes, clients, nil
 }
 
+// buildRemovalNodeClients builds a VPN provisioning client for EVERY node,
+// active or not: removal is the only operation that must reach a disabled node,
+// because its server may still serve already-provisioned clients (revoke
+// contract: /sub 404 without a dangling working profile). Clients are
+// best-effort here — an inactive node that cannot build a client (unreachable,
+// misconfigured) only degrades that node's removal to drop-binding; failing the
+// whole registry refresh for one disabled node would block unrelated admin
+// mutations.
+func buildRemovalNodeClients(nodes []database.Node, opts *runOptions) (service.RemovalClients, error) {
+	removal := make(service.RemovalClients, len(nodes))
+
+	for _, node := range nodes {
+		var xuiClient interfaces.XUIClient
+
+		if node.Type == database.NodeType3xUI {
+			client, err := opts.xuiClientFn(node.Host, node.APIToken)
+			if err != nil {
+				logger.Warn("removal clients: 3x-ui client init failed; removal degrades to drop-binding for node",
+					zap.Uint("node_id", node.ID),
+					zap.String("node_name", node.Name),
+					zap.Bool("node_active", node.IsActive),
+					zap.Error(err))
+
+				continue
+			}
+
+			if nodeAware, ok := client.(interface{ SetNode(name string) }); ok {
+				nodeAware.SetNode(node.Name)
+			}
+
+			xuiClient = client
+		}
+
+		provision, err := opts.vpnClientFn(vpn.Config{
+			Host:       node.Host,
+			APIToken:   node.APIToken,
+			Type:       node.Type,
+			InboundIDs: node.ResolveInboundIDs(),
+			XUIClient:  xuiClient,
+		})
+		if err != nil {
+			logger.Warn("removal clients: vpn client init failed; removal degrades to drop-binding for node",
+				zap.Uint("node_id", node.ID),
+				zap.String("node_name", node.Name),
+				zap.Bool("node_active", node.IsActive),
+				zap.Error(err))
+
+			continue
+		}
+
+		removal[node.ID] = provision
+	}
+
+	return removal, nil
+}
+
 // nodeRuntimeSync rebuilds the runtime node registry from the database after a
 // successful admin mutation, so a new host/token/inbound set or an is_active
 // flip takes effect without restarting the bot.
@@ -208,10 +271,16 @@ func (n nodeRuntimeSync) SyncNodeRuntime(ctx context.Context) error {
 		return err
 	}
 
-	n.runtime.Store(runtimeNodes, clients)
+	removal, err := buildRemovalNodeClients(nodes, n.opts)
+	if err != nil {
+		return err
+	}
+
+	n.runtime.Store(runtimeNodes, clients, removal)
 
 	logger.Info("Runtime node registry refreshed",
-		zap.Int("active_nodes", len(runtimeNodes)))
+		zap.Int("active_nodes", len(runtimeNodes)),
+		zap.Int("removal_clients", len(removal)))
 
 	return nil
 }

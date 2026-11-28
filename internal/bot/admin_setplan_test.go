@@ -95,11 +95,19 @@ func TestHandleSetPlan_Success(t *testing.T) {
 	mockDB.GetPlanByIDFunc = func(context.Context, uint) (*database.Plan, error) {
 		return &database.Plan{ID: 3, Name: "premium"}, nil
 	}
-	mockDB.UpdateSubscriptionFunc = func(_ context.Context, updated *database.Subscription) error {
+	mockDB.UpdateSubscriptionAdminPlanFunc = func(_ context.Context, p database.UpdateSubscriptionAdminPlanParams) (*database.Subscription, error) {
 		updateCalled = true
-		assert.Equal(t, uint(3), updated.PlanID)
-		assert.Equal(t, string(database.SubscriptionStatusActive), updated.Status)
-		return nil
+		assert.Equal(t, uint(3), p.PlanID)
+		assert.Equal(t, string(database.SubscriptionStatusActive), p.Status)
+
+		updated := *sub
+		updated.PlanID = p.PlanID
+		updated.Status = p.Status
+		updated.ExpiresAt = p.ExpiresAt
+		updated.StartedAt = p.StartedAt
+		updated.RemindersSent = 0
+
+		return &updated, nil
 	}
 
 	admin := &tgbotapi.User{ID: 123456, UserName: "admin"}

@@ -484,6 +484,17 @@ func (s *Service) ConfirmOrderPaidCAS(ctx context.Context, p ConfirmPaidOrderPar
 				zap.Uint("subscription_id", p.Subscription.ID),
 				zap.String("status", currentSub.Status))
 
+			// Оплата — факт: заказ уже переведён в paid выше, поэтому событие
+			// payment_confirmed пишется в той же транзакции (заказ paid без
+			// единого финансового события в журнале — потеря для выручки и
+			// сверки). activated=false и статус подписки идут в details.
+			order.Status = OrderStatusPaid
+
+			err = InsertAuditLogInTx(tx, AuditPaymentConfirmedWithoutActivation(&order, p.Product, currentSub.Status))
+			if err != nil {
+				return fmt.Errorf("audit payment confirmation without activation: %w", err)
+			}
+
 			return nil
 		}
 

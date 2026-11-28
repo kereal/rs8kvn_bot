@@ -91,7 +91,7 @@ func TestNodeRuntimeSync_AppliesAdminMutation(t *testing.T) {
 		},
 	}
 
-	runtime := service.NewNodeRuntime(nil, nil)
+	runtime := service.NewNodeRuntime(nil, nil, nil)
 	sync := nodeRuntimeSync{db: db, runtime: runtime, opts: opts}
 
 	ctx := context.Background()
@@ -150,18 +150,26 @@ func TestBuildRuntimeNodeClients_FiltersInactiveAndInitializes3xUIOnly(t *testin
 		{ID: 2, Type: database.NodeTypeProxman, IsActive: false, Host: "http://inactive-prox", APIToken: "token-b", InboundIDs: `[2]`},
 	}
 
-	runtimeNodes, clients, err := buildRuntimeNodeClients(nodes, opts)
+	runtimeNodes, clients, removal, err := buildRuntimeNodeClients(nodes, opts)
 
 	require.NoError(t, err)
 	require.Len(t, runtimeNodes, 1)
 	assert.Equal(t, uint(1), runtimeNodes[0].ID)
-	assert.Len(t, xuiCalls, 1)
-	assert.Len(t, vpnCalls, 1)
+	// Provisioning: 3x-ui + vpn for the active node; removal builds its own
+	// clients for EVERY node (the inactive proxman included) — 2 xui (node1
+	// twice) and 3 vpn (node1 provisioning + node1/node2 removal).
+	assert.Len(t, xuiCalls, 2)
+	assert.Len(t, vpnCalls, 3)
 	assert.Len(t, clients, 1)
 	assert.NotNil(t, clients[1].Provision)
 	assert.NotNil(t, clients[1].Reader)
 	assert.Equal(t, database.NodeType3xUI, vpnCalls[0].Type)
 	assert.NotNil(t, vpnCalls[0].XUIClient)
+	// Removal covers EVERY node, the inactive one included: revoke must reach
+	// a disabled node's server.
+	assert.Len(t, removal, 2)
+	assert.NotNil(t, removal[1])
+	assert.NotNil(t, removal[2], "removal must reach inactive nodes too")
 }
 
 func TestBuildRuntimeNodeClients_SkipsUnsupportedActiveNode(t *testing.T) {
@@ -176,7 +184,7 @@ func TestBuildRuntimeNodeClients_SkipsUnsupportedActiveNode(t *testing.T) {
 
 	nodes := []database.Node{{ID: 7, Type: database.NodeTypeProxman, IsActive: true, Host: "http://prox", APIToken: "token", InboundIDs: `[1]`}}
 
-	runtimeNodes, clients, err := buildRuntimeNodeClients(nodes, opts)
+	runtimeNodes, clients, removal, err := buildRuntimeNodeClients(nodes, opts)
 
 	require.NoError(t, err)
 	assert.Len(t, runtimeNodes, 1)
@@ -184,6 +192,8 @@ func TestBuildRuntimeNodeClients_SkipsUnsupportedActiveNode(t *testing.T) {
 	assert.Len(t, clients, 1)
 	assert.NotNil(t, clients[7].Provision)
 	assert.Nil(t, clients[7].Reader)
+	assert.Len(t, removal, 1)
+	assert.NotNil(t, removal[7])
 }
 
 // TestHandleUpdateSafely: паника в deps (бот-клиенте) не должна пробивать

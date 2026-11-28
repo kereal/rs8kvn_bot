@@ -28,6 +28,9 @@ type SyncService struct {
 	db      interfaces.SyncStore
 	clients NodeClients
 	nodes   []database.Node
+	// removalClients — клиенты удаления для ВСЕХ нод, включая отключённые.
+	// Используется, когда runtime не привязан (тесты, сервис без панели).
+	removalClients RemovalClients
 	// runtime, when set, overrides clients/nodes with the live snapshot the
 	// admin panel refreshes after a node mutation (no restart needed).
 	runtime *NodeRuntime
@@ -83,6 +86,27 @@ func (s *SyncService) nodeClients() NodeClients {
 	_, clients := s.nodeSnapshot()
 
 	return clients
+}
+
+// SetRemovalClients attaches the removal-only registry for services wired
+// without a NodeRuntime (tests, internal composition). Prefer the runtime.
+func (s *SyncService) SetRemovalClients(removal RemovalClients) {
+	s.removalClients = removal
+}
+
+// removalClient returns the removal-only provisioning client for a node. A
+// missing client means the node is unreachable for removal and the caller
+// falls back to dropping the binding (best-effort, no infinite retries).
+func (s *SyncService) removalClient(nodeID uint) (vpn.Client, bool) {
+	if s.runtime != nil {
+		client, ok := s.runtime.SnapshotRemoval()[nodeID]
+
+		return client, ok
+	}
+
+	client, ok := s.removalClients[nodeID]
+
+	return client, ok
 }
 
 // runtimeNodes is the shorthand used by the node-list loops.
@@ -772,12 +796,13 @@ func (s *SyncService) processPendingRemove(ctx context.Context, sn *database.Sub
 	}
 
 	if !node.IsActive {
-		err := s.db.DeleteSubscriptionNode(ctx, sn.SubscriptionID, sn.NodeID)
-		if err != nil {
-			return fmt.Errorf("drop binding for inactive node %d: %w", sn.NodeID, err)
-		}
-
-		return nil
+		// Отключённая нода исключена из провижининга (add/update её не
+		// касаются), но её сервер может продолжать раздавать уже выданных
+		// клиентов: revoke обязан дойти до внешнего удаления, иначе /sub
+		// отдаёт 404, а импортированный профиль работает. Нет клиента
+		// удаления или панель недоступна — привязка всё равно снимается
+		// (best-effort): строка не должна висеть в ретраях вечно.
+		return s.dropBindingForInactiveNode(ctx, sn, sub)
 	}
 
 	client, ok := s.nodeClients().Provision(sn.NodeID)
@@ -822,6 +847,40 @@ func (s *SyncService) processPendingRemove(ctx context.Context, sn *database.Sub
 	err = s.db.DeleteSubscriptionNode(ctx, sn.SubscriptionID, sn.NodeID)
 	if err != nil {
 		return fmt.Errorf("delete subscription node: %w", err)
+	}
+
+	return nil
+}
+
+// dropBindingForInactiveNode closes a pending_remove binding on a node that is
+// out of provisioning. The VPN client is deleted first through the
+// removal-only registry: an inactive node's server may still serve
+// already-provisioned clients, and silently dropping the binding would leave
+// the profile working while /sub answers 404 (AGENTS.md revoke contract). A
+// missing removal client, a panel error or an already-gone client only degrades
+// to dropping the binding — best-effort removal must never park the row in
+// endless retries the operator cannot resolve.
+func (s *SyncService) dropBindingForInactiveNode(ctx context.Context, sn *database.SubscriptionNode, sub *database.Subscription) error {
+	client, ok := s.removalClient(sn.NodeID)
+	if ok {
+		provision := vpn.SubscriptionProvision{
+			ClientID: sub.ClientID,
+			Username: syncIdentifier(sub),
+			SubID:    sub.SubscriptionID,
+		}
+
+		err := client.DeleteSubscription(ctx, provision)
+		if err != nil && !errors.Is(err, vpn.ErrSubscriptionNotFound) {
+			logger.Warn("remove VPN client on inactive node failed; binding dropped anyway (best-effort removal)",
+				zap.Uint("subscription_id", sub.ID),
+				zap.Uint("node_id", sn.NodeID),
+				zap.Error(err))
+		}
+	}
+
+	err := s.db.DeleteSubscriptionNode(ctx, sn.SubscriptionID, sn.NodeID)
+	if err != nil {
+		return fmt.Errorf("drop binding for inactive node %d: %w", sn.NodeID, err)
 	}
 
 	return nil

@@ -572,13 +572,20 @@ func (s *SubscriptionService) RevokeSubscription(ctx context.Context, id uint) (
 // DeleteByID: mark revoked, queue and attempt VPN removal, then physically delete
 // the DB row and invalidate its cache. Remaining node bindings prevent deletion
 // and return an error, preserving the revoked row and removal queue for retry.
-// Database and queueing errors also reach the caller; successful earlier steps
-// are not rolled back. Returns the deleted subscription, or nil on error.
+// A subscription that is already revoked/canceled (CAS no-op, ErrAlreadyRevoked)
+// proceeds to deprovisioning and deletion: the cleanup flow must delete
+// already-revoked rows, while the 409 for a repeated revoke lives only in
+// RevokeSubscription. Database and queueing errors reach the caller; successful
+// earlier steps are not rolled back. Returns the deleted subscription, or nil on error.
 func (s *SubscriptionService) revokeAndDeprovisionThenDelete(ctx context.Context, sub *database.Subscription) (*database.Subscription, error) {
 	err := s.revokeAndDeprovision(ctx, sub)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrAlreadyRevoked) {
 		return nil, err
 	}
+	// Already revoked/canceled is a normal state for the delete path: the
+	// operator's cleanup flow is "revoke, then delete", and the CAS that guards
+	// RevokeSubscription's idempotency (409) must not block the hard delete of
+	// that same row. The 409 stays in RevokeSubscription only.
 
 	// SyncSubscription intentionally treats external node failures as best-effort
 	// and may return nil after scheduling a retry. Inspect the durable DB state
@@ -670,43 +677,59 @@ func (s *SubscriptionService) AdminSetPlan(ctx context.Context, subscriptionID, 
 	before := database.SubscriptionAuditState(sub)
 
 	now := time.Now().UTC()
+
+	// Row-lock-tx вместо read-modify-write через UpdateSubscription: панельный
+	// /setplan и ConfirmOrderPaidCAS пишут одни и те же поля (plan, expiry,
+	// price), и полнострочный UPDATE по устаревшему снимку молча затирает
+	// только что подтверждённую оплату. Атомарный метод берёт ту же блокировку
+	// строки, что и платежи; поля оплаты (price/currency/product) он не трогает.
+	var (
+		expiry         *time.Time
+		startedAt      *time.Time
+		clearPaidState bool
+	)
+
 	if plan.Name == database.FreePlanName {
 		// Free plan: clear expiry and paid state, mirroring DowngradeToFreePlan.
 		// Leaving ProductID/PricePaidCents behind would keep the subscription
 		// looking "paid" (renewal vs first-purchase detection in the payment
 		// flow) while it is on the free tier.
-		sub.ExpiresAt = nil
-		sub.ProductID = nil
-		sub.StartedAt = nil
-		sub.PricePaidCents = 0
-		sub.Currency = nil
+		clearPaidState = true
 	} else {
 		switch {
 		case days > 0:
-			expiry := now.AddDate(0, 0, days)
-			sub.ExpiresAt = &expiry
+			expiryValue := now.AddDate(0, 0, days)
+			expiry = &expiryValue
 		case sub.ExpiresAt == nil || !sub.ExpiresAt.After(now):
-			expiry := now.AddDate(0, 0, adminSetPlanDefaultDays)
-			sub.ExpiresAt = &expiry
+			expiryValue := now.AddDate(0, 0, adminSetPlanDefaultDays)
+			expiry = &expiryValue
+		default:
+			expiry = sub.ExpiresAt
 		}
 
-		if sub.StartedAt == nil {
+		if sub.StartedAt != nil {
+			startedAt = sub.StartedAt
+		} else {
 			started := now
-			sub.StartedAt = &started
+			startedAt = &started
 		}
 	}
 
-	sub.PlanID = plan.ID
-	sub.Status = string(database.SubscriptionStatusActive)
-
-	// Reset the reminder bitmask so the expiry-reminder cycle restarts for the
-	// new expiry (mirrors ConfirmOrderPaidCAS).
-	sub.RemindersSent = 0
-
-	err = s.db.UpdateSubscription(ctx, sub)
+	updated, err := s.db.UpdateSubscriptionAdminPlan(ctx, database.UpdateSubscriptionAdminPlanParams{
+		SubscriptionID: sub.ID,
+		PlanID:         plan.ID,
+		Status:         string(database.SubscriptionStatusActive),
+		ExpiresAt:      expiry,
+		StartedAt:      startedAt,
+		ClearPaidState: clearPaidState,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("admin set plan: update subscription: %w", err)
 	}
+
+	// Reset the reminder bitmask so the expiry-reminder cycle restarts for the
+	// new expiry — сделано внутри UpdateSubscriptionAdminPlan (reminders_sent=0).
+	sub = updated
 
 	s.logAudit(ctx, database.AuditPlanChanged(sub, before, days, adminTelegramIDFromCtx(ctx)))
 
