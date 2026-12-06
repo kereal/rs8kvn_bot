@@ -666,14 +666,8 @@ func buildBroadcast(w http.ResponseWriter, payload *broadcastPayload) (*database
 		return nil, database.BroadcastFilter{}, false
 	}
 
-	switch filter.PlanType {
-	case "", "paid", "free":
-	default:
-		writeError(w, http.StatusBadRequest, "validation", "unknown filter value", map[string]any{"filters": "plan_type: допускаются paid и free"})
-
-		return nil, database.BroadcastFilter{}, false
-	}
-
+	// Validate() уже проверяет plan_type/subscription_status в едином месте
+	// (ParseBroadcastFilter → BroadcastFilter.Validate).
 	filterJSON, err := json.Marshal(filter)
 	if err != nil {
 		logger.Error("admin: marshal broadcast filter failed", zap.Error(err))
@@ -758,18 +752,9 @@ func parseBroadcastFilterQuery(w http.ResponseWriter, r *http.Request) (database
 		SubscriptionStatus: q.Get("subscription_status"),
 	}
 
-	switch f.PlanType {
-	case "", "paid", "free":
-	default:
-		writeError(w, http.StatusBadRequest, "validation", "unknown filter value", map[string]any{"filters": "plan_type: допускаются paid и free"})
-
-		return f, false
-	}
-
-	switch f.SubscriptionStatus {
-	case "", "active", "revoked", "all":
-	default:
-		writeError(w, http.StatusBadRequest, "validation", "unknown filter value", map[string]any{"filters": "subscription_status: допускаются active, revoked, all"})
+	if err := f.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, "validation", "unknown filter value",
+			map[string]any{"filters": "plan_type: paid|free; subscription_status: active|revoked|all"})
 
 		return f, false
 	}

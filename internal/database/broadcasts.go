@@ -40,6 +40,25 @@ type BroadcastFilter struct {
 	EverPaid *bool `json:"ever_paid,omitempty"`
 }
 
+// Validate проверяет допустимые значения фильтра получателей — единый
+// источник правды по доменному инварианту: plan_type ∈ {"", paid, free},
+// subscription_status ∈ {"", active, revoked, all}.
+func (f BroadcastFilter) Validate() error {
+	switch f.PlanType {
+	case "", "paid", "free":
+	default:
+		return fmt.Errorf("broadcast filter: unsupported plan type %q", f.PlanType)
+	}
+
+	switch f.SubscriptionStatus {
+	case "", "active", "revoked", "all":
+	default:
+		return fmt.Errorf("broadcast filter: unsupported subscription status %q", f.SubscriptionStatus)
+	}
+
+	return nil
+}
+
 // ParseBroadcastFilter парсит JSON-строку фильтра из broadcasts.filters.
 // Пустая строка или "{}" возвращает пустой фильтр (без ограничений).
 func ParseBroadcastFilter(raw string) (BroadcastFilter, error) {
@@ -52,8 +71,8 @@ func ParseBroadcastFilter(raw string) (BroadcastFilter, error) {
 	if err != nil {
 		return BroadcastFilter{}, fmt.Errorf("parse broadcast filter: %w", err)
 	}
-	if f.SubscriptionStatus != "" && f.SubscriptionStatus != "active" && f.SubscriptionStatus != "revoked" && f.SubscriptionStatus != "all" {
-		return BroadcastFilter{}, fmt.Errorf("parse broadcast filter: unsupported subscription status %q", f.SubscriptionStatus)
+	if err := f.Validate(); err != nil {
+		return BroadcastFilter{}, err
 	}
 
 	return f, nil

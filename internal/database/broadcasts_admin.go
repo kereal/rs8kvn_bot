@@ -136,14 +136,8 @@ func ValidateBroadcastDraft(b *Broadcast) error {
 		return invalidBroadcastField("message_text", "текст обязателен, не длиннее 4096 символов")
 	}
 
-	f, err := ParseBroadcastFilter(b.Filters)
-	if err != nil {
+	if _, err := ParseBroadcastFilter(b.Filters); err != nil {
 		return invalidBroadcastField("filters", "неизвестное значение фильтра")
-	}
-	switch f.PlanType {
-	case "", "paid", "free":
-	default:
-		return invalidBroadcastField("filters", "plan_type: допускаются paid и free")
 	}
 
 	return nil
