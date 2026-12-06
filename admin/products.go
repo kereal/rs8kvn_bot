@@ -14,6 +14,7 @@ import (
 // The concrete *database.Service satisfies it.
 type ProductStore interface {
 	ListProductOverviews(ctx context.Context) ([]database.ProductOverview, error)
+	GetProductOverview(ctx context.Context, id uint) (*database.ProductOverview, error)
 	CreateProduct(ctx context.Context, p *database.Product) error
 	UpdateProductAdmin(ctx context.Context, p *database.Product) error
 	DeleteProduct(ctx context.Context, id uint) error
@@ -151,17 +152,16 @@ func (s *Server) handleUpdateProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	updated, err := s.products.ListProductOverviews(r.Context())
-	if err == nil {
-		for _, row := range updated {
-			if row.ID == id {
-				writeJSON(w, http.StatusOK, productItemFromOverview(row))
-				return
-			}
-		}
+	updated, err := s.products.GetProductOverview(r.Context(), id)
+	if err != nil {
+		// Product vanished between the mutation and the re-read (concurrent
+		// delete): the update itself succeeded, echo it without usage counts
+		// rather than fail a committed mutation.
+		writeJSON(w, http.StatusOK, productItemFromProduct(*product, "", 0, 0))
+		return
 	}
 
-	writeJSON(w, http.StatusOK, productItemFromProduct(*product, "", 0, 0))
+	writeJSON(w, http.StatusOK, productItemFromOverview(*updated))
 }
 
 func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {
@@ -171,29 +171,21 @@ func (s *Server) handleDeleteProduct(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Deleted product is loaded before removal so the response can echo it.
-	overviews, _ := s.products.ListProductOverviews(r.Context())
-	var deleted *productItem
-
-	for i := range overviews {
-		if overviews[i].ID == id {
-			deleted = new(productItem)
-			*deleted = productItemFromOverview(overviews[i])
-			break
-		}
-	}
-
-	err := s.products.DeleteProduct(r.Context(), id)
+	// A re-read failure (including not found) is surfaced, not silently
+	// downgraded to {"ok":true} (P11).
+	deleted, err := s.products.GetProductOverview(r.Context(), id)
 	if err != nil {
 		s.writeProductStoreError(w, "delete product", err)
 		return
 	}
 
-	if deleted != nil {
-		writeJSON(w, http.StatusOK, deleted)
+	err = s.products.DeleteProduct(r.Context(), id)
+	if err != nil {
+		s.writeProductStoreError(w, "delete product", err)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, productItemFromOverview(*deleted))
 }
 
 func (p *productPayload) product() *database.Product {

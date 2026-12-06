@@ -96,6 +96,32 @@ func (s *Service) ListProductOverviews(ctx context.Context) ([]ProductOverview, 
 	return rows, nil
 }
 
+// GetProductOverview returns one product with plan name and usage counts, or
+// ErrProductNotFound. Update/delete handlers echo the response from here
+// instead of scanning the whole list and silently degrading on re-read errors.
+func (s *Service) GetProductOverview(ctx context.Context, id uint) (*ProductOverview, error) {
+	var row ProductOverview
+
+	result := s.db.WithContext(ctx).
+		Model(&Product{}).
+		Select(`products.id, products.plan_id, plans.name AS plan_name,
+			products.name, products.duration_days, products.price_cents, products.currency,
+			products.is_active, products.created_at, products.updated_at,
+			(SELECT COUNT(*) FROM subscriptions WHERE subscriptions.product_id = products.id) AS subscriptions_count,
+			(SELECT COUNT(*) FROM orders WHERE orders.product_id = products.id) AS orders_count`).
+		Joins("JOIN plans ON plans.id = products.plan_id").
+		Where("products.id = ?", id).
+		Scan(&row)
+	if result.Error != nil {
+		return nil, fmt.Errorf("failed to get product overview: %w", result.Error)
+	}
+	if row.ID == 0 {
+		return nil, fmt.Errorf("get product overview: %w", ErrProductNotFound)
+	}
+
+	return &row, nil
+}
+
 // CreateProduct inserts a product. Validation lives in the repository, not
 // only in the HTTP handler: the admin panel is not the only possible caller.
 func (s *Service) CreateProduct(ctx context.Context, p *Product) error {
