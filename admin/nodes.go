@@ -450,9 +450,17 @@ type planNodesPayload struct {
 	NodeIDs []uint `json:"node_ids"`
 }
 
-// decodeJSONBody декодирует JSON-тело с лимитом размера и DisallowUnknownFields
-// (P4). Общий код для payload'ов экрана «Ноды».
+// decodeJSONBody декодирует JSON-тело с лимитом размера, DisallowUnknownFields
+// (P4) и отказом JSON-хвоста после документа. Content-Type, если задан, должен
+// быть application/json (P4); всё остальное — 415, чтобы кривой клиент не
+// думал, что запрос принят.
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, target any) bool {
+	if ct := strings.TrimSpace(strings.ToLower(r.Header.Get("Content-Type"))); !strings.HasPrefix(ct, "application/json") {
+		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
+
+		return false
+	}
+
 	body := http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()

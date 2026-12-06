@@ -107,6 +107,7 @@ export function formatDays(days) {
 export const errorMessages = {
   unauthorized: 'Токен неверный или истёк',
   bad_request: 'Некорректные данные',
+  unsupported_media_type: 'Формат запроса не JSON — сервер отклонил его',
   validation: 'Проверьте поля формы — сервер отклонил значения',
   conflict: 'Конфликт состояния — обновите список',
   rate_limited: 'Слишком много попыток — подождите минуту',

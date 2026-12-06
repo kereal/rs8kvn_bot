@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -186,28 +185,11 @@ func (s *Server) writeStoreError(w http.ResponseWriter, op string, err error) {
 }
 
 func decodePlanPayload(w http.ResponseWriter, r *http.Request) (*planPayload, bool) {
-	body := http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	dec := json.NewDecoder(body)
-	dec.DisallowUnknownFields()
-
 	var payload planPayload
 
-	err := dec.Decode(&payload)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+	ok := decodeJSONBody(w, r, &payload)
 
-		return nil, false
-	}
-
-	// Reject trailing data so a malformed client cannot think it succeeded.
-	_, err = dec.Token()
-	if err != nil && !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
-
-		return nil, false
-	}
-
-	return &payload, true
+	return &payload, ok
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (uint, bool) {

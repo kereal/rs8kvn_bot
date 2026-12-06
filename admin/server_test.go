@@ -90,6 +90,11 @@ func doWithHeaders(
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	// The SPA always sends JSON (P4); tests exercise request handling, not
+	// header framing, so default to it. A caller may override the header.
+	if body != "" && headers["Content-Type"] == "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}

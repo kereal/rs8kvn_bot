@@ -131,6 +131,37 @@ func TestAPI_BroadcastsCreate(t *testing.T) {
 	assert.Contains(t, *rows[0].NewState, "sha256")
 }
 
+func TestAPI_BroadcastsCreate_RejectsNonJSONContentType(t *testing.T) {
+	t.Parallel()
+
+	srv, _ := newTestServer(t)
+
+	// P4: мутации принимают только application/json; кривой клиент получает
+	// 415, а не молчаливый успех.
+	rec := doWithHeaders(t, srv, http.MethodPost, "/admin/api/broadcasts", testToken,
+		broadcastPayloadJSON("ct", "Текст", "{}", ""),
+		map[string]string{"Content-Type": "text/plain", "Idempotency-Key": "ct-reject"})
+	require.Equal(t, http.StatusUnsupportedMediaType, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "unsupported_media_type")
+}
+
+func TestAPI_BroadcastsCreate_PlannedAtNormalizedToUTC(t *testing.T) {
+	t.Parallel()
+
+	srv, db := newTestServer(t)
+	seedBroadcastAudience(t, db, 710001, 1)
+
+	// P15: время в API — RFC3339 UTC. Клиент шлёт смещение +03:00 — сервер
+	// хранит и отдаёт тот же момент в UTC.
+	rec := doCreateBroadcast(t, srv, "planned-utc",
+		broadcastPayloadJSON("utc", "Текст", "{}", "2026-12-10T14:30:00+03:00"))
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+
+	var created map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
+	assert.Equal(t, "2026-12-10T11:30:00Z", created["planned_at"])
+}
+
 func TestAPI_BroadcastsCreate_IdempotencyKey(t *testing.T) {
 	t.Parallel()
 

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -323,22 +322,9 @@ func (s *Server) handleSetSubscriptionPlan(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	body := http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	dec := json.NewDecoder(body)
-	dec.DisallowUnknownFields()
-
 	var payload setPlanPayload
-	err := dec.Decode(&payload)
-	if err != nil || payload.PlanID == nil {
+	if !decodeJSONBody(w, r, &payload) || payload.PlanID == nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "plan_id and days are required")
-		return
-	}
-
-	// JSON-хвост после документа отвергается, как во всех остальных декодерах:
-	// иначе `{"plan_id":3} garbage` считался бы успешным запросом.
-	_, err = dec.Token()
-	if err != nil && !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
 		return
 	}
 

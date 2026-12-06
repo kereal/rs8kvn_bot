@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -692,37 +691,28 @@ func buildBroadcast(w http.ResponseWriter, payload *broadcastPayload) (*database
 		return nil, database.BroadcastFilter{}, false
 	}
 
+	// P15: all API times are RFC3339 UTC. The client may send any offset;
+	// normalize so the stored row and the detail response agree.
+	plannedAt := payload.PlannedAt
+	if plannedAt != nil {
+		t := plannedAt.UTC()
+		plannedAt = &t
+	}
+
 	return &database.Broadcast{
 		Name:        strings.TrimSpace(payload.Name),
 		Filters:     string(filterJSON),
 		MessageText: payload.MessageText,
-		PlannedAt:   payload.PlannedAt,
+		PlannedAt:   plannedAt,
 	}, filter, true
 }
 
 func decodeBroadcastPayload(w http.ResponseWriter, r *http.Request) (*broadcastPayload, bool) {
-	body := http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	dec := json.NewDecoder(body)
-	dec.DisallowUnknownFields()
-
 	var payload broadcastPayload
 
-	err := dec.Decode(&payload)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+	ok := decodeJSONBody(w, r, &payload)
 
-		return nil, false
-	}
-
-	// Reject trailing data so a malformed client cannot think it succeeded.
-	_, err = dec.Token()
-	if err != nil && !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
-
-		return nil, false
-	}
-
-	return &payload, true
+	return &payload, ok
 }
 
 // parseBroadcastPage converts limit/offset with the spec's clamp rule:

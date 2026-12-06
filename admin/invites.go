@@ -2,9 +2,7 @@ package admin
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
@@ -120,28 +118,11 @@ func (s *Server) handleDeleteInvite(w http.ResponseWriter, r *http.Request) {
 }
 
 func decodeInvitePayload(w http.ResponseWriter, r *http.Request) (*invitePayload, bool) {
-	body := http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	dec := json.NewDecoder(body)
-	dec.DisallowUnknownFields()
-
 	var payload invitePayload
 
-	err := dec.Decode(&payload)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+	ok := decodeJSONBody(w, r, &payload)
 
-		return nil, false
-	}
-
-	// Reject trailing data so a malformed client cannot think it succeeded.
-	_, err = dec.Token()
-	if err != nil && !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
-
-		return nil, false
-	}
-
-	return &payload, true
+	return &payload, ok
 }
 
 // inviteErrorDetails extracts the per-field payload (ADR-0002 P9) from the
