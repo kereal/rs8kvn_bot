@@ -71,22 +71,57 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	origin := database.InviteOriginManual
 
 	if invite.Code == "" {
-		code, err := utils.GenerateInviteCode()
-		if err != nil {
-			logger.Error("admin: generate invite code failed", zap.Error(err))
-			writeError(w, http.StatusInternalServerError, "internal", "internal error")
+		origin = database.InviteOriginGenerated
+
+		// Спека 03 §3: занятый сгенерированный код — не ошибка оператора, а
+		// коллизия; перегенерируем до 5 раз, затем 500 internal. Ошибки
+		// referrer'а и прочие — наружу как обычно.
+		const maxGenerateAttempts = 5
+
+		var lastCollision error
+		for range maxGenerateAttempts {
+			code, err := utils.GenerateInviteCode()
+			if err != nil {
+				logger.Error("admin: generate invite code failed", zap.Error(err))
+				writeError(w, http.StatusInternalServerError, "internal", "internal error")
+
+				return
+			}
+
+			invite.Code = code
+
+			err = s.invites.CreateInviteAdmin(r.Context(), invite, origin)
+			if err == nil {
+				lastCollision = nil
+
+				break
+			}
+
+			var taken *database.InviteNameTakenError
+			if errors.As(err, &taken) && taken.Details["field"] == "code" {
+				lastCollision = err
+
+				continue
+			}
+
+			s.writeStoreError(w, "create invite", err)
 
 			return
 		}
 
-		invite.Code = code
-		origin = database.InviteOriginGenerated
-	}
+		if lastCollision != nil {
+			logger.Error("admin: invite code collided after all generate attempts", zap.Error(lastCollision))
+			writeError(w, http.StatusInternalServerError, "internal", "internal error")
 
-	err := s.invites.CreateInviteAdmin(r.Context(), invite, origin)
-	if err != nil {
-		s.writeStoreError(w, "create invite", err)
-		return
+			return
+		}
+	} else {
+		err := s.invites.CreateInviteAdmin(r.Context(), invite, origin)
+		if err != nil {
+			s.writeStoreError(w, "create invite", err)
+
+			return
+		}
 	}
 
 	writeJSON(w, http.StatusCreated, inviteItem{
