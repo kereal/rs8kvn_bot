@@ -182,8 +182,8 @@ type RevenueDay struct {
 // RevenueTotals — сводные цифры за тот же период, что и дни.
 type RevenueTotals struct {
 	PaidOrders int64
-	// RevenueCents — gross: сумма фактических списаний (callback_amount_cents,
-	// если провайдер сообщил и списание не нулевое, иначе amount_cents).
+	// RevenueCents — gross: сумма оплаченных заказов периода по полной цене
+	// (amount_cents), той же базе, что и refund-факты в аудите.
 	RevenueCents int64
 	// AvgCheckCents — RevenueCents / PaidOrders, целочисленно; 0 при пустом периоде.
 	AvgCheckCents int64
@@ -239,9 +239,13 @@ type revenueStatusCountsRow struct {
 	Expired  int64
 }
 
-// revenueExpr — выручка одного заказа: фактическое списание, если оно известно
-// и не нулевое, иначе заявленная сумма (миграция 035).
-const revenueExpr = `COALESCE(NULLIF(callback_amount_cents, 0), amount_cents)`
+// revenueExpr — выручка одного оплаченного заказа: полная сумма заказа
+// (amount_cents). callback_amount_cents — это фактическое зачисление после
+// комиссии провайдера; на выручке оно не отражается, потому что возврат
+// (refund-факт в audit_log) фиксируется тоже по amount_cents — иначе полный
+// возврат показывал бы gross != refund и net != 0. Реальное списание остаётся
+// только в показе заказа («СПИСАНО»), а не в финансовых агрегатах.
+const revenueExpr = `amount_cents`
 
 // auditRefundEvents — финансовые возвраты в журнале аудита. Отдельной колонки
 // в orders нет (решение владельца: без миграции), поэтому единственный

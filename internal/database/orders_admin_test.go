@@ -379,7 +379,7 @@ func seedRevenueBase(t *testing.T, svc *Service) (*Product, *Subscription) {
 // стенных часов машины.
 var revenueNow = time.Date(2026, 11, 15, 13, 45, 0, 0, time.UTC)
 
-func TestGetRevenueStats_DayBucketsAndCallbackFallback(t *testing.T) {
+func TestGetRevenueStats_DayBucketsUseFullPrice(t *testing.T) {
 	t.Parallel()
 
 	svc := newTestService(t)
@@ -389,14 +389,16 @@ func TestGetRevenueStats_DayBucketsAndCallbackFallback(t *testing.T) {
 	today := revenueNow.Truncate(24 * time.Hour)
 	yesterday := today.AddDate(0, 0, -1)
 
-	// Вчера: callback известен и ненулевой — выручка по фактическому списанию.
+	// Вчера: провайдер сообщил фактическое списание (после комиссии),
+	// но выручка считается по полной цене заказа, а не по списанию —
+	// возврат в аудите фиксируется тоже по полной цене (net=0 на полный возврат).
 	paidAt := yesterday.Add(12 * time.Hour)
 	require.NoError(t, svc.db.Create(&Order{
 		SubscriptionID: sub.ID, ProductID: product.ID, Status: OrderStatusPaid,
 		AmountCents: 10000, CallbackAmountCents: new(int64(9700)), Currency: "RUB", PaidAt: &paidAt,
 	}).Error)
 
-	// Сегодня: callback нулевой — фолбэк на amount_cents.
+	// Сегодня: callback нулевой — фолбэк на amount_cents (как и раньше).
 	paidAtZero := today.Add(9 * time.Hour)
 	require.NoError(t, svc.db.Create(&Order{
 		SubscriptionID: sub.ID, ProductID: product.ID, Status: OrderStatusPaid,
@@ -423,7 +425,8 @@ func TestGetRevenueStats_DayBucketsAndCallbackFallback(t *testing.T) {
 	assert.Equal(t, int64(0), stats.Days[0].RevenueCents)
 	assert.Equal(t, int64(0), stats.Days[0].Orders)
 
-	assert.Equal(t, int64(9700), stats.Days[1].RevenueCents)
+	// Выручка за вчера по полной цене, несмотря на списание 9700 (комиссия).
+	assert.Equal(t, int64(10000), stats.Days[1].RevenueCents)
 	assert.Equal(t, int64(1), stats.Days[1].Orders)
 
 	assert.Equal(t, int64(8000), stats.Days[2].RevenueCents)
@@ -725,6 +728,41 @@ func TestGetRevenueStats_IgnoresBrokenRefundDetails(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), stats.Totals.RefundedCents)
 	assert.Equal(t, int64(0), stats.Totals.RefundCount)
+}
+
+// Regression на перекос баз выручки (W1): полная цена заказа 39900 против
+// фактического списания 38703, полный возврат -> gross == refund, net == 0.
+func TestGetRevenueStats_FeeOrderFullRefundNetZero(t *testing.T) {
+	t.Parallel()
+
+	svc := newTestService(t)
+	ctx := context.Background()
+	product, sub := seedRevenueBase(t, svc)
+
+	today := revenueNow.Truncate(24 * time.Hour)
+	paidAt := today.Add(8 * time.Hour)
+
+	// Платёж с комиссией провайдера: полная цена 39900, фактическое списание
+	// (callback) 38703. Regression на перекос баз: выручка и возврат должны
+	// считаться по одной базе (полная цена), иначе полный возврат давал бы
+	// net = 38703 - 39900 = -1197 != 0.
+	feeOrder := &Order{
+		SubscriptionID: sub.ID, ProductID: product.ID, Status: OrderStatusCanceled,
+		AmountCents: 39900, CallbackAmountCents: new(int64(38703)), Currency: "RUB",
+		PaidAt: &paidAt, PaymentProvider: "platega", ProviderPaymentID: "fee-full-refund",
+	}
+	require.NoError(t, svc.db.Create(feeOrder).Error)
+
+	refund := AuditPaymentRefunded(feeOrder, sub, true)
+	refund.CreatedAt = today.Add(9 * time.Hour)
+	require.NoError(t, svc.InsertAuditLog(ctx, refund))
+
+	stats, err := svc.GetRevenueStats(ctx, 2, "RUB", revenueNow)
+	require.NoError(t, err)
+	assert.Equal(t, int64(39900), stats.Totals.RevenueCents)
+	assert.Equal(t, int64(39900), stats.Totals.RefundedCents)
+	assert.Equal(t, int64(0), stats.Totals.NetRevenueCents)
+	assert.Equal(t, int64(1), stats.Totals.RefundCount)
 }
 
 // W1: агрегат обязан понимать details, которые пишут реальные конструкторы
