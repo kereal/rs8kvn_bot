@@ -17,8 +17,8 @@ type SyncQueueStore interface {
 const (
 	syncQueueDefaultLimit = 50
 	syncQueueMaxLimit     = 200
-	// syncQueueLastErrorLimit ограничивает last_error в ответе: это свободный
-	// текст внешнего API, а не поле для бесконечного дампа.
+	// syncQueueLastErrorLimit limits last_error in the response: it is free-form
+	// text from an external API, not a field for an endless dump.
 	syncQueueLastErrorLimit = 300
 )
 
@@ -31,8 +31,8 @@ var (
 		"subscription_id": true,
 	}
 
-	// syncQueueFilterStatuses — допустимые значения ?status=. active в очередь
-	// не входит по определению, поэтому и фильтром не бывает.
+	// syncQueueFilterStatuses are the allowed values of ?status=. active is not
+	// part of the queue by definition, so it never appears as a filter either.
 	syncQueueFilterStatuses = map[string]bool{
 		string(database.SyncStatusPendingAdd):    true,
 		string(database.SyncStatusPendingUpdate): true,
@@ -69,8 +69,8 @@ func (s *Server) handleListSyncQueue(w http.ResponseWriter, r *http.Request) {
 		Desc:   shared.Desc,
 	}
 
-	// Очередь сортируется по возрасту записи: без явного order самые старые
-	// строки идут первыми (P8 действует только на переданные параметры).
+	// The queue is sorted by row age: without an explicit order the oldest rows
+	// come first (P8 applies only to the passed parameters).
 	if r.URL.Query().Get("order") == "" {
 		f.Desc = false
 	}
@@ -108,8 +108,8 @@ func (s *Server) handleListSyncQueue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
 }
 
-// truncateLastError ограничивает свободный текст ошибки ноды. Пустая строка
-// нормализуется в null — UI показывает прочерк.
+// truncateLastError limits the free-form node error text. An empty string is
+// normalized to null — the UI shows a dash.
 func truncateLastError(err *string) *string {
 	if err == nil {
 		return nil

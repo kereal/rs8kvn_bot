@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// seedSyncQueueAPI сеет очередь: active-привязка (не в очереди), старая
-// pending_add с длинной ошибкой и свежая pending_remove.
+// seedSyncQueueAPI seeds the queue: an active binding (not in the queue), an old
+// pending_add with a long error and a fresh pending_remove.
 func seedSyncQueueAPI(t *testing.T, db *database.Service) {
 	t.Helper()
 
@@ -92,14 +92,14 @@ func TestAPI_SyncQueue(t *testing.T) {
 	assert.Equal(t, int64(2), total)
 	require.Len(t, items, 2)
 
-	// Контракт строки очереди: набор ключей — часть API (ADR-0002).
+	// The row contract of the queue: the key set is part of the API (ADR-0002).
 	assert.Equal(t, []string{
 		"last_error", "node_id", "node_name", "retry_at", "retry_count",
 		"status", "subscription_id", "subscription_id_public", "telegram_id",
 		"updated_at",
 	}, contractKeys(items[0]))
 
-	// По умолчанию — самые старые сверху.
+	// By default — the oldest on top.
 	first := items[0]
 	assert.Equal(t, "pending_add", first["status"])
 	assert.Equal(t, float64(990001), first["telegram_id"])
@@ -109,7 +109,7 @@ func TestAPI_SyncQueue(t *testing.T) {
 	assert.NotNil(t, first["retry_at"])
 	assert.NotNil(t, first["updated_at"])
 
-	// Длинная ошибка обрезается, а не отдаётся целиком.
+	// A long error is truncated, not returned in full.
 	lastError, ok := first["last_error"].(string)
 	require.True(t, ok)
 	assert.LessOrEqual(t, utf8.RuneCountInString(lastError), syncQueueLastErrorLimit+1)

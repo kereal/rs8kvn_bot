@@ -5,8 +5,8 @@
   import { createLatestGuard } from '../lib/latest.js'
   import Modal from '../lib/Modal.svelte'
 
-  // Код бота принимает коды ^[a-z0-9]{6,16}$: они подставляются в
-  // t.me/{bot}?start=share_{code}. Дублируем серверную валидацию на клиенте.
+  // The bot only accepts codes ^[a-z0-9]{6,16}$: they are substituted into
+  // t.me/{bot}?start=share_{code}. The server-side validation is mirrored on the client.
   const CODE_RE = /^[a-z0-9]{6,16}$/
 
   /** @type {import('../lib/types.js').Invite[]} */
@@ -16,7 +16,7 @@
   let notice = $state('')
   let updatedAt = $state(null)
 
-  // Одно поле поиска: чисто число — сравнение с Telegram ID, иначе — подстрока кода.
+  // Single search field: a pure number is compared against Telegram ID, otherwise it is a code substring.
   let query = $state('')
   let sortKey = $state('created_at')
   let sortAsc = $state(false)
@@ -51,7 +51,7 @@
     }
   }
 
-  // История аудита конкретного инвайта: entity_id инвайта — его код.
+  // Audit history of a specific invite: the invite's entity_id is its code.
   function openAudit(invite) {
     sessionStorage.setItem(
       'admin_search',
@@ -154,7 +154,7 @@
       notice = `Инвайт ${invite.code} удалён`
       await load()
     } catch (err) {
-      // Guard in_use: число подписок приходит в details контракта.
+      // Guard in_use: the subscription count arrives in the contract's details.
       if (err.code === 'in_use') {
         const count = err.details?.subscriptions || 0
         error = count > 0 ? `Нельзя удалить: ${count} подписок по этому коду` : humanError(err)

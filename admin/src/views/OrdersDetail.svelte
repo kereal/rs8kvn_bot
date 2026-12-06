@@ -3,7 +3,7 @@
   import { api } from '../lib/api.js'
   import { formatDate, formatDays, formatMoney, humanError } from '../lib/format.js'
 
-  // Словарь статусов дублирует список намеренно: каждая вью держит его локально.
+  // The status dictionary duplicates the list deliberately: every view keeps it locally.
   const STATUS = {
     pending: { label: 'Ожидает оплаты', cls: 'badge-warn' },
     paid: { label: 'Оплачен', cls: 'badge-ok' },
@@ -32,8 +32,8 @@
 
   onMount(load)
 
-  // Возвраты приходят из журнала аудита (refunds): refund, авто-возврат дубля
-  // и chargeback различаются событием, downgraded — факт понижения до free.
+  // Refunds arrive from the audit log (refunds): a refund, an auto-refund of a duplicate
+  // and a chargeback are distinguished by event, downgraded is the fact of downgrading to free.
   const REFUND = {
     payment_refunded: { label: 'Возврат', cls: 'badge-cancel' },
     payment_auto_refunded: { label: 'Авто-возврат дубля', cls: 'badge-warn' },
@@ -52,8 +52,8 @@
     return row.callback_amount_cents !== null && row.callback_amount_cents !== row.amount_cents
   }
 
-  // Аудит этого заказа: журнал открывается отфильтрованным по entity_type/id
-  // (см. AuditLog onMount). Редактируемых операций из audit нет — только история.
+  // Audit of this order: the log opens filtered by entity_type/id
+  // (see AuditLog onMount). There are no editable operations in the audit — history only.
   function openAudit() {
     sessionStorage.setItem(
       'admin_search',
@@ -142,7 +142,7 @@
     </section>
 
     {#if row.refunds?.length}
-      <!-- Возвраты — только история: инициировать их из панели нельзя. -->
+      <!-- Refunds are history only: they cannot be initiated from the panel. -->
       <section class="panel card refunds">
         <h2>Возвраты</h2>
         <div class="refund-list">
@@ -163,8 +163,8 @@
     {/if}
 
     {#if row.payment_creation_uncertain}
-      <!-- Карточка ручной сверки: только чтение, без кнопок подтверждения.
-           payment_url виден только здесь, не в списке. -->
+      <!-- Manual reconciliation card: read-only, no confirmation buttons. payment_url
+           is visible only here, not in the list. -->
       <section class="panel card uncertain">
         <h2>Ручная сверка</h2>
         <dl>

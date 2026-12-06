@@ -68,7 +68,7 @@ func TestNodesAPI_List(t *testing.T) {
 	assert.Equal(t, float64(0), item["plans_count"])
 	assert.Equal(t, float64(0), item["subscriptions_count"])
 
-	// Токен не должен встречаться нигде в JSON-ответе.
+	// The token must not occur anywhere in the JSON response.
 	assert.NotContains(t, rec.Body.String(), `"api_token"`)
 	assert.NotContains(t, rec.Body.String(), "secret-token")
 }
@@ -144,7 +144,7 @@ func TestNodesAPI_RequiresToken(t *testing.T) {
 
 	srv, _ := newTestServer(t)
 
-	// Методы, зарегистрированные для каждого маршрута.
+	// The methods registered for each route.
 	cases := []struct {
 		method string
 		path   string
@@ -175,11 +175,11 @@ func TestNodesAPI_Update(t *testing.T) {
 
 	id, _ := createNodeViaAPI(t, srv, nodePayloadBody)
 
-	// 404 на чужой id.
+	// 404 for a foreign id.
 	rec := do(t, srv, http.MethodPut, fmt.Sprintf("/admin/api/nodes/%d", 424242), testToken, nodePayloadBody)
 	require.Equal(t, http.StatusNotFound, rec.Code)
 
-	// 409 на смену type.
+	// 409 on changing type.
 	typeChange := `{"name":"main-panel","type":"fetch","host":"","subscription_url":"https://sub.example.com/s/","inbound_ids":[],"api_token":"","is_active":true}`
 	rec = do(t, srv, http.MethodPut, fmt.Sprintf("/admin/api/nodes/%d", id), testToken, typeChange)
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
@@ -190,7 +190,7 @@ func TestNodesAPI_Update(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &conflict))
 	assert.Equal(t, "protected", conflict.Code)
 
-	// Пустой api_token = «не менять».
+	// An empty api_token means "do not change".
 	update := `{"name":"renamed","type":"3x-ui","host":"http://203.0.113.20:2053","subscription_url":"https://sub.example.com/s/","inbound_ids":[2],"api_token":"","is_active":false}`
 	rec = do(t, srv, http.MethodPut, fmt.Sprintf("/admin/api/nodes/%d", id), testToken, update)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -205,7 +205,7 @@ func TestNodesAPI_Update(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "secret-token", stored.APIToken)
 
-	// Новый токен заменяется, но в ответ не попадает.
+	// A new token replaces the old one, but does not get into the response.
 	retoken := `{"name":"renamed","type":"3x-ui","host":"http://203.0.113.20:2053","subscription_url":"https://sub.example.com/s/","inbound_ids":[2],"api_token":"fresh-secret","is_active":false}` // #nosec G101 -- test fixture, not a credential
 	rec = do(t, srv, http.MethodPut, fmt.Sprintf("/admin/api/nodes/%d", id), testToken, retoken)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -229,8 +229,9 @@ func (f *fakePlanReconciler) ReconcilePlanSubscriptions(_ context.Context, planI
 	return f.err
 }
 
-// W3: замена набора нод плана запускает DB-setup-фазу для активных подписок;
-// её ошибка возвращается оператору, а не теряется в логах.
+// W3: replacing the node set of a plan starts the DB-setup phase for active
+// subscriptions; its error is returned to the operator instead of being lost
+// in the logs.
 func TestNodesAPI_PutPlanNodesReconcilesSubscriptions(t *testing.T) {
 	t.Parallel()
 
@@ -295,8 +296,9 @@ func (r runtimeReloader) SyncNodeRuntime(ctx context.Context) error {
 	return nil
 }
 
-// W2: мутация ноды применяется в runtime сразу после коммита, без рестарта:
-// новый host/token виден реестру, отключение уводит ноду из провижининга.
+// W2: a node mutation is applied to the runtime right after the commit,
+// without a restart: the new host/token is visible to the registry, and
+// deactivation removes the node from provisioning.
 func TestNodesAPI_UpdateAppliesRuntimeWithoutRestart(t *testing.T) {
 	t.Parallel()
 
@@ -320,7 +322,7 @@ func TestNodesAPI_UpdateAppliesRuntimeWithoutRestart(t *testing.T) {
 	assert.Equal(t, "http://198.51.100.7:2053", nodes[0].Host, "new host applies without restart")
 	assert.Equal(t, "rotated-secret", nodes[0].APIToken, "rotated token applies without restart")
 
-	// Отключение уводит ноду из провижининга.
+	// Deactivation removes the node from provisioning.
 	disabled := `{"name":"main-panel","type":"3x-ui","host":"http://198.51.100.7:2053","subscription_url":"https://sub.example.com/s/","inbound_ids":[2],"api_token":"","is_active":false}`
 	rec = do(t, srv, http.MethodPut, fmt.Sprintf("/admin/api/nodes/%d", id), testToken, disabled)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -330,7 +332,7 @@ func TestNodesAPI_UpdateAppliesRuntimeWithoutRestart(t *testing.T) {
 	assert.NotContains(t, clients, uint(id))
 }
 
-// DELETE обновляет runtime только после физического удаления строки.
+// DELETE updates the runtime only after the row is physically deleted.
 func TestNodesAPI_DeleteAppliesRuntime(t *testing.T) {
 	t.Parallel()
 
@@ -357,11 +359,11 @@ func TestNodesAPI_Delete(t *testing.T) {
 
 	id, _ := createNodeViaAPI(t, srv, nodePayloadBody)
 
-	// 404 на чужой id.
+	// 404 for a foreign id.
 	rec := do(t, srv, http.MethodDelete, "/admin/api/nodes/424242", testToken, "")
 	require.Equal(t, http.StatusNotFound, rec.Code)
 
-	// Привязка к плану блокирует удаление: 409 in_use с счётчиками.
+	// A plan binding blocks deletion: 409 in_use with counters.
 	plan := &database.Plan{Name: "bound-plan", IsActive: true, DevicesLimit: 1}
 	require.NoError(t, db.CreatePlan(t.Context(), plan))
 	_, err := db.ReplacePlanNodes(t.Context(), plan.ID, []uint{uint(id)})
@@ -379,7 +381,7 @@ func TestNodesAPI_Delete(t *testing.T) {
 	assert.Equal(t, float64(1), conflict.Details["plans"])
 	assert.Equal(t, float64(0), conflict.Details["subscriptions"])
 
-	// Убираем привязку — удаление проходит и возвращает удалённый DTO.
+	// Remove the binding — deletion succeeds and returns the deleted DTO.
 	_, err = db.ReplacePlanNodes(t.Context(), plan.ID, nil)
 	require.NoError(t, err)
 
@@ -407,7 +409,7 @@ func TestNodesAPI_PlanNodesBinding(t *testing.T) {
 	plan := &database.Plan{Name: "link-plan", IsActive: true, DevicesLimit: 1}
 	require.NoError(t, db.CreatePlan(t.Context(), plan))
 
-	// GET до привязок: пустой массив.
+	// GET before bindings: an empty array.
 	rec := do(t, srv, http.MethodGet, fmt.Sprintf("/admin/api/plans/%d/nodes", plan.ID), testToken, "")
 	require.Equal(t, http.StatusOK, rec.Code)
 
@@ -417,7 +419,7 @@ func TestNodesAPI_PlanNodesBinding(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	assert.Empty(t, got.NodeIDs)
 
-	// PUT заменяет набор.
+	// PUT replaces the set.
 	put := fmt.Sprintf(`{"node_ids":[%d,%d]}`, node1, node2)
 	rec = do(t, srv, http.MethodPut, fmt.Sprintf("/admin/api/plans/%d/nodes", plan.ID), testToken, put)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -425,20 +427,20 @@ func TestNodesAPI_PlanNodesBinding(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	assert.Len(t, got.NodeIDs, 2)
 
-	// Идемпотентный повтор того же набора.
+	// Idempotent repeat of the same set.
 	rec = do(t, srv, http.MethodPut, fmt.Sprintf("/admin/api/plans/%d/nodes", plan.ID), testToken, put)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	assert.Len(t, got.NodeIDs, 2)
 
-	// GET возвращает текущий набор.
+	// GET returns the current set.
 	rec = do(t, srv, http.MethodGet, fmt.Sprintf("/admin/api/plans/%d/nodes", plan.ID), testToken, "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	assert.Len(t, got.NodeIDs, 2)
 
-	// Несуществующая нода — 400 validation с details.node_ids.
+	// A nonexistent node — 400 validation with details.node_ids.
 	putBad := `{"node_ids":[424242]}`
 	rec = do(t, srv, http.MethodPut, fmt.Sprintf("/admin/api/plans/%d/nodes", plan.ID), testToken, putBad)
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
@@ -451,7 +453,7 @@ func TestNodesAPI_PlanNodesBinding(t *testing.T) {
 	assert.Equal(t, "validation", bad.Code)
 	assert.Contains(t, bad.Details, "node_ids")
 
-	// Несуществующий план — 404.
+	// A nonexistent plan — 404.
 	rec = do(t, srv, http.MethodPut, "/admin/api/plans/424242/nodes", testToken, put)
 	require.Equal(t, http.StatusNotFound, rec.Code)
 
@@ -462,8 +464,8 @@ func TestNodesAPI_PlanNodesBinding(t *testing.T) {
 func TestNodesAPI_Health(t *testing.T) {
 	t.Parallel()
 
-	// Реальный Ping против httptest.Server, отдающего 500: результат
-	// диагностики — данные (200 + available:false), а не ошибка протокола.
+	// A real Ping against an httptest.Server returning 500: the result is a
+	// diagnostics result (200 + available:false), not a protocol error.
 	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
@@ -498,11 +500,11 @@ func TestNodesAPI_Health(t *testing.T) {
 	assert.NotEmpty(t, result.CheckedAt)
 	assert.NotContains(t, rec.Body.String(), "secret-token")
 
-	// 404 на чужой id.
+	// 404 for a foreign id.
 	rec = do(t, srv, http.MethodPost, "/admin/api/nodes/424242/health", testToken, "")
 	require.Equal(t, http.StatusNotFound, rec.Code)
 
-	// fetch-нода — 400 validation details.type.
+	// A fetch node — 400 validation details.type.
 	fetchBody := `{"name":"fetcher","type":"fetch","host":"","subscription_url":"https://sub.example.com/s/","inbound_ids":[],"api_token":"","is_active":true}`
 	fetchID, _ := createNodeViaAPI(t, srv, fetchBody)
 
@@ -517,7 +519,7 @@ func TestNodesAPI_Health(t *testing.T) {
 	assert.Equal(t, "validation", validation.Code)
 	assert.Contains(t, validation.Details, "type")
 
-	// 3x-ui без токена — 400 validation details.api_token.
+	// 3x-ui without a token — 400 validation details.api_token.
 	tokenlessBody := `{"name":"no-token","type":"3x-ui","host":"http://203.0.113.30:2053","subscription_url":"https://sub.example.com/s/","inbound_ids":[],"api_token":"","is_active":true}` // #nosec G101 -- test fixture, not a credential
 	tokenlessID, _ := createNodeViaAPI(t, srv, tokenlessBody)
 

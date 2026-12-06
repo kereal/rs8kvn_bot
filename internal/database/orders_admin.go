@@ -13,43 +13,46 @@ import (
 	"gorm.io/gorm"
 )
 
-// OrderAdminFilter — фильтры экрана «Заказы». Zero value = без фильтра.
-// Валидация строковых полей — в хендлере (белые списки P8), здесь — только SQL.
+// OrderAdminFilter — filters for the "Orders" screen. Zero value = no
+// filter. String field validation lives in the handler (P8 whitelists);
+// here there is only SQL.
 type OrderAdminFilter struct {
-	ID     *uint  // точный orders.id (глобальный поиск «order:42»)
+	ID     *uint  // exact orders.id (global "order:42" search)
 	Status string // "" | pending | paid | expired | canceled
-	// Uncertain — признак ручной сверки: true = только заказы с
-	// payment_creation_uncertain, false = только однозначные, nil = все.
+	// Uncertain — the manual reconciliation flag: true = only orders with
+	// payment_creation_uncertain, false = only unambiguous ones, nil = all.
 	Uncertain *bool
-	Query     string     // telegram_id (цифры) или provider_payment_id
-	From      *time.Time // окно created_at, from включительно
-	To        *time.Time // to включительно (конец дня)
+	Query     string     // telegram_id (digits) or provider_payment_id
+	From      *time.Time // created_at window, from inclusive
+	To        *time.Time // to inclusive (end of day)
 	Sort      string     // id | created_at | paid_at | amount_cents
 	Desc      bool
 	Limit     int
 	Offset    int
 }
 
-// OrderOverview — заказ с denormalized полями для панели.
+// OrderOverview — an order with denormalized fields for the panel.
 type OrderOverview struct {
 	Order
 
-	TelegramID   int64  // из subscriptions (JOIN)
-	PlanName     string // из products -> plans (JOIN)
-	ProductName  string // из products (JOIN)
-	DurationDays int    // из products (JOIN)
+	TelegramID   int64  // from subscriptions (JOIN)
+	PlanName     string // from products -> plans (JOIN)
+	ProductName  string // from products (JOIN)
+	DurationDays int    // from products (JOIN)
 }
 
-// orderOverviewSelect — проекция одного SELECT для всех read-методов экрана.
-// orders.* отдаёт колонки модели Order, алиасы — denormalized поля.
+// orderOverviewSelect — the projection of one SELECT for all read methods
+// of the screen. orders.* exposes the columns of the Order model, aliases
+// are the denormalized fields.
 const orderOverviewSelect = `orders.*, subscriptions.telegram_id AS telegram_id,
 	products.name AS product_name, products.duration_days AS duration_days,
 	plans.name AS plan_name`
 
-// buildOrderAdminQuery возвращает свежую цепочку с общим WHERE (статус, поиск,
-// окно дат) и JOINs. Используется и для COUNT, и для SELECT — фильтры total и
-// items не могут разъехаться: WHERE описан один раз. Сортировка и пагинация
-// применяются вызывающей стороной (COUNT их не принимает).
+// buildOrderAdminQuery returns a fresh chain with the shared WHERE
+// (status, search, date window) and JOINs. It is used for both COUNT and
+// SELECT — the filters of total and items cannot diverge: WHERE is
+// described once. Sorting and pagination are applied by the caller (COUNT
+// does not accept them).
 func buildOrderAdminQuery(s *Service, ctx context.Context, f OrderAdminFilter) *gorm.DB {
 	q := s.db.WithContext(ctx).Model(&Order{}).
 		Joins("LEFT JOIN subscriptions ON subscriptions.id = orders.subscription_id").
@@ -70,7 +73,7 @@ func buildOrderAdminQuery(s *Service, ctx context.Context, f OrderAdminFilter) *
 
 	if f.Query != "" {
 		if tgid, ok := numericTelegramID(f.Query); ok {
-			// Равенство по telegram_id использует idx_subscriptions_telegram_id.
+			// The equality on telegram_id uses idx_subscriptions_telegram_id.
 			q = q.Where(
 				"(CAST(subscriptions.telegram_id AS TEXT) = ? OR orders.provider_payment_id LIKE ? ESCAPE '\\')",
 				strconv.FormatInt(tgid, 10), "%"+escapeLikePattern(f.Query)+"%",
@@ -90,9 +93,9 @@ func buildOrderAdminQuery(s *Service, ctx context.Context, f OrderAdminFilter) *
 	return q
 }
 
-// escapeLikePattern экранирует спецсимволы LIKE (\\, % и _) в пользовательском
-// вводе: «100%» и «a_b» должны искаться буквально, а не как шаблоны.
-// Вызывающий обязан добавить ESCAPE '\\' к LIKE.
+// escapeLikePattern escapes the LIKE special characters (\\, % and _) in
+// user input: "100%" and "a_b" must be searched literally, not as
+// patterns. The caller must add ESCAPE '\\' to the LIKE.
 func escapeLikePattern(s string) string {
 	s = strings.ReplaceAll(s, "\\", "\\\\")
 	s = strings.ReplaceAll(s, "%", "\\%")
@@ -100,9 +103,9 @@ func escapeLikePattern(s string) string {
 	return strings.ReplaceAll(s, "_", "\\_")
 }
 
-// numericTelegramID распознаёт поиск по цифрам со знаком (trial-подписки имеют
-// отрицательный telegram_id). Переполнение int64 трактуется как поиск по
-// provider_payment_id, а не как ошибка.
+// numericTelegramID recognizes a signed-digit search (trial subscriptions
+// have negative telegram_ids). An int64 overflow is treated as a search by
+// provider_payment_id, not as an error.
 func numericTelegramID(q string) (int64, bool) {
 	digits := strings.TrimPrefix(q, "-")
 	if digits == "" {
@@ -120,11 +123,11 @@ func numericTelegramID(q string) (int64, bool) {
 	return tgid, true
 }
 
-// ListOrderOverviews возвращает страницу заказов с denormalized полями и
-// общее число строк по тем же фильтрам. Два SQL (count + select), N+1 нет.
-// Вызов buildOrderAdminQuery дважды вместо повторного использования одной
-// цепочки детерминирован: GORM наследует накопленные clauses при повторном
-// терминальном вызове на той же цепочке.
+// ListOrderOverviews returns a page of orders with denormalized fields and
+// the total row count for the same filters. Two SQL queries
+// (count + select), no N+1. Calling buildOrderAdminQuery twice instead of
+// reusing one chain is deterministic: GORM inherits accumulated clauses on a
+// repeated terminal call on the same chain.
 func (s *Service) ListOrderOverviews(ctx context.Context, f OrderAdminFilter) (items []OrderOverview, total int64, err error) {
 	err = buildOrderAdminQuery(s, ctx, f).Count(&total).Error
 	if err != nil {
@@ -153,8 +156,8 @@ func (s *Service) ListOrderOverviews(ctx context.Context, f OrderAdminFilter) (i
 	return items, total, nil
 }
 
-// GetOrderOverview возвращает заказ с denormalized полями или
-// ErrOrderNotFound, если заказа нет.
+// GetOrderOverview returns an order with denormalized fields or
+// ErrOrderNotFound if the order does not exist.
 func (s *Service) GetOrderOverview(ctx context.Context, id uint) (*OrderOverview, error) {
 	var row OrderOverview
 	err := buildOrderAdminQuery(s, ctx, OrderAdminFilter{}).
@@ -171,121 +174,135 @@ func (s *Service) GetOrderOverview(ctx context.Context, id uint) (*OrderOverview
 	return &row, nil
 }
 
-// RevenueDay — выручка одного дня для экрана «Состояние». Дата — строка UTC
-// "YYYY-MM-DD": панель рисует график по ней без дополнительной обработки.
+// RevenueDay — the revenue of a single day for the "Status" screen. The
+// date is a UTC string "YYYY-MM-DD": the panel draws its chart on it
+// without extra processing.
 type RevenueDay struct {
 	Date         string
 	Orders       int64
 	RevenueCents int64
 }
 
-// RevenueTotals — сводные цифры за тот же период, что и дни.
+// RevenueTotals — the aggregate figures for the same period as the days.
 type RevenueTotals struct {
 	PaidOrders int64
-	// RevenueCents — gross: сумма оплаченных заказов периода по полной цене
-	// (amount_cents), той же базе, что и refund-факты в аудите.
+	// RevenueCents — gross: the sum of the period's paid orders at full price
+	// (amount_cents), the same basis as the refund facts in the audit.
 	RevenueCents int64
-	// AvgCheckCents — RevenueCents / PaidOrders, целочисленно; 0 при пустом периоде.
+	// AvgCheckCents — RevenueCents / PaidOrders, integer division; 0 for an
+	// empty period.
 	AvgCheckCents int64
 	Canceled      int64
 	Expired       int64
-	// RefundedCents — сумма финансовых возвратов (refund + chargeback) в
-	// валюте Currency, случившихся в периоде. Источник — события аудита,
-	// которые retention не удаляет (см. auditRefundEvents).
+	// RefundedCents — the sum of financial refunds (refund + chargeback) in
+	// the Currency currency that happened during the period. The source is
+	// audit events that retention does not delete (see
+	// auditRefundEvents).
 	RefundedCents int64
-	// NetRevenueCents — RevenueCents - RefundedCents. Может быть отрицательным,
-	// если возврат в периоде относится к оплате прошлого периода.
+	// NetRevenueCents — RevenueCents - RefundedCents. It may be negative if a
+	// refund during the period belongs to a payment from a past period.
 	NetRevenueCents int64
-	// RefundCount — число возвратов в периоде (refund + chargeback).
+	// RefundCount — the number of refunds during the period
+	// (refund + chargeback).
 	RefundCount int64
-	// ChargebackCount — сколько из RefundCount пришло как chargeback_received.
-	// Отдельный счётчик различает банковский чарджбэк и обычный refund.
+	// ChargebackCount — how many of the RefundCount came as
+	// chargeback_received. A separate counter distinguishes a bank
+	// chargeback from a plain refund.
 	ChargebackCount int64
 }
 
-// RevenueStats — денежные агрегаты для GET /admin/api/revenue. Pending-заказы
-// выручку не образуют и в totals не входят. Денежные суммы и число оплат
-// относятся строго к одной валюте Currency; canceled/expired остаются
-// операционными счётчиками за период и валютой не измеряются.
+// RevenueStats — the monetary aggregates for GET /admin/api/revenue.
+// Pending orders do not form revenue and are not part of totals. Monetary
+// amounts and the payment count strictly belong to the single Currency
+// currency; canceled/expired stay operational counters for the period and
+// are not measured in currency.
 type RevenueStats struct {
 	Days   []RevenueDay
 	Totals RevenueTotals
-	// Currency — валюта, к которой относятся все суммы и счётчики: запрошенная,
-	// либо выбранная автоматически (RUB, если среди оплат и возвратов есть RUB,
-	// иначе первая в стабильном порядке), либо "" — когда валюта не запрошена и
-	// ни оплат, ни возвратов в периоде нет.
+	// Currency — the currency all amounts and counters relate to: the
+	// requested one, the automatically selected one (RUB if any payment or
+	// refund of the period is in RUB, otherwise the first in a stable order),
+	// or "" when no currency was requested and the period has neither payments
+	// nor refunds.
 	Currency string
-	// Currencies — все валюты оплат и возвратов периода в стабильном
-	// (алфавитном) порядке; список не зависит от выбранной валюты.
+	// Currencies — all currencies of the period's payments and refunds in a
+	// stable (alphabetical) order; the list does not depend on the selected
+	// currency.
 	Currencies []string
 }
 
-// revenueDayRow — строка GROUP BY date(paid_at) из SQLite.
+// revenueDayRow — a GROUP BY date(paid_at) row from SQLite.
 type revenueDayRow struct {
 	Day     string
 	Orders  int64
 	Revenue int64
 }
 
-// revenuePaidTotalsRow — агрегаты оплаченных заказов одним SELECT'ом.
+// revenuePaidTotalsRow — the aggregates of paid orders in one SELECT.
 type revenuePaidTotalsRow struct {
 	PaidOrders int64
 	Revenue    int64
 }
 
-// revenueStatusCountsRow — отменённые/истёкшие за период одним SELECT'ом.
+// revenueStatusCountsRow — canceled/expired for the period in one SELECT.
 type revenueStatusCountsRow struct {
 	Canceled int64
 	Expired  int64
 }
 
-// revenueExpr — выручка одного оплаченного заказа: полная сумма заказа
-// (amount_cents). callback_amount_cents — это фактическое зачисление после
-// комиссии провайдера; на выручке оно не отражается, потому что возврат
-// (refund-факт в audit_log) фиксируется тоже по amount_cents — иначе полный
-// возврат показывал бы gross != refund и net != 0. Реальное списание остаётся
-// только в показе заказа («СПИСАНО»), а не в финансовых агрегатах.
+// revenueExpr — the revenue of a single paid order: the full order amount
+// (amount_cents). callback_amount_cents is the actual credit after the
+// provider's fee; it is not reflected in revenue because a refund (a
+// refund fact in audit_log) is also recorded by amount_cents — otherwise a
+// full refund would show gross != refund and net != 0. The real debit
+// stays only in the order display ("СПИСАНО"), not in the financial
+// aggregates.
 const revenueExpr = `amount_cents`
 
-// auditRefundEvents — финансовые возвраты в журнале аудита. Отдельной колонки
-// в orders нет (решение владельца: без миграции), поэтому единственный
-// долговечный источник факта возврата — эти события. Их не удаляет retention
-// (auditRetentionExemptEvents): сумма возврата должна пережить срок хранения.
+// auditRefundEvents — financial refunds in the audit log. There is no
+// dedicated column in orders (owner's decision: no migration), so the only
+// durable source of a refund fact is these events. Retention does not
+// delete them (auditRetentionExemptEvents): the refund amount must outlive
+// the retention period.
 var auditRefundEvents = []string{
 	AuditEventPaymentRefunded,
 	AuditEventPaymentAutoRefunded,
 	AuditEventChargebackReceived,
 }
 
-// auditRefundDetails — поля details, которые несут финансовый факт возврата.
+// auditRefundDetails — the details fields that carry the financial refund
+// fact.
 type auditRefundDetails struct {
 	AmountCents int64  `json:"amount_cents"`
 	Currency    string `json:"currency"`
 	Downgraded  bool   `json:"downgraded"`
 }
 
-// OrderRefund — финансовый возврат по заказу, прочитанный из audit_log.
-// Экран заказа показывает его как историю: панель возвраты не инициирует.
+// OrderRefund — a financial refund of an order read from audit_log. The
+// order screen shows it as history: the panel does not initiate refunds.
 type OrderRefund struct {
 	Event       string
 	AmountCents int64
 	Currency    string
-	// Downgraded — подписка была понижена до free в той же транзакции.
+	// Downgraded — the subscription was downgraded to free in the same
+	// transaction.
 	Downgraded bool
 	ActorType  string
 	CreatedAt  time.Time
 }
 
-// revenueRefundTotals — агрегаты возвратов в выбранной валюте за период.
+// revenueRefundTotals — the aggregates of refunds in the selected currency
+// for the period.
 type revenueRefundTotals struct {
 	RefundedCents   int64
 	RefundCount     int64
 	ChargebackCount int64
 }
 
-// parseRefundDetails разбирает details события возврата. Пустые/битые details,
-// отсутствие суммы или валюты дают ok=false: факт без денег в агрегат не
-// попадает (сумма в minor units, поэтому 0 — тоже «нет суммы»).
+// parseRefundDetails parses the details of a refund event. Empty/corrupt
+// details or a missing amount or currency yield ok=false: a fact without
+// money does not enter the aggregate (the amount is in minor units, so 0
+// also means "no amount").
 func parseRefundDetails(raw string) (auditRefundDetails, bool) {
 	var details auditRefundDetails
 	err := json.Unmarshal([]byte(raw), &details)
@@ -300,11 +317,12 @@ func parseRefundDetails(raw string) (auditRefundDetails, bool) {
 	return details, true
 }
 
-// loadRevenueRefunds читает возвраты периода из журнала аудита и раскладывает
-// их по валютам. Возвраты редки, поэтому строки разбираются в Go: SQLite
-// JSON-функции не нужны, а разбор details остаётся явным. Валюты возвратов
-// участвуют в выборе валюты агрегата: период с возвратом, но без оплат, не
-// должен терять net-выручку.
+// loadRevenueRefunds reads the period's refunds from the audit log and
+// spreads them by currency. Refunds are rare, so the rows are parsed in
+// Go: SQLite JSON functions are not needed and parsing details stays
+// explicit. Refund currencies participate in choosing the aggregate
+// currency: a period with refunds but without payments must not lose its
+// net revenue.
 func (s *Service) loadRevenueRefunds(ctx context.Context, from, to time.Time) (map[string]revenueRefundTotals, error) {
 	var rows []AuditLog
 
@@ -336,9 +354,10 @@ func (s *Service) loadRevenueRefunds(ctx context.Context, from, to time.Time) (m
 	return byCurrency, nil
 }
 
-// pickRevenueCurrency выбирает валюту агрегата, когда клиент её не задал:
-// RUB, если среди оплаченных заказов периода есть RUB, иначе первая в
-// стабильном (алфавитном) порядке; пустой список — пустая строка.
+// pickRevenueCurrency selects the aggregate currency when the client did
+// not set one: RUB if any paid order of the period is in RUB, otherwise
+// the first in a stable (alphabetical) order; an empty list is an empty
+// string.
 func pickRevenueCurrency(currencies []string) string {
 	for _, c := range currencies {
 		if c == "RUB" {
@@ -351,31 +370,37 @@ func pickRevenueCurrency(currencies []string) string {
 	return ""
 }
 
-// GetRevenueStats возвращает дневную выручку и сводные цифры за последние days
-// дней (включая «сегодня» — now, UTC) в валюте currency. days < 1 трактуется
-// как 1. Пустая currency означает авто-выбор: RUB, если среди оплат и возвратов
-// периода есть RUB, иначе первая валюта в стабильном (алфавитном) порядке; без
-// них Currency остаётся пустой. Запрошенная валюта, которой нет среди оплат,
-// даёт нулевую статистику этой валюты и полный список Currencies. Все суммы,
-// число оплат и средний чек фильтруются выбранной валютой и валют не
-// смешивают. canceled/expired — общие операционные счётчики за период.
+// GetRevenueStats returns the daily revenue and aggregate figures for the
+// last days (including "today" — now, UTC) in the requested currency.
+// days < 1 is treated as 1. An empty currency means auto-selection: RUB if
+// any payment or refund of the period is in RUB, otherwise the first
+// currency in a stable (alphabetical) order; without them Currency stays
+// empty. A requested currency that is not among the payments gives zero
+// statistics for that currency and the full Currencies list. All amounts,
+// the payment count and the average check are filtered by the selected
+// currency and do not mix currencies. canceled/expired are general
+// operational counters for the period.
 //
-// Выручка двухуровневая: RevenueCents — gross по оплатам периода, RefundedCents
-// — возвраты, случившиеся в периоде (refund + chargeback), NetRevenueCents — их
-// разность. Возврат приходит из audit_log, поэтому возврат в периоде может
-// относиться к оплате прошлого периода — это период возврата, а не оплаты.
+// Revenue is two-level: RevenueCents is gross over the period's payments,
+// RefundedCents is the refunds that happened during the period
+// (refund + chargeback), NetRevenueCents is their difference. A refund
+// comes from audit_log, so a refund during the period may relate to a
+// payment from a past period — this is the period of the refund, not of
+// the payment.
 //
-// Факт оплаты определяется по paid_at, а не по текущему status: возврат и
-// чарджбэк переводят заказ в canceled, сохраняя paid_at, и оплата 100 ₽ с
-// возвратом 100 ₽ обязана остаться gross=100, refund=100, net=0. Поэтому
-// canceled-заказ с заполненным paid_at входит в выручку, а «оплачен и затем
-// истёк» — тоже (paid_at не сбрасывается). Pending/expired без paid_at — нет.
+// The payment fact is determined by paid_at, not by the current status: a
+// refund and a chargeback move the order to canceled, preserving paid_at,
+// and a payment of 100 ₽ with a refund of 100 ₽ must remain
+// gross=100, refund=100, net=0. Therefore a canceled order with a filled
+// paid_at is part of the revenue, and "paid and then expired" is too
+// (paid_at is not reset). Pending/expired without paid_at is not.
 //
-// Дни без оплаченных заказов заполняются нулями в Go — SQL не порождает пустые
-// дни. Отменённые и истёкшие считаются по created_at в том же окне (paid_at у
-// них не заполняется); оплаченные — по paid_at. now передаётся вызывающей
-// стороной (хендлер — time.Now().UTC()): окно фиксируется один раз и не
-// может разъехаться между SQL-запросами на границе суток.
+// Days without paid orders are filled with zeros in Go — SQL does not
+// produce empty days. Canceled and expired ones are counted by created_at
+// in the same window (their paid_at is not filled); paid ones by paid_at.
+// now is passed by the caller (the handler uses time.Now().UTC()): the
+// window is fixed once and cannot diverge between SQL queries at a
+// midnight boundary.
 func (s *Service) GetRevenueStats(ctx context.Context, days int, currency string, now time.Time) (RevenueStats, error) {
 	if days < 1 {
 		days = 1
@@ -383,11 +408,11 @@ func (s *Service) GetRevenueStats(ctx context.Context, days int, currency string
 
 	today := now.UTC().Truncate(24 * time.Hour)
 	from := today.AddDate(0, 0, -(days - 1))
-	to := today.AddDate(0, 0, 1) // to — исключающая граница следующего дня
+	to := today.AddDate(0, 0, 1) // to is the exclusive boundary of the next day
 
-	// Все валюты оплат периода в стабильном порядке. Выбор валюты делается
-	// по оплатам (paid_at), а не по текущему статусу: возврат не должен
-	// прятать валюту уже состоявшейся оплаты.
+	// All currencies of the period's payments in a stable order. Currency
+	// selection is made by payments (paid_at), not by the current status: a
+	// refund must not hide the currency of an already completed payment.
 	var currencies []string
 	err := s.db.WithContext(ctx).Raw(`
 		SELECT DISTINCT currency FROM orders
@@ -402,8 +427,8 @@ func (s *Service) GetRevenueStats(ctx context.Context, days int, currency string
 		return RevenueStats{}, err
 	}
 
-	// Валюты возвратов входят в набор: иначе возврат в периоде без оплат
-	// потерял бы net-выручку при авто-выборе.
+	// Refund currencies are part of the set: otherwise a refund during a
+	// period without payments would lose its net revenue on auto-selection.
 	for cur := range refundsByCurrency {
 		if !slices.Contains(currencies, cur) {
 			currencies = append(currencies, cur)
@@ -426,7 +451,8 @@ func (s *Service) GetRevenueStats(ctx context.Context, days int, currency string
 		return RevenueStats{}, fmt.Errorf("failed to aggregate daily revenue: %w", err)
 	}
 
-	// Заполняем все дни периода нулями и накладываем SQL-итоги по дате.
+	// Fill all days of the period with zeros and overlay the SQL results by
+	// date.
 	byDay := make(map[string]revenueDayRow, len(rows))
 	for _, row := range rows {
 		byDay[row.Day] = row
@@ -486,9 +512,9 @@ func (s *Service) GetRevenueStats(ctx context.Context, days int, currency string
 	return stats, nil
 }
 
-// ListOrderRefunds возвращает финансовые возвраты конкретного заказа из
-// журнала аудита в хронологическом порядке. Панель показывает их как историю:
-// ни один путь записи здесь не живёт.
+// ListOrderRefunds returns the financial refunds of a specific order from
+// the audit log in chronological order. The panel shows them as history:
+// no write path lives here.
 func (s *Service) ListOrderRefunds(ctx context.Context, orderID uint) ([]OrderRefund, error) {
 	var rows []AuditLog
 
@@ -522,7 +548,8 @@ func (s *Service) ListOrderRefunds(ctx context.Context, orderID uint) ([]OrderRe
 	return refunds, nil
 }
 
-// avgCheck — средний чек целочисленно (округление вниз); 0 без заказов.
+// avgCheck — the average check as an integer (rounded down); 0 without
+// orders.
 func avgCheck(revenue, orders int64) int64 {
 	if orders == 0 {
 		return 0

@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// trialsHandler повторяет боевую разводку маршрутов из server.go: сам server.go
-// в зоне интегратора, поэтому тесты регистрируют их локально.
+// trialsHandler repeats the production route wiring from server.go: server.go
+// itself belongs to the integrator, so the tests register the routes locally.
 func trialsHandler(srv *Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/api/trials", srv.withAuth(srv.handleListTrials))
@@ -22,7 +22,7 @@ func trialsHandler(srv *Server) http.Handler {
 	return mux
 }
 
-// doTrials — двойник общего do(t, srv, ...) для локально разведённого mux'а.
+// doTrials is a twin of the common do(t, srv, ...) for the locally wired mux.
 func doTrials(t *testing.T, srv *Server, method, path, token string) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -43,7 +43,7 @@ func TestAPI_TrialsList(t *testing.T) {
 	srv, db := newTestServer(t)
 	ctx := context.Background()
 
-	// Три запроса с двух IP.
+	// Three requests from two IPs.
 	require.NoError(t, db.CreateTrialRequest(ctx, "10.0.0.1"))
 	require.NoError(t, db.CreateTrialRequest(ctx, "10.0.0.2"))
 	require.NoError(t, db.CreateTrialRequest(ctx, "10.0.0.2"))
@@ -59,14 +59,14 @@ func TestAPI_TrialsList(t *testing.T) {
 	assert.Equal(t, int64(3), body.Total)
 	require.Len(t, body.Items, 3)
 
-	// Форма строки: id, ip, created_at.
+	// Row shape: id, ip, created_at.
 	for _, item := range body.Items {
 		assert.Contains(t, item, "id")
 		assert.Contains(t, item, "ip")
 		assert.Contains(t, item, "created_at")
 	}
 
-	// IP echo'ится как есть.
+	// The IP is echoed as is.
 	assert.Equal(t, "10.0.0.2", body.Items[0]["ip"])
 }
 
@@ -113,7 +113,7 @@ func TestAPI_TrialsStats(t *testing.T) {
 	srv, db := newTestServer(t)
 	ctx := context.Background()
 
-	// Фикстуры: один IP с пятью запросами (лидер), два других по разу.
+	// Fixtures: one IP with five requests (the leader), two others with one each.
 	for range 5 {
 		require.NoError(t, db.CreateTrialRequest(ctx, "10.9.9.5"))
 	}
@@ -133,7 +133,7 @@ func TestAPI_TrialsStats(t *testing.T) {
 	assert.Equal(t, int64(3), body.UniqueIPs24h)
 	require.Len(t, body.TopIPs, 3)
 
-	// Топ упорядочен по убыванию числа запросов.
+	// The top is ordered by the number of requests descending.
 	assert.Equal(t, "10.9.9.5", body.TopIPs[0]["ip"])
 	assert.Equal(t, float64(5), body.TopIPs[0]["count"])
 	assert.Equal(t, "10.9.9.1", body.TopIPs[1]["ip"])

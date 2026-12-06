@@ -13,15 +13,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// failingOverviewStore имитирует сбой хранилища: экран обязан превратить
-// неожиданную ошибку чтения снапшота в 500, а не отдать пустые нули.
+// failingOverviewStore simulates a storage failure: the screen must turn an
+// unexpected snapshot read error into a 500 instead of returning empty zeros.
 type failingOverviewStore struct{}
 
 func (failingOverviewStore) GetOverviewSnapshot(context.Context) (*database.OverviewSnapshot, error) {
 	return nil, errors.New("store down")
 }
 
-// TestAPI_Overview проверяет экран состояния поверх живого хранилища.
+// TestAPI_Overview checks the status screen on top of a live storage.
 func TestAPI_Overview(t *testing.T) {
 	t.Run("aggregates seeded database", func(t *testing.T) {
 		srv, db := newTestServer(t)
@@ -33,14 +33,15 @@ func TestAPI_Overview(t *testing.T) {
 		node := &database.Node{Name: "ov-node", IsActive: true, Host: "http://n1", APIToken: "t1", InboundIDs: `[1]`}
 		require.NoError(t, db.GetDB().Create(node).Error)
 
-		// Активная подписка, истекающая сегодня-завтра: попадает в блок expiring.
+		// An active subscription expiring today or tomorrow gets into the expiring
+		// block.
 		expiresAt := time.Now().UTC().Add(2 * time.Hour)
 		sub := &database.Subscription{
 			TelegramID: 700101, ClientID: "ov-c1", SubscriptionID: "ov-sub-1",
 			Status: "active", PlanID: plan.ID, ExpiresAt: &expiresAt,
 		}
 		require.NoError(t, db.CreateSubscription(ctx, sub, ""))
-		// pending_remove — единственная запись в очереди узлов этого снапшота.
+		// pending_remove is the only row in the node queue of this snapshot.
 		require.NoError(t, db.CreateSubscriptionNode(ctx, &database.SubscriptionNode{
 			SubscriptionID: sub.ID, NodeID: node.ID, Status: database.SyncStatusPendingRemove,
 		}))
@@ -76,8 +77,8 @@ func TestAPI_Overview(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 
-		// Блок истечений присутствует в JSON всегда; окно 30 дней = 31 бакет,
-		// total совпадает с суммой дневных бакетов.
+		// The expiry block is always present in JSON; a 30-day window = 31 buckets,
+		// and total equals the sum of the daily buckets.
 		require.Len(t, payload.Expiring.Days, 31)
 		var daysSum int64
 		for _, d := range payload.Expiring.Days {

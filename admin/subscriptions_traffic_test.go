@@ -13,10 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// trafficFixture создаёт план с заданным лимитом, продукт и одну активную
-// подписку; возвращает сервер с подключённым трафик-сервисом. Ноды не
-// привязываются: опрос 3x-ui в юнит-тесте не происходит, форма ответа и
-// граничные состояния проверяются без живых панелей.
+// trafficFixture creates a plan with the given limit, a product and one active
+// subscription; it returns a server with a connected traffic service. Nodes
+// are not bound: polling 3x-ui does not happen in a unit test, the response
+// shape and the boundary states are checked without live panels.
 func trafficFixture(t *testing.T, limitBytes int64) (*Server, []*database.Subscription) {
 	t.Helper()
 
@@ -35,7 +35,8 @@ func trafficFixture(t *testing.T, limitBytes int64) (*Server, []*database.Subscr
 	}
 	require.NoError(t, db.GetDB().Create(sub).Error)
 
-	// Тот же сервис, что в newSubscriptionTestServer, отдельно как TrafficSource.
+	// The same service as in newSubscriptionTestServer, separately as a
+	// TrafficSource.
 	srv.SetTrafficSource(service.NewSubscriptionService(db, service.NodeClients{}, nil, &config.Config{}))
 
 	return srv, []*database.Subscription{sub}
@@ -44,7 +45,8 @@ func trafficFixture(t *testing.T, limitBytes int64) (*Server, []*database.Subscr
 func TestAPI_SubscriptionTrafficForm(t *testing.T) {
 	t.Parallel()
 
-	// Лимит 100 ГБ: нод нет, чтение недоступно, но форма ответа полная.
+	// A 100 GB limit: no nodes, the read is unavailable, but the response shape
+	// is complete.
 	srv, _ := trafficFixture(t, 100<<30)
 
 	rec := do(t, srv, http.MethodGet, "/admin/api/subscriptions/1/traffic", testToken, "")
@@ -57,14 +59,14 @@ func TestAPI_SubscriptionTrafficForm(t *testing.T) {
 	}
 	require.Equal(t, false, payload["unlimited"])
 	require.Equal(t, false, payload["available"])
-	require.Equal(t, "30 дней", payload["plan_name"]) // продукт перекрывает имя плана
+	require.Equal(t, "30 дней", payload["plan_name"]) // the product overrides the plan name
 	require.Equal(t, float64(100), payload["limit_gb"])
 }
 
 func TestAPI_SubscriptionTrafficUnlimited(t *testing.T) {
 	t.Parallel()
 
-	// Лимит 0 — безлимит: узлы не опрашиваются, unlimited=true.
+	// A zero limit — unlimited: nodes are not polled, unlimited=true.
 	srv, _ := trafficFixture(t, 0)
 
 	rec := do(t, srv, http.MethodGet, "/admin/api/subscriptions/1/traffic", testToken, "")
@@ -89,7 +91,7 @@ func TestAPI_SubscriptionTrafficNotFound(t *testing.T) {
 func TestAPI_SubscriptionTrafficNotWired(t *testing.T) {
 	t.Parallel()
 
-	// Без SetTrafficSource эндпоинт отвечает 503, а не падает.
+	// Without SetTrafficSource the endpoint answers 503 instead of crashing.
 	srv, _ := newTestServer(t)
 
 	rec := do(t, srv, http.MethodGet, "/admin/api/subscriptions/1/traffic", testToken, "")

@@ -81,7 +81,7 @@ func TestAPI_OrdersList(t *testing.T) {
 	assert.Equal(t, "paid-30d", items[0]["plan_name"])
 	assert.Equal(t, "30 дней", items[0]["product_name"])
 	assert.Equal(t, float64(30), items[0]["duration_days"])
-	// callback_amount_cents не записан — null, а не ноль.
+	// callback_amount_cents is not recorded — null, not zero.
 	assert.Nil(t, items[0]["callback_amount_cents"])
 	assert.Nil(t, items[0]["provider_fee_cents"])
 }
@@ -101,14 +101,14 @@ func TestAPI_OrdersDetail(t *testing.T) {
 	assert.Equal(t, float64(firstID), detail["id"])
 	assert.Equal(t, float64(1), detail["product_id"])
 	assert.Equal(t, "platega", detail["payment_provider"])
-	// payment_url отдаётся только в детали.
+	// payment_url is returned only in the detail.
 	assert.Contains(t, detail, "payment_url")
 	assert.Contains(t, detail, "payment_expires_at")
 	assert.Contains(t, detail, "expires_at")
 }
 
-// Деталь отдаёт историю возвратов из журнала аудита, валюту и факт понижения
-// до free; инициировать возврат из панели нельзя.
+// The detail returns the refund history from the audit log, the currency and
+// the fact of a downgrade to free; a refund cannot be initiated from the panel.
 func TestAPI_OrdersDetail_Refunds(t *testing.T) {
 	t.Parallel()
 
@@ -134,7 +134,7 @@ func TestAPI_OrdersDetail_Refunds(t *testing.T) {
 	assert.Equal(t, "RUB", detail.Refunds[0].Currency)
 	assert.True(t, detail.Refunds[0].Downgraded)
 
-	// Пустой истории — [], а не null.
+	// An empty history is [], not null.
 	rec = do(t, srv, http.MethodGet, fmt.Sprintf("/admin/api/orders/%d", firstID+1), testToken, "")
 	if rec.Code == http.StatusOK {
 		var other orderDetail
@@ -200,7 +200,7 @@ func TestAPI_OrdersList_IDFilter(t *testing.T) {
 	require.Len(t, items, 1)
 	assert.Equal(t, float64(firstID), items[0]["id"])
 
-	// Несуществующий id — валидный фильтр, пустая страница, не 404.
+	// A nonexistent id is a valid filter, an empty page, not a 404.
 	rec = do(t, srv, http.MethodGet, "/admin/api/orders?id=999999", testToken, "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	items, total = decodeOrdersList(t, rec.Body.Bytes())
@@ -214,7 +214,7 @@ func TestAPI_OrdersList_UncertainFilter(t *testing.T) {
 	srv, db := newTestServer(t)
 	_, firstID := seedOrders(t, db, 3, time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC))
 
-	// Первый заказ становится неопределённым.
+	// The first order becomes uncertain.
 	require.NoError(t, db.GetDB().Model(&database.Order{}).Where("id = ?", firstID).
 		Update("payment_creation_uncertain", true).Error)
 
@@ -227,7 +227,7 @@ func TestAPI_OrdersList_UncertainFilter(t *testing.T) {
 	assert.Equal(t, float64(firstID), items[0]["id"])
 	assert.Equal(t, true, items[0]["payment_creation_uncertain"])
 
-	// Обратный фильтр: остальные два.
+	// The reverse filter: the other two.
 	rec = do(t, srv, http.MethodGet, "/admin/api/orders?uncertain=false", testToken, "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	items, total = decodeOrdersList(t, rec.Body.Bytes())
@@ -236,7 +236,7 @@ func TestAPI_OrdersList_UncertainFilter(t *testing.T) {
 		assert.Equal(t, false, item["payment_creation_uncertain"])
 	}
 
-	// 401: фильтр не открывает список без токена.
+	// 401: the filter does not open the list without a token.
 	rec = do(t, srv, http.MethodGet, "/admin/api/orders?uncertain=true", "", "")
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
@@ -264,7 +264,7 @@ func TestAPI_OrdersList_ClampsLimit(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	items, total := decodeOrdersList(t, rec.Body.Bytes())
-	// Страница clamped до 200, но total остаётся реальным, а не clamped.
+	// The page is clamped to 200, but total stays real, not clamped.
 	require.Len(t, items, 200)
 	assert.Equal(t, int64(205), total)
 }

@@ -16,8 +16,8 @@
   let loading = $state(true)
   let error = $state('')
   let updatedAt = $state(null)
-  // Строка, по которой уже запущена синхронизация: кнопка блокируется, чтобы
-  // повторный клик не плодил параллельные прогоны.
+  // A row for which syncing has already started: the button is disabled so a
+  // repeated click does not spawn parallel runs.
   let syncing = $state(null)
   let syncError = $state('')
 
@@ -59,8 +59,8 @@
     load()
   }
 
-  // Ручной прогон — существующий endpoint подписки; очередь только ссылается
-  // на него, прямых UPDATE subscription_nodes нет.
+  // The manual run is an existing subscription endpoint; the queue only refers
+  // to it, there are no direct UPDATE subscription_nodes.
   async function resync(row) {
     syncing = `${row.subscription_id}/${row.node_id}`
     syncError = ''
@@ -86,7 +86,7 @@
     return forms[2]
   }
 
-  // Возраст записи: главный сигнал застрявшей синхронизации.
+  // Record age: the main signal of a stuck sync.
   function formatAge(value) {
     if (!value) return '—'
     const diff = Date.now() - new Date(value).getTime()

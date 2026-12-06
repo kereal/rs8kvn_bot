@@ -57,7 +57,7 @@ func TestAPI_PaymentConfig(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 		assert.False(t, payload.Enabled)
 		assert.Empty(t, payload.SupportedCurrencies)
-		// Секретов в ответе нет ни в каком режиме.
+		// No secrets in the response in any mode.
 		assert.NotContains(t, rec.Body.String(), "token")
 		assert.NotContains(t, rec.Body.String(), "secret")
 	})

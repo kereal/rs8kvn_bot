@@ -40,8 +40,8 @@
   // Hash carries an optional id: "#/subscriptions/42". Detail views read it from
   // the `id` prop; list views ignore it.
   let route = $state(routeFromHash())
-  // Nonce для {#key}: глобальный поиск на текущем экране не меняет хэш,
-  // поэтому перемонтирует вью событием 'admin-search' (см. GlobalSearch).
+  // Nonce for {#key}: global search on the current screen does not change
+  // the hash, so it remounts the view with an 'admin-search' event (see GlobalSearch).
   let searchNonce = $state(0)
   let view = $derived(route.name)
   let ActiveView = $derived(resolveView(route))
@@ -64,8 +64,9 @@
   $effect(() => {
     const onHash = () => (route = routeFromHash())
     const onSearch = () => (searchNonce += 1)
-    // 401 из api.js: сессия истекла — возвращаемся на экран входа. 403, 500 и
-    // сетевые ошибки это событие не поднимают: они не говорят о невалидном токене.
+    // 401 from api.js: session expired — return to the login screen. 403,
+    // 500 and network errors do not raise this event: they say nothing
+    // about an invalid token.
     const onUnauthorized = () => (authed = false)
     window.addEventListener('hashchange', onHash)
     window.addEventListener('admin-search', onSearch)

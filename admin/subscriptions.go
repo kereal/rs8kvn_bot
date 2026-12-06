@@ -193,8 +193,8 @@ func (s *Server) handleGetSubscription(w http.ResponseWriter, r *http.Request) {
 }
 
 // subscriptionTraffic is the live traffic DTO for the detail card
-// (service.TrafficInfo, display-oriented). unlimited=true — план без лимита:
-// узлы не опрашиваются и UsedGB не meaningful.
+// (service.TrafficInfo, display-oriented). unlimited=true means a plan
+// without a limit: nodes are not polled and UsedGB is not meaningful.
 type subscriptionTraffic struct {
 	UsedGB     float64 `json:"used_gb"`
 	LimitGB    int     `json:"limit_gb"`
@@ -205,9 +205,9 @@ type subscriptionTraffic struct {
 	PlanName   string  `json:"plan_name"`
 }
 
-// handleGetSubscriptionTraffic answers the live «использовано X из Y» read for
-// the detail card. The list never calls this: единственный эндпоинт панели,
-// который опрашивает 3x-ui, поэтому он отдельный и ленивый со стороны SPA.
+// handleGetSubscriptionTraffic answers the live "used X of Y" read for the
+// detail card. The list never calls this: the only panel endpoint that polls
+// 3x-ui, so it is separate and lazy on the SPA side.
 func (s *Server) handleGetSubscriptionTraffic(w http.ResponseWriter, r *http.Request) {
 	if s.traffic == nil {
 		writeError(w, http.StatusServiceUnavailable, "internal",
@@ -220,8 +220,8 @@ func (s *Server) handleGetSubscriptionTraffic(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Загрузка строки — чтение через уже доступный store; опрос узлов
-	// происходит дальше в сервисе.
+	// Load the row — a read through the already available store; polling the
+	// nodes happens later in the service.
 	sub, err := s.subs.GetByID(r.Context(), id)
 	if err != nil {
 		s.writeSubStoreError(w, "load subscription", err)
@@ -230,7 +230,7 @@ func (s *Server) handleGetSubscriptionTraffic(w http.ResponseWriter, r *http.Req
 
 	_, info, err := s.traffic.GetWithTraffic(r.Context(), sub.TelegramID)
 	if err != nil {
-		// user-initiated read: ошибки наружу по общим правилам ТЗ.
+		// user-initiated read: errors are exposed by the common rules of the spec.
 		s.writeSubActionError(w, "get traffic", err)
 		return
 	}
@@ -333,9 +333,9 @@ func (s *Server) handleSetSubscriptionPlan(w http.ResponseWriter, r *http.Reques
 		days = *payload.Days
 	}
 
-	// Guard'ы ТЗ §3: дней не может быть отрицательным или больше 3650 —
-	// проверяем в хендлере, чтобы ответить 400 validation с details.days
-	// (сервис возвращает на эти случаи несентинельную ошибку).
+	// Guards of the spec §3: days cannot be negative or greater than 3650 —
+	// we check in the handler to answer 400 validation with details.days (the
+	// service returns a non-sentinel error for these cases).
 	if days < 0 {
 		writeError(w, http.StatusBadRequest, "validation", "days must be non-negative", map[string]any{"days": days})
 		return
@@ -389,8 +389,9 @@ func (s *Server) handleResetSubscriptionTraffic(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// Guard'ы ТЗ §3: revoked/canceled не имеют клиентов на узлах, сброс
-	// бессмыслен — 409 stale. Загрузка строки — чтение, мутаций нет.
+	// Guards of the spec §3: revoked/canceled have no clients on nodes, so a
+	// reset is meaningless — 409 stale. Loading the row is a read, there are no
+	// mutations.
 	sub, err := s.subs.GetByID(r.Context(), id)
 	if err != nil {
 		s.writeSubStoreError(w, "load subscription", err)
@@ -406,8 +407,9 @@ func (s *Server) handleResetSubscriptionTraffic(w http.ResponseWriter, r *http.R
 
 	reset, err := s.subSync.ResetSubscriptionTraffic(service.WithAuditAdmin(r.Context(), 0), id)
 	if err != nil && reset.Reset == 0 {
-		// Сбой инфраструктуры, а не «нода занята»: 500 с логом, иначе оператор
-		// получает ложный 409 in_use и не видит настоящую причину.
+		// An infrastructure failure, not "the node is busy": 500 with a log,
+		// otherwise the operator gets a false 409 in_use and does not see the real
+		// reason.
 		logger.Error("admin: reset subscription traffic failed",
 			zap.Uint("subscription_id", id),
 			zap.Error(err))
@@ -417,8 +419,8 @@ func (s *Server) handleResetSubscriptionTraffic(w http.ResponseWriter, r *http.R
 	}
 
 	if reset.Reset == 0 {
-		// Ни один узел не ответил — счётчик не изменился нигде. Аудит всё равно
-		// фиксирует попытку с фактическими счётчиками (спека 04 §6).
+		// No node answered — the counter did not change anywhere. The audit still
+		// records the attempt with the actual counters (spec 04 §6).
 		auditErr := s.subs.InsertAuditLog(r.Context(), database.AuditTrafficReset(sub, reset.Reset, reset.Failed))
 		if auditErr != nil {
 			logger.Warn("admin: traffic_reset audit failed", zap.Error(auditErr))
@@ -430,13 +432,14 @@ func (s *Server) handleResetSubscriptionTraffic(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// Аудит пишется всегда, даже при частичном сбое (ТЗ §6). Число упавших
-	// узлов приходит типизированным результатом, а не парсингом текста ошибки.
+	// The audit is always written, even on a partial failure (spec §6). The
+	// number of failed nodes comes as a typed result, not by parsing the error
+	// text.
 	failed := reset.Failed
 
 	auditErr := s.subs.InsertAuditLog(r.Context(), database.AuditTrafficReset(sub, reset.Reset, failed))
 	if auditErr != nil {
-		// Журнал не влияет на бизнес-операцию: сброс уже выполнен.
+		// The log does not affect the business operation: the reset is done.
 		logger.Warn("admin: traffic_reset audit failed", zap.Error(auditErr))
 	}
 
@@ -519,7 +522,8 @@ func (s *Server) writeSubStoreError(w http.ResponseWriter, op string, err error)
 	s.writeStoreError(w, op, err)
 }
 
-// writeSubActionError maps service-layer sentinels onto the codes of ТЗ §3.
+// writeSubActionError maps the service-layer sentinels onto the codes of the
+// spec §3.
 func (s *Server) writeSubActionError(w http.ResponseWriter, op string, err error) {
 	switch {
 	case errors.Is(err, database.ErrSubscriptionNotFound):
@@ -528,8 +532,9 @@ func (s *Server) writeSubActionError(w http.ResponseWriter, op string, err error
 		writeError(w, http.StatusConflict, "stale", "subscription is already revoked",
 			map[string]any{"status": string(database.SubscriptionStatusRevoked)})
 	case errors.Is(err, service.ErrDeprovisionIncomplete):
-		// Строка не удалена, но подписка уже отозвана: доступ закрыт, а снятие
-		// профилей с узлов доводит фоновый воркер.
+		// The row is not deleted, but the subscription is already revoked: access is
+		// closed, and removing the profiles from the nodes is finished by the
+		// background worker.
 		writeError(w, http.StatusConflict, "in_use",
 			"VPN bindings are still queued for removal; the subscription stays revoked",
 			map[string]any{"reason": "deprovision_incomplete"})

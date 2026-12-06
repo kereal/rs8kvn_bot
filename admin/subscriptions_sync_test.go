@@ -95,8 +95,8 @@ func TestAPI_SyncSubscription(t *testing.T) {
 		sub, warning := decodeSyncResponse(t, rec.Body.Bytes())
 		assert.Equal(t, float64(id), sub["id"], "payload must carry the refreshed detail")
 		assert.Empty(t, warning)
-		// warning опущен, а не пустая строка: view различает «чисто» и «с
-		// предупреждением».
+		// warning is omitted, not an empty string: the view distinguishes "clean"
+		// from "with a warning".
 		var rawKeys map[string]json.RawMessage
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &rawKeys))
 		assert.NotContains(t, rawKeys, "warning")
@@ -157,9 +157,9 @@ func TestAPI_SyncSubscription(t *testing.T) {
 			SubscriptionID: id, NodeID: node.ID, Status: database.SyncStatusPendingRemove,
 		}))
 
-		// Fake отрабатывает без ошибки, но очередь в пост-стейте не пуста:
-		// SyncSubscription глотает поузловые сбои, поэтому честный сигнал —
-		// только статус привязок.
+		// The fake completes without an error, but the queue in the post-state is
+		// not empty: SyncSubscription swallows per-node failures, so the honest
+		// signal is only the status of the bindings.
 		rec := do(t, srv, http.MethodPost, fmt.Sprintf("/admin/api/subscriptions/%d/sync", id), testToken, "")
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		require.Nil(t, fake.syncErr)
@@ -185,7 +185,8 @@ func TestAPI_SyncSubscription_NotWired(t *testing.T) {
 	srv, db := newTestServer(t)
 	id := seedSubForSync(t, db, 555000559, "sub-sync-unwired")
 
-	// Читающий стор реальный, но sync-сервис не подключён: мутации отвечают 503.
+	// The reading side is real, but the sync service is not connected: mutations
+	// answer 503.
 	srv.SetSubscriptionServices(db, service.NewSubscriptionService(db, service.NodeClients{}, nil, &config.Config{}), nil)
 
 	rec := do(t, srv, http.MethodPost, fmt.Sprintf("/admin/api/subscriptions/%d/sync", id), testToken, "")

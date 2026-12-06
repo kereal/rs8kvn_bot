@@ -4,8 +4,8 @@
   import { formatDate, formatMoney, formatTime, humanError } from '../lib/format.js'
   import { createLatestGuard } from '../lib/latest.js'
 
-  // Словарь статусов — локальная константа вью: форматирование сущности — не
-  // забота общего format.js (см. ТЗ 07 §7).
+  // Status labels — a local view constant: entity formatting is not the job of
+  // the shared format.js (see spec 07 §7).
   const STATUS = {
     pending: { label: 'Ожидает оплаты', cls: 'badge-warn' },
     paid: { label: 'Оплачен', cls: 'badge-ok' },
@@ -22,10 +22,10 @@
   let status = $state('')
   let qInput = $state('')
   let qApplied = $state('')
-  // Точный id из глобального поиска (order:42): отдельный read-only фильтр,
-  // живёт до ручного сброса — так видно, что список сужен именно id.
+  // Exact id from global search (order:42): a separate read-only filter that
+  // lives until a manual reset — so it is visible the list is narrowed exactly by id.
   let idFilter = $state('')
-  // Ручная сверка: '' = все, 'true' — только неопределённые платежи.
+  // Manual reconciliation: '' = all, 'true' — only uncertain payments.
   let uncertain = $state('')
   let from = $state('')
   let to = $state('')
@@ -36,7 +36,7 @@
 
   let debounceTimer
   let updatedAt = $state(null)
-  // Гонка фильтров: медленный ответ старого фильтра не перезаписывает новый.
+  // Filter race: a slow response for an old filter must not overwrite the new one.
   const latest = createLatestGuard()
 
   async function load() {
@@ -63,7 +63,7 @@
       updatedAt = new Date().toISOString()
     } catch (err) {
       if (!isCurrent()) return
-      // Не показываем строки предыдущего фильтра как результат нового.
+      // Do not show the previous filter's rows as the result of a new one.
       items = []
       total = 0
       error = humanError(err)
@@ -73,15 +73,15 @@
   }
 
   onMount(() => {
-    // Глобальный поиск кладёт предустановку сюда; ключ одноразовый.
+    // Global search puts a preset here; the key is one-shot.
     const search = sessionStorage.getItem('admin_search')
     if (search) {
       sessionStorage.removeItem('admin_search')
       try {
         const preset = JSON.parse(search)
         if (preset.screen === 'orders' && preset.q) {
-          // order:42 несёт точный id: фильтруем только им — q («42») вместе с
-          // id дал бы пересечение «точный id И похоже на 42» и пустой список.
+          // order:42 carries the exact id: filter by it only — q ("42") together with id
+          // would give an intersection of "exact id AND looks like 42" and an empty list.
           if (preset.id) {
             idFilter = preset.id
             qInput = preset.q
@@ -90,10 +90,10 @@
             qApplied = preset.q
           }
         }
-        // Переход с «Состояния» к неопределённым платежам.
+        // Transition from the Overview to uncertain payments.
         if (preset.screen === 'orders' && preset.uncertain) uncertain = preset.uncertain
       } catch {
-        // мусор в хранилище — игнорируем
+        // garbage in storage — ignored
       }
     }
     load()
@@ -117,7 +117,7 @@
     resetAndLoad()
   }
 
-  // Поиск — серверный, с debounce 300 мс.
+  // Search is server-side, with a 300 ms debounce.
   function scheduleSearch() {
     clearTimeout(debounceTimer)
     debounceTimer = setTimeout(() => {
@@ -138,8 +138,8 @@
     resetAndLoad()
   }
 
-  // Стрелка сортировки живёт рядом с заголовком, а не в цикле по списку
-  // колонок: sortable-колонки разнесены по таблице (ID, СУММА, СОЗДАН, ОПЛАЧЕН).
+  // The sort arrow lives next to the heading, not in a loop over the column
+  // list: sortable columns are spread across the table (ID, AMOUNT, CREATED, PAID).
   function sortArrow(column) {
     if (sort !== column) return ''
     return order === 'desc' ? ' ↓' : ' ↑'
@@ -171,7 +171,7 @@
     load()
   }
 
-  // Списано отличается от суммы — провайдер удержал комиссию: подсветка.
+  // Charged differs from the amount — the provider kept a fee: highlight.
   function feeDiffers(row) {
     return row.callback_amount_cents !== null && row.callback_amount_cents !== row.amount_cents
   }

@@ -896,6 +896,7 @@ func TestE2E_BroadcastCreatedViaAdminAPI_DeliveredByWorker(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/admin/api/broadcasts", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", "e2e-broadcast-via-api")
 
 	rec := httptest.NewRecorder()

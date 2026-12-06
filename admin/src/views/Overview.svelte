@@ -14,26 +14,26 @@
   /** @type {import('../lib/types.js').RevenueResponse|null} */
   let revenue = $state(null)
   let revenueDays = $state(30)
-  // Валюта агрегата выручки: '' — авто-выбор сервера (RUB при наличии,
-  // иначе первая из доступных), иначе конкретный код из revenue.currencies.
+  // Currency of the revenue aggregate: '' — server auto choice (RUB when present,
+  // otherwise the first available), otherwise a specific code from revenue.currencies.
   let revenueCurrency = $state('')
   const latest = createLatestGuard()
   const revenueLatest = createLatestGuard()
-  // Выручка грузится отдельно и молча: сбой агрегата не должен гасить весь
-  // экран «Состояние» — карточка показывает «—», остальное остаётся живым.
+  // Revenue loads separately and silently: an aggregate failure must not take down the
+  // whole "Состояние" screen — the card shows "—", the rest stays alive.
   let revenueError = $state(false)
-  // Свежесть агрегата показываем отдельно: выручка перезагружается сама
-  // (период/валюта), её время не обязано совпадать со временем основного экрана.
+  // Freshness of the aggregate is shown separately: revenue reloads itself
+  // (period/currency), its time does not have to match the time of the main screen.
   let revenueUpdatedAt = $state(null)
 
   /** @type {import('../lib/types.js').PaymentConfig|null} */
   let payment = $state(null)
 
-  // Последний ручной health-check нод (в памяти процесса панели).
+  // Last manual node health-check (in the panel process's memory).
   /** @type {import('../lib/types.js').NodeHealthCheck|null} */
   let nodeHealth = $state(null)
 
-  // Провайдеры — подписи, а не бизнес-логика; незнакомый код показывается сырым.
+  // Providers are labels, not business logic; an unknown code is shown raw.
   const PROVIDER_LABEL = { telegram_stars: 'Telegram Stars', platega: 'Platega' }
 
   async function load() {
@@ -57,8 +57,8 @@
     loadNodeHealth()
   }
 
-  // Health нод — ручной прогон, поэтому карточка показывает его итог, а не
-  // живой опрос; без результата экран живёт.
+  // Node health is a manual run, so the card shows its result, not a
+  // live poll; without a result the screen still works.
   async function loadNodeHealth() {
     try {
       nodeHealth = await api.get('/admin/api/nodes/health')
@@ -67,7 +67,7 @@
     }
   }
 
-  // Платёжный режим грузится отдельно и молча: без него экран живёт.
+  // The payment mode loads separately and silently: without it the screen works.
   async function loadPayment() {
     try {
       payment = await api.get('/admin/api/payment/config')
@@ -92,14 +92,14 @@
     }
   }
 
-  // Период и валюта перезагружают агрегат заново: ответ относится строго
-  // к одной валюте, сервер смешивать не умеет и не должен.
+  // Period and currency reload the aggregate from scratch: the answer belongs
+  // strictly to one currency, the server cannot and must not mix them.
   function reloadRevenue() {
     revenue = null
     loadRevenue()
   }
 
-  // Высота столбика в процентах от максимума; нулевые дни — минимальная полоска.
+  // Bar height as a percentage of the maximum; zero days are a minimal bar.
   function revBarPct(cents) {
     const max = Math.max(...(revenue?.days || []).map((d) => d.revenue_cents), 1)
     return Math.max(2, Math.round((cents / max) * 100))
@@ -107,8 +107,8 @@
 
   onMount(load)
 
-  // Словари статусов — локальные константы вью: подписи сущностей — не забота
-  // общего format.js. Незнакомый ключ показывается сырым значением из API.
+  // Status dictionaries are local view constants: entity labels are not the job of
+  // the shared format.js. An unknown key is shown as the raw value from the API.
   const SUB_STATUS = {
     active: { label: 'Активны', cls: 'badge-ok' },
     expired: { label: 'Истекли', cls: 'badge-muted' },
@@ -147,7 +147,7 @@
     return forms[2]
   }
 
-  // Аптайм и возраст очереди считаем вручную: зависимость ради трёх строк не нужна.
+  // Uptime and queue age are computed by hand: a dependency for three lines is not needed.
   function formatUptime(seconds) {
     const s = Math.max(0, Math.floor(Number(seconds) || 0))
     if (s < 60) return 'меньше минуты'
@@ -189,13 +189,13 @@
     return c ? c.slice(0, 7) : '—'
   }
 
-  // Сумма в валюте выборки; конверсия minor units живёт в format.js.
+  // Amount in the sample currency; minor units conversion lives in format.js.
   function money(cents) {
     return formatMoney(cents, revenue?.currency || 'RUB')
   }
 
-  // Рендерим только статусы с ненулевым счётчиком: в by_status приходят лишь
-  // реально существующие ключи, но и в них нулей быть не должно.
+  // Render only statuses with a non-zero counter: by_status brings only
+  // keys that really exist, and even those should have no zeros.
   function badges(byStatus, dict) {
     return Object.entries(byStatus || {})
       .filter(([, count]) => count > 0)
@@ -211,8 +211,8 @@
     location.hash = hash
   }
 
-  // Ключ expiring пока не объявлен в typedef Overview (types.js — зона
-  // интегратора); читаем через локальную форму, пока тип не дополнен.
+  // The expiring key is not yet declared in the Overview typedef (types.js is the
+  // integrator's zone); read it via a local form until the type is extended.
   function expiringOf(d) {
     const raw = /** @type {any} */ (d)?.expiring
     return {
@@ -223,19 +223,19 @@
 
   let expiringView = $derived(expiringOf(data))
 
-  // Высота столбика в процентах от максимума; нулевые дни — минимальная полоска.
+  // Bar height as a percentage of the maximum; zero days are a minimal bar.
   function expBarPct(count) {
     const max = Math.max(...expiringView.days.map((d) => d.count), 1)
     return Math.max(2, Math.round((count / max) * 100))
   }
 
-  // Рабочий список: предустанавливаем окно 30 дней в селекте «Подписок».
+  // Working list: preset a 30-day window in the "Подписок" select.
   function openExpiring() {
     sessionStorage.setItem('expiring_in', '720')
     goTo('#/subscriptions')
   }
 
-  // Ручная сверка: заказы с неопределённым исходом создания платежа.
+  // Manual reconciliation: orders with an uncertain outcome of payment creation.
   function openUncertainOrders() {
     sessionStorage.setItem(
       'admin_search',
@@ -275,7 +275,7 @@
         <span class="kpi-value">—</span>
         <span class="kpi-sub">Оплат за период нет</span>
       {:else}
-        <!-- Net — главное число: gross минус возвраты периода. -->
+        <!-- Net is the main number: gross minus the period's refunds. -->
         <span class="kpi-value">{money(revenue.totals.net_revenue_cents)}</span>
         <span class="kpi-sub">
           gross {money(revenue.totals.gross_revenue_cents)} · возвраты {money(revenue.totals.refunded_cents)}
@@ -329,8 +329,8 @@
   </div>
 
   {#if data.bindings.pending_total > 0}
-    <!-- Текст и подсказка о «Пересинхронизировать» — из прежней карточки «Очередь узлов»:
-         предупреждение остаётся полноценным, а не сжатым до одной цифры. -->
+    <!-- The text and the hint about "Пересинхронизировать" come from the former
+         "Очередь узлов" card: the modal keeps the same shape. -->
     <div class="notice nav-warn queue-note">
       В очереди есть несинхронизированные привязки — самая старая: {formatAge(data.bindings.oldest_pending_at)}.
       Фоновый воркер повторяет попытки сам; кнопка «Пересинхронизировать» запускает прогон принудительно.
@@ -498,12 +498,12 @@
   </div>
 {/if}
 
-<!-- Глобальный поиск живёт только на «Состоянии» (решение владельца):
-     во всю ширину и под всеми блоками. -->
+<!-- Global search lives only on "Состояние" (owner's decision):
+   it does not distort the other screens. -->
 <GlobalSearch />
 
 <style>
-  /* Свежесть рядом с кнопкой обновления; кнопка прижата вправо page-head. */
+  /* Freshness next to the refresh button; the button is pinned right by page-head. */
   .refreshed {
     font-size: 12px;
   }
@@ -512,8 +512,8 @@
     color: var(--warn);
   }
 
-  /* Макет: строка KPI, затем два столбца — графики слева, статусы справа.
-     Ниже — «Система» в правой колонке; глобальный поиск под всем этим. */
+  /* Layout: a KPI row, then two columns — charts on the left, statuses on
+     the right. */
   .kpis {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -559,7 +559,7 @@
     opacity: 0.85;
   }
 
-  /* Период выручки — маленький селект в углу KPI-плитки. */
+  /* Revenue period — a small select in the KPI tile's corner. */
   .period {
     position: absolute;
     top: 12px;
@@ -576,7 +576,7 @@
     margin-bottom: 16px;
   }
 
-  /* Кнопка очереди в KPI-плитке: мелкая, в правом нижнем углу. */
+  /* Queue button in the KPI tile: small, in the bottom right corner. */
   .queue-link {
     position: absolute;
     right: 10px;
@@ -622,7 +622,7 @@
     font-weight: 600;
   }
 
-  /* Гистограммы: общий стиль столбиков для выручки и истечений. */
+  /* Histograms: a shared bar style for revenue and expirations. */
   .chart {
     display: flex;
     align-items: flex-end;

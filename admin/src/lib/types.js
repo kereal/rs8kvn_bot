@@ -1,22 +1,22 @@
-// Типы ответов admin API — только JSDoc-typedef'ы, рантайма у модуля нет
-// (export {} делает файл ES-модулем, типы доступны как import('./types.js').Plan).
+// Admin API response types — JSDoc typedefs only, the module has no runtime
+// (export {} makes the file an ES module, types are available as import('./types.js').Plan).
 //
-// Источник истины по набору ключей каждой строки — ожидания в
-// admin/contract_test.go (TestAPI_Contract_KeySets): изменение ключа требует
-// осознанной правки и здесь, и там. Типы значений — из json-тегов DTO в
-// admin/*.go: time.Time -> string (RFC3339), *time.Time -> string|null,
-// json.RawMessage -> any (произвольный JSON).
+// Source of truth for each row's key set — the expectations in
+// admin/contract_test.go (TestAPI_Contract_KeySets): changing a key requires
+// a deliberate edit in both places. Value types come from the json tags of the
+// DTOs in admin/*.go: time.Time -> string (RFC3339), *time.Time -> string|null,
+// json.RawMessage -> any (arbitrary JSON).
 //
-// Аннотирование контейнера строк в view (например
+// Annotating the row container in a view (e.g.
 // `/** @type {import('../lib/types.js').Plan[]} */ let items = $state([])`)
-// делает опечатку row.total_count ошибкой svelte-check: checkJs не проверяет
-// имена полей у нетипизированных объектов, а класс двух реальных багов панели —
-// именно тихие опечатки в имени поля.
+// turns a row.total_count typo into a svelte-check error: checkJs does not
+// validate field names on untyped objects, and the class of two real panel
+// bugs is exactly silent typos in a field name.
 
-/** Конверт любого списочного эндпоинта (кроме планов: у них total нет). @template T @typedef {{items: T[], total: number}} ListEnvelope */
+/** Envelope of any list endpoint (except plans: they have no total). @template T @typedef {{items: T[], total: number}} ListEnvelope */
 
 /**
- * GET /admin/api/plans — строка списка планов (admin/plans.go planItem).
+ * GET /admin/api/plans — plan list row (admin/plans.go planItem).
  * @typedef {object} Plan
  * @property {number} id
  * @property {string} name
@@ -29,10 +29,10 @@
  * @property {string} updated_at
  */
 
-/** Конверт GET /admin/api/plans: total не отдаётся (admin/plans.go). @typedef {{items: Plan[]}} PlanListEnvelope */
+/** Envelope of GET /admin/api/plans: total is not returned (admin/plans.go). @typedef {{items: Plan[]}} PlanListEnvelope */
 
 /**
- * GET /admin/api/trials — последние триал-запросы (admin/trials.go).
+ * GET /admin/api/trials — latest trial requests (admin/trials.go).
  * @typedef {{id: number, ip: string, created_at: string}} TrialRequestItem
  */
 /**
@@ -43,38 +43,38 @@
  */
 
 /**
- * GET /admin/api/nodes/{id}/live — живой опрос панели ноды (admin/nodes.go).
+ * GET /admin/api/nodes/{id}/live — live poll of the node panel (admin/nodes.go).
  * @typedef {{node_id: number, available: boolean, ping_latency_ms: number, ping_error?: string, clients: number, disabled: number, traffic_bytes: number, last_online: number}} NodeLiveResponse
  */
 
 /**
- * GET /admin/api/broadcasts/{id} — разобранный delivery_report (admin/broadcasts.go).
+ * GET /admin/api/broadcasts/{id} — parsed delivery_report (admin/broadcasts.go).
  * @typedef {{telegram_id: number, error: string}} BroadcastSendError
  */
 
 /**
- * GET /admin/api/revenue?days=N[&currency=RUB] — агрегат выручки (admin/revenue.go).
- * days — ровно N UTC-дат от старых к новым, последний = сегодня, пустые дни нулями.
- * Все суммы, число оплат и средний чек относятся строго к одной валюте
- * currency и валюты не смешивают. canceled/expired — общие операционные
- * счётчики за период. currency — запрошенная валюта, либо авто-выбор сервера
- * (RUB, если среди оплаченных есть RUB, иначе первая по алфавиту), либо ""
- * когда валюта не запрошена и оплаченных заказов нет.
- * currencies — все валюты оплат и возвратов периода независимо от выбора.
- * revenue_cents — прежнее имя gross (равен gross_revenue_cents); gross —
- * оплаты периода, refunded — возвраты/чарджбэки, случившиеся в периоде,
- * net = gross - refunded (может быть отрицательным). refund_count — все
- * возвраты, chargeback_count — сколько из них chargeback_received.
+ * GET /admin/api/revenue?days=N[&currency=RUB] — revenue aggregate (admin/revenue.go).
+ * days — exactly N UTC dates, oldest to newest, last = today, empty days are zeros.
+ * All amounts, paid order counts and average check belong strictly to a single
+ * currency and currencies are never mixed. canceled/expired — general operating
+ * counters for the period. currency — the requested currency, or the server's
+ * auto choice (RUB if any paid order is RUB, else the first alphabetically),
+ * or "" when no currency was requested and there are no paid orders.
+ * currencies — all payment and refund currencies of the period regardless of choice.
+ * revenue_cents — legacy name of gross (equals gross_revenue_cents); gross —
+ * payments of the period, refunded — refunds/chargebacks that happened in the
+ * period, net = gross - refunded (can be negative). refund_count — all
+ * refunds, chargeback_count — how many of them are chargeback_received.
  * @typedef {object} RevenueResponse
  * @property {{date: string, orders: number, revenue_cents: number}[]} days
  * @property {{paid_orders: number, revenue_cents: number, gross_revenue_cents: number, avg_check_cents: number, canceled: number, expired: number, refunded_cents: number, net_revenue_cents: number, refund_count: number, chargeback_count: number}} totals
- * @property {string} currency — валюта выборки (см. выше)
- * @property {string[]} currencies — валюты оплат и возвратов периода
+ * @property {string} currency — currency of the sample (see above)
+ * @property {string[]} currencies — payment and refund currencies of the period
  */
 
 /**
- * Финансовый возврат по заказу из журнала аудита (admin/orders.go orderRefund).
- * downgraded — подписка в той же транзакции понижена до free.
+ * Financial refund for an order, from the audit log (admin/orders.go orderRefund).
+ * downgraded — the subscription was downgraded to free in the same transaction.
  * @typedef {object} OrderRefund
  * @property {string} event — payment_refunded | payment_auto_refunded | chargeback_received
  * @property {number} amount_cents
@@ -85,7 +85,7 @@
  */
 
 /**
- * GET /admin/api/nodes — строка списка нод (admin/nodes.go nodeItem).
+ * GET /admin/api/nodes — node list row (admin/nodes.go nodeItem).
  * @typedef {object} Node
  * @property {number} id
  * @property {string} name
@@ -102,7 +102,7 @@
  */
 
 /**
- * GET /admin/api/products — строка списка продуктов (admin/products.go productItem).
+ * GET /admin/api/products — product list row (admin/products.go productItem).
  * @typedef {object} Product
  * @property {number} id
  * @property {number} plan_id
@@ -119,7 +119,7 @@
  */
 
 /**
- * GET /admin/api/invites — строка списка инвайтов (admin/invites.go inviteItem).
+ * GET /admin/api/invites — invite list row (admin/invites.go inviteItem).
  * @typedef {object} Invite
  * @property {string} code
  * @property {number} referrer_tg_id
@@ -129,7 +129,7 @@
  */
 
 /**
- * GET /admin/api/orders — строка списка заказов (admin/orders.go orderItem).
+ * GET /admin/api/orders — order list row (admin/orders.go orderItem).
  * @typedef {object} Order
  * @property {number} id
  * @property {number} subscription_id
@@ -151,7 +151,7 @@
  */
 
 /**
- * GET /admin/api/orders/{id} — деталь заказа: список плюс тяжёлые поля
+ * GET /admin/api/orders/{id} — order detail: the list row plus heavy fields
  * (admin/orders.go orderDetail, embedding orderItem).
  * @typedef {object} OrderDetail
  * @property {number} id
@@ -179,7 +179,7 @@
  */
 
 /**
- * GET /admin/api/broadcasts — строка списка рассылок (admin/broadcasts.go broadcastItem).
+ * GET /admin/api/broadcasts — broadcast list row (admin/broadcasts.go broadcastItem).
  * @typedef {object} Broadcast
  * @property {number} id
  * @property {string} name
@@ -198,9 +198,9 @@
  */
 
 /**
- * GET /admin/api/broadcasts/{id} — деталь рассылки: список плюс текст, фильтры
- * и превью ошибок доставки (admin/broadcasts.go broadcastDetail). snapshot_taken
- * обязан присутствовать даже когда false — на нём бейдж (contract_test.go).
+ * GET /admin/api/broadcasts/{id} — broadcast detail: the list row plus text,
+ * filters and a preview of delivery errors (admin/broadcasts.go broadcastDetail).
+ * snapshot_taken must be present even when false — a badge depends on it (contract_test.go).
  * @typedef {object} BroadcastDetail
  * @property {number} id
  * @property {string} name
@@ -225,9 +225,9 @@
  */
 
 /**
- * POST /admin/api/broadcasts/preview — фрагмент сообщения, разобранный так же,
- * как его отрисует Telegram (internal/utils ParseMarkdownV2). type "pre" —
- * блок кода, url непустой — кликабельная ссылка.
+ * POST /admin/api/broadcasts/preview — a fragment of the message, parsed the
+ * same way Telegram would render it (internal/utils ParseMarkdownV2). type "pre"
+ * is a code block, a non-empty url is a clickable link.
  * @typedef {object} MarkdownRun
  * @property {'text'|'pre'} type
  * @property {string} text
@@ -239,8 +239,8 @@
  */
 
 /**
- * POST /admin/api/broadcasts/preview — предпросмотр перед отправкой:
- * точный размер аудитории, описание фильтра, расписание и текст сообщения.
+ * POST /admin/api/broadcasts/preview — preview before sending: the exact
+ * audience size, filter description, schedule and message text.
  * @typedef {object} BroadcastPreview
  * @property {number} audience_count
  * @property {string} filters_text
@@ -249,7 +249,7 @@
  */
 
 /**
- * GET /admin/api/audit — строка журнала аудита (admin/audit.go auditItem).
+ * GET /admin/api/audit — audit log row (admin/audit.go auditItem).
  * @typedef {object} AuditEntry
  * @property {number} id
  * @property {string} entity_type
@@ -262,7 +262,7 @@
  */
 
 /**
- * GET /admin/api/audit/{id} — раскрытая строка: плюс старое/новое состояние
+ * GET /admin/api/audit/{id} — expanded row: adds the old/new state
  * (admin/audit.go auditDetail).
  * @typedef {object} AuditDetail
  * @property {number} id
@@ -277,12 +277,13 @@
  * @property {any} new_state
  */
 
-/** GET /admin/api/audit/events — реестр значений фильтров (admin/audit.go). @typedef {{events: string[], entity_types: string[], actor_types: string[]}} AuditRegistry */
+/** GET /admin/api/audit/events — registry of filter values (admin/audit.go). @typedef {{events: string[], entity_types: string[], actor_types: string[]}} AuditRegistry */
 
 /**
- * GET /admin/api/payment/config — активный платёжный режим (admin/payment.go).
- * Секретов нет: провайдер и capability-список валют из доменного правила.
- * Если режим не передан (панель без конфига), provider пустой, а список — [].
+ * GET /admin/api/payment/config — the active payment mode (admin/payment.go).
+ * No secrets: the provider and the capability list of currencies come from the
+ * domain rule. When the mode is not passed (panel without config), provider is
+ * empty and the list is [].
  * @typedef {object} PaymentConfig
  * @property {string} provider — telegram_stars | platega | ""
  * @property {boolean} enabled
@@ -290,9 +291,9 @@
  */
 
 /**
- * GET /admin/api/sync-queue — одна пара подписка↔нода в очереди
- * (admin/sync_queue.go syncQueueItem). last_error обрезан сервером (300
- * символов) и может быть null.
+ * GET /admin/api/sync-queue — one subscription↔node pair in the queue
+ * (admin/sync_queue.go syncQueueItem). last_error is truncated server-side
+ * (300 chars) and may be null.
  * @typedef {object} SyncQueueRow
  * @property {number} subscription_id
  * @property {number} telegram_id
@@ -307,7 +308,7 @@
  */
 
 /**
- * GET /admin/api/subscriptions — строка списка подписок
+ * GET /admin/api/subscriptions — subscription list row
  * (admin/subscriptions.go subscriptionItem).
  * @typedef {object} Subscription
  * @property {number} id
@@ -326,7 +327,7 @@
  */
 
 /**
- * Привязка подписки к ноде — строка таблицы нод в детали подписки
+ * Subscription-to-node binding — node table row in the subscription detail
  * (admin/subscriptions.go subscriptionNode).
  * @typedef {object} SubscriptionNode
  * @property {number} node_id
@@ -336,9 +337,9 @@
  */
 
 /**
- * GET /admin/api/subscriptions/{id} — деталь подписки: список плюс тяжёлые
- * поля и привязки к нодам (admin/subscriptions.go subscriptionDetail).
- * devices/ips — предвалидированный JSON из web-сервера, приходит как есть.
+ * GET /admin/api/subscriptions/{id} — subscription detail: the list row plus
+ * heavy fields and node bindings (admin/subscriptions.go subscriptionDetail).
+ * devices/ips — pre-validated JSON from the web server, passed through as is.
  * @typedef {object} SubscriptionDetail
  * @property {number} id
  * @property {number} telegram_id
@@ -373,8 +374,8 @@
  */
 
 /**
- * POST /admin/api/subscriptions/{id}/sync — detail подписки плюс warning,
- * который появляется только при частичном сбое (admin/subscriptions_sync.go).
+ * POST /admin/api/subscriptions/{id}/sync — subscription detail plus a warning
+ * that appears only on partial failure (admin/subscriptions_sync.go).
  * @typedef {object} SyncResponse
  * @property {SubscriptionDetail|null} subscription
  * @property {string} [warning]
@@ -385,22 +386,22 @@
 /** DELETE /admin/api/subscriptions/{id} (admin/subscriptions.go). @typedef {{id: number, deleted: boolean}} DeleteResponse */
 
 /**
- * GET /admin/api/subscriptions/{id}/traffic — живой трафик для карточки
- * деталей (admin/subscriptions.go subscriptionTraffic, service.TrafficInfo).
- * Отдельный ленивый запрос: список подписок его не вызывает.
+ * GET /admin/api/subscriptions/{id}/traffic — live traffic for the detail
+ * card (admin/subscriptions.go subscriptionTraffic, service.TrafficInfo).
+ * A separate lazy request: the subscription list does not call it.
  * @typedef {object} TrafficResponse
  * @property {number} used_gb
  * @property {number} limit_gb
  * @property {number} percentage
- * @property {boolean} unlimited — план без лимита, узлы не опрашивались
- * @property {boolean} available — false: ни одна нода не ответила
+ * @property {boolean} unlimited — plan has no limit, nodes were not polled
+ * @property {boolean} available — false: no node responded
  * @property {string} reset_info
  * @property {string} plan_name
  */
 
 /**
- * GET /admin/api/overview — снимок «Состояния». Наборы ключей блоков пинует
- * сабтест "overview blocks" в admin/contract_test.go.
+ * GET /admin/api/overview — a snapshot of the Overview screen. Block key sets
+ * are pinned by the "overview blocks" subtest in admin/contract_test.go.
  * @typedef {object} Overview
  * @property {{version: string, commit: string, build_time: string, uptime_seconds: number}} build
  * @property {{path: string, size_bytes: number}} database
@@ -414,22 +415,22 @@
  * @property {{total: number, days: Array<{date: string, count: number}>}} expiring
  */
 
-/** POST /admin/api/nodes/{id}/health — ошибка сети это available:false, не протокол (admin/nodes.go nodeHealthResult). @typedef {{available: boolean, latency_ms: number, error?: string, checked_at: string}} NodeHealth */
+/** POST /admin/api/nodes/{id}/health — a network error is available:false, not a protocol error (admin/nodes.go nodeHealthResult). @typedef {{available: boolean, latency_ms: number, error?: string, checked_at: string}} NodeHealth */
 
 /**
- * Результат сводной ручной проверки нод (admin/node_health.go).
+ * Result of the summary manual node health check (admin/node_health.go).
  * @typedef {object} NodeHealthCheckItem
  * @property {number} node_id
  * @property {string} name
  * @property {string} type
  * @property {boolean} available
  * @property {number} latency_ms
- * @property {boolean} supported — false: у типа ноды нет health-клиента
+ * @property {boolean} supported — false: the node type has no health client
  * @property {string} [error]
  */
 /**
- * POST /admin/api/nodes/health/check и GET /admin/api/nodes/health — последний
- * прогон этого процесса; checked_at null, пока проверка не запускалась.
+ * POST /admin/api/nodes/health/check and GET /admin/api/nodes/health — the last
+ * run of this process; checked_at is null until a check has been started.
  * @typedef {object} NodeHealthCheck
  * @property {string|null} checked_at
  * @property {NodeHealthCheckItem[]} items
@@ -438,9 +439,9 @@
  * @property {number} unsupported
  */
 
-/** GET/PUT /admin/api/plans/{id}/nodes — набор привязанных к плану нод (admin/nodes.go). @typedef {{node_ids: number[]}} PlanNodeIDs */
+/** GET/PUT /admin/api/plans/{id}/nodes — the set of nodes bound to a plan (admin/nodes.go). @typedef {{node_ids: number[]}} PlanNodeIDs */
 
-/** GET /admin/api/broadcasts/audience — предпросмотр размера аудитории (admin/broadcasts.go). @typedef {{count: number}} AudienceCount */
+/** GET /admin/api/broadcasts/audience — audience size preview (admin/broadcasts.go). @typedef {{count: number}} AudienceCount */
 
 /** POST /admin/api/broadcasts/{id}/deactivate-blocked (admin/broadcasts.go, service.DeactivationResult). @typedef {{targets: number, revoked: number, failed: number, error?: string}} DeactivateResult */
 

@@ -11,22 +11,22 @@ import (
 	"gorm.io/gorm"
 )
 
-// SubscriptionFilter — фильтры экрана «Подписки». Zero value = без
-// фильтра. Валидация строковых полей (статус, колонка сортировки) — в
-// хендлере (белые списки), здесь — только SQL.
+// SubscriptionFilter — filters for the "Subscriptions" screen. Zero value =
+// no filter. String field validation (status, sort column) lives in the
+// handler (whitelists); here there is only SQL.
 type SubscriptionFilter struct {
 	Status     string        // "" | active | expired | paused | canceled | revoked
-	PlanID     *uint         // точное plan_id
-	Query      string        // telegram_id (цифры) | username (LIKE) | subscription_id (точное)
-	ExpiringIn time.Duration // expires_at в окне (now, now+h)
+	PlanID     *uint         // exact plan_id
+	Query      string        // telegram_id (digits) | username (LIKE) | subscription_id (exact)
+	ExpiringIn time.Duration // expires_at within (now, now+h)
 	Sort       string        // id | created_at | expires_at | last_request
 	Desc       bool
 	Limit      int
 	Offset     int
 }
 
-// SubscriptionOverview — подписка с denormalized полями для панели.
-// Тяжёлые поля (devices, ips, JSON) в список не отдаются.
+// SubscriptionOverview — a subscription with denormalized fields for the
+// panel. Heavy fields (devices, ips, JSON) are not returned in the list.
 type SubscriptionOverview struct {
 	ID             uint
 	TelegramID     int64
@@ -43,7 +43,8 @@ type SubscriptionOverview struct {
 	UpdatedAt      time.Time
 }
 
-// SubscriptionNodeView — одна строка таблицы узлов в детали подписки.
+// SubscriptionNodeView — one row of the node table in the subscription
+// detail.
 type SubscriptionNodeView struct {
 	NodeID    uint
 	NodeName  string
@@ -51,9 +52,10 @@ type SubscriptionNodeView struct {
 	LastError *string
 }
 
-// subscriptionOverviewSelect — проекция одного SELECT для всех read-методов
-// экрана. Счётчики узлов считаются подзапросом по subscription_nodes с group
-// by subscription_id: один JOIN вместо построчных запросов (N+1 запрещён).
+// subscriptionOverviewSelect — the projection of one SELECT for all read
+// methods of the screen. Node counters are computed by a subquery over
+// subscription_nodes with group by subscription_id: one JOIN instead of
+// row-by-row queries (N+1 is forbidden).
 const subscriptionOverviewSelect = `subscriptions.id, subscriptions.telegram_id, subscriptions.username,
 	subscriptions.subscription_id, subscriptions.status, subscriptions.plan_id,
 	subscriptions.expires_at, subscriptions.last_request,
@@ -62,19 +64,19 @@ const subscriptionOverviewSelect = `subscriptions.id, subscriptions.telegram_id,
 	COALESCE(node_stats.nodes_active, 0) AS nodes_active,
 	COALESCE(node_stats.nodes_total, 0) AS nodes_total`
 
-// subscriptionNodeStats — подзапрос счётчиков узлов. JOIN по числовому id:
-// subscription_nodes.subscription_id ссылается на subscriptions.id, а не на
-// строковый публичный идентификатор (миграция 018).
+// subscriptionNodeStats — a subquery of node counters. The JOIN is by the
+// numeric id: subscription_nodes.subscription_id references
+// subscriptions.id, not the string public identifier (migration 018).
 const subscriptionNodeStats = `(SELECT subscription_id,
 		SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS nodes_active,
 		COUNT(*) AS nodes_total
 	FROM subscription_nodes
 	GROUP BY subscription_id) AS node_stats`
 
-// buildSubscriptionAdminQuery возвращает свежую цепочку с общим WHERE и
-// JOINs. Используется и для COUNT, и для SELECT: WHERE описан один раз,
-// фильтры total и items не могут разъехаться. Сортировка и пагинация
-// применяются вызывающей стороной (COUNT их не принимает).
+// buildSubscriptionAdminQuery returns a fresh chain with the shared WHERE
+// and JOINs. It is used for both COUNT and SELECT: WHERE is described once,
+// so the filters of total and items cannot diverge. Sorting and pagination
+// are applied by the caller (COUNT does not accept them).
 func buildSubscriptionAdminQuery(s *Service, ctx context.Context, f SubscriptionFilter) *gorm.DB {
 	q := s.db.WithContext(ctx).Model(&Subscription{}).
 		Joins("LEFT JOIN plans ON plans.id = subscriptions.plan_id").
@@ -92,9 +94,9 @@ func buildSubscriptionAdminQuery(s *Service, ctx context.Context, f Subscription
 		if tgid, ok := numericSubscriptionQuery(f.Query); ok {
 			q = q.Where("subscriptions.telegram_id = ?", tgid)
 		} else {
-			// Строковый запрос: точное совпадение по публичному
-			// subscription_id или частичное по username — в одном WHERE,
-			// чтобы поиск «на глаз» находил обе сущности.
+			// String query: an exact match on the public
+			// subscription_id or a partial match on username — in a single
+			// WHERE, so an eyeball search finds both entities.
 			q = q.Where("(subscriptions.subscription_id = ? OR subscriptions.username LIKE ? ESCAPE '\\')", f.Query, "%"+escapeLikePattern(f.Query)+"%")
 		}
 	}
@@ -107,9 +109,9 @@ func buildSubscriptionAdminQuery(s *Service, ctx context.Context, f Subscription
 	return q
 }
 
-// numericSubscriptionQuery распознаёт поиск по цифрам со знаком (trial
-// подписки имеют отрицательный telegram_id). Переполнение int64 трактуется
-// как поиск по username, а не как ошибка.
+// numericSubscriptionQuery recognizes a signed-digit search (trial
+// subscriptions have negative telegram_ids). An int64 overflow is treated
+// as a username search, not an error.
 func numericSubscriptionQuery(q string) (int64, bool) {
 	digits := strings.TrimPrefix(q, "-")
 	if digits == "" {
@@ -127,11 +129,11 @@ func numericSubscriptionQuery(q string) (int64, bool) {
 	return tgid, true
 }
 
-// ListSubscriptionOverviews возвращает страницу подписок с denormalized
-// полями и общее число строк по тем же фильтрам. Ровно два SQL (count +
-// select), N+1 нет. Цепочка строится дважды намеренно: GORM наследует
-// накопленные clauses при повторном терминальном вызове, а независимые
-// цепочки детерминированы.
+// ListSubscriptionOverviews returns a page of subscriptions with
+// denormalized fields and the total row count for the same filters. Exactly
+// two SQL queries (count + select), no N+1. The chain is built twice
+// deliberately: GORM inherits accumulated clauses on a repeated terminal
+// call, while independent chains are deterministic.
 func (s *Service) ListSubscriptionOverviews(ctx context.Context, f SubscriptionFilter) (items []SubscriptionOverview, total int64, err error) {
 	err = buildSubscriptionAdminQuery(s, ctx, f).Count(&total).Error
 	if err != nil {
@@ -160,9 +162,10 @@ func (s *Service) ListSubscriptionOverviews(ctx context.Context, f SubscriptionF
 	return items, total, nil
 }
 
-// GetSubscriptionDetail возвращает подписку для экрана детали вместе со
-// списком её узлов (с именами из nodes). Если подписки нет —
-// ErrSubscriptionNotFound; список узлов пустой, но не nil.
+// GetSubscriptionDetail returns a subscription for the detail screen
+// together with the list of its nodes (with names from nodes). If there is
+// no subscription — ErrSubscriptionNotFound; the node list is empty, but
+// not nil.
 func (s *Service) GetSubscriptionDetail(ctx context.Context, id uint) (*SubscriptionOverview, []SubscriptionNodeView, error) {
 	var row SubscriptionOverview
 
@@ -185,8 +188,8 @@ func (s *Service) GetSubscriptionDetail(ctx context.Context, id uint) (*Subscrip
 	return &row, nodes, nil
 }
 
-// listSubscriptionNodeViews загружает привязки узлов одним запросом: имена
-// приходят LEFT JOIN'ом (привязка может ссылаться на удалённый узел).
+// listSubscriptionNodeViews loads node bindings with one query: names come
+// via LEFT JOIN (a binding may reference a deleted node).
 func (s *Service) listSubscriptionNodeViews(ctx context.Context, subscriptionID uint) ([]SubscriptionNodeView, error) {
 	var nodes []SubscriptionNodeView
 

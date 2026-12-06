@@ -188,12 +188,13 @@ h1 {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
-  /* Лёгкий подъём карточки: тень едва заметна в светлой теме и не мешает тёмной. */
+  /* Slight card lift: the shadow is barely visible in the light theme
+     and does not disturb the dark one. */
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
 }
 
-/* Плавные переходы на интерактивных элементах: без движения для тех,
-   кто просит reduced motion (системная настройка уважается ниже). */
+/* Smooth transitions on interactive elements: no motion for users who
+   ask for reduced motion (the system setting is respected below). */
 .btn,
 .nav-item,
 .pager button {
@@ -284,8 +285,9 @@ tbody tr:hover td {
   text-align: right;
 }
 
-/* Пагинация списков: счётчик диапазона и кнопки — справа, под таблицей,
-   с разделителем. Общий класс, чтобы экраны не расходились по вёрстке. */
+/* List pagination: the range counter and buttons are on the right, below
+   the table, with a divider. A shared class so screens do not drift apart
+   in layout. */
 .pager {
   display: flex;
   gap: 10px;
@@ -516,7 +518,7 @@ input[type='radio'] {
   font-size: 18px;
 }
 
-/* Живой трафик на карточке подписки (SubscriptionDetail.svelte). */
+/* Live traffic on the subscription card (SubscriptionDetail.svelte). */
 .traffic-bar {
   height: 8px;
   border-radius: 4px;
@@ -540,10 +542,10 @@ input[type='radio'] {
   gap: 8px;
 }
 
-/* ── Адаптивная раскладка ────────────────────────────────────────────────
-   До 768 px сайдбар становится горизонтальной полосой навигации, а таблицы
-   прокручиваются внутри панели: иначе на 390 px контент сжимался до ~90 px,
-   а широкие таблицы просто обрезались `overflow: hidden` у .panel. */
+/* ── Adaptive layout ──────────────────────────────────────────────────
+   Below 768 px the sidebar becomes a horizontal navigation bar and tables
+   scroll inside the panel: otherwise at 390 px the content shrinks to ~90 px
+   while wide tables are simply cut off by .panel's `overflow: hidden`. */
 @media (max-width: 768px) {
   .layout {
     grid-template-columns: 1fr;
@@ -607,7 +609,7 @@ input[type='radio'] {
     max-width: none;
   }
 
-  /* Таблица не обрезается: панель получает горизонтальную прокрутку. */
+  /* The table is not cut off: the panel gets horizontal scrolling. */
   .panel {
     overflow-x: auto;
   }

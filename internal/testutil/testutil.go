@@ -224,8 +224,8 @@ func NewXUIClient() *XUIClient {
 // BotAPI is a mock implementation of the Telegram Bot API for testing.
 type BotAPI struct {
 	mu sync.RWMutex
-	// hookMu сериализует вызовы MakeRequestFunc, не удерживая mu: hook может
-	// безопасно вызывать другие методы этого же BotAPI (например, *Safe).
+	// hookMu serializes MakeRequestFunc calls without holding mu: the hook
+	// can safely call other methods of the same BotAPI (e.g. *Safe variants).
 	hookMu          sync.Mutex
 	sendCalled      bool
 	requestCalled   bool
@@ -1263,7 +1263,7 @@ func (m *ServiceStoreFake) InsertAuditLog(ctx context.Context, e *database.Audit
 		return nil
 	}
 
-	// #nosec G115 -- в тестовом фейке ID всегда положительный
+	// #nosec G115 -- in the test fake, IDs are always positive
 	stored := *e
 	stored.ID = uint(len(m.AuditLogs) + 1)
 	m.AuditLogs = append(m.AuditLogs, stored)
@@ -1442,8 +1442,8 @@ func (m *ServiceStoreFake) MarkSubscriptionRevokedCAS(ctx context.Context, id ui
 	}
 
 	if !ok {
-		// Тесты часто обходятся одним GetByIDFunc: строку они считают
-		// существующей, а CAS на реальной БД её бы нашёл.
+		// Tests often settle for a single GetByIDFunc: they treat the row as
+		// existing, while a CAS against a real DB would find it.
 		return true, nil
 	}
 
@@ -1457,9 +1457,9 @@ func (m *ServiceStoreFake) MarkSubscriptionRevokedCAS(ctx context.Context, id ui
 	return true, nil
 }
 
-// UpdateSubscriptionAdminPlan эмулирует row-lock-запись AdminSetPlan: поля
-// параметров применяются к строке (из GetByID-функции, когда тест подменяет
-// чтение), money-поля не трогаются без ClearPaidState.
+// UpdateSubscriptionAdminPlan emulates the row-locked write of AdminSetPlan: the
+// parameter fields are applied to the row (from the GetByID function when a test
+// overrides reads), money fields are untouched unless ClearPaidState is set.
 func (m *ServiceStoreFake) UpdateSubscriptionAdminPlan(ctx context.Context, p database.UpdateSubscriptionAdminPlanParams) (*database.Subscription, error) {
 	if m.UpdateSubscriptionAdminPlanFunc != nil {
 		return m.UpdateSubscriptionAdminPlanFunc(ctx, p)
@@ -1479,8 +1479,8 @@ func (m *ServiceStoreFake) UpdateSubscriptionAdminPlan(ctx context.Context, p da
 		}
 	}
 	if !ok {
-		// Тесты часто обходятся одним GetByIDFunc: строку они считают
-		// существующей, а lock-чтение реальной БД её бы нашло.
+		// Tests often settle for a single GetByIDFunc: they treat the row as
+		// existing, while a lock read against a real DB would find it.
 		loaded, loadErr := m.GetByID(ctx, p.SubscriptionID)
 		if loadErr != nil || loaded == nil {
 			return nil, gorm.ErrRecordNotFound
@@ -1977,8 +1977,8 @@ var (
 	_ interfaces.OrderStore        = (*BotStoreFake)(nil)
 )
 
-// GetStalePendingOrdersAfterID реализует interfaces.OrderStore для узкого
-// фейка бота: реконсиляция заказов в его сценариях не участвует.
+// GetStalePendingOrdersAfterID implements interfaces.OrderStore for a narrow
+// bot fake: order reconciliation does not participate in its scenarios.
 func (m *BotStoreFake) GetStalePendingOrdersAfterID(
 	context.Context, time.Time, uint, int,
 ) ([]database.Order, error) {
@@ -1986,8 +1986,8 @@ func (m *BotStoreFake) GetStalePendingOrdersAfterID(
 }
 
 func (m *BotStoreFake) ExpirePendingOrder(ctx context.Context, orderID uint) (bool, error) {
-	// Хук объявлен во встроенной ServiceStoreFake; без него метод возвращал
-	// всегда false и тесты не могли зафиксировать expire-исход.
+	// The hook is declared in the embedded ServiceStoreFake; without it the
+	// method always returned false and tests could not pin the expire outcome.
 	if m.ExpirePendingOrderFunc != nil {
 		return m.ExpirePendingOrderFunc(ctx, orderID)
 	}
@@ -1995,8 +1995,8 @@ func (m *BotStoreFake) ExpirePendingOrder(ctx context.Context, orderID uint) (bo
 	return false, nil
 }
 
-// GetAuditLogByEntity реализует чтение аудита для BotStore. По умолчанию
-// фиксирует невыставленный Func, чтобы resume-путь воркера не падал молча.
+// GetAuditLogByEntity implements audit reads for BotStore. By default it
+// records that the Func is unset so the worker's resume path does not fail silently.
 func (m *BotStoreFake) GetAuditLogByEntity(ctx context.Context, entityType database.EntityType, entityID string, limit int) ([]database.AuditLog, error) {
 	if m.GetAuditLogByEntityFunc != nil {
 		return m.GetAuditLogByEntityFunc(ctx, entityType, entityID, limit)

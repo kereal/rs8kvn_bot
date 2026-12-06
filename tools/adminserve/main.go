@@ -55,8 +55,9 @@ func main() {
 	}
 
 	if *empty {
-		// «Пустая база» обязана быть пустой: под лежалый /tmp-файл из прошлого
-		// прогона схему не пересоздать, а сид упрётся в занятые id.
+		// "Empty database" must actually be empty: a stale /tmp file from a
+		// previous run cannot have its schema recreated, and seeding would
+		// collide with occupied ids.
 		removeErr := os.Remove(*dstPath)
 		if removeErr != nil && !os.IsNotExist(removeErr) {
 			logger.Warn("remove stale database failed", zap.String("path", *dstPath), zap.Error(removeErr))
@@ -92,7 +93,7 @@ func main() {
 
 	server := admin.NewServer(*addr, *token, store)
 	server.SetSubscriptionServices(store, subService, syncService)
-	// Живой трафик карточки подписки — тот же SubscriptionService.
+	// Live traffic of the subscription card — the same SubscriptionService.
 	server.SetTrafficSource(subService)
 	server.SetNodeLiveSource(subService)
 	server.SetBroadcastDeactivator(subService)

@@ -1,14 +1,14 @@
 package admin
 
-// Контрактные тесты API панели: каждый хендлер должен отдавать ровно тот набор
-// JSON-ключей, который читает соответствующая view. Панель отвечает success=true
-// даже на мусор, поэтому тихое переименование поля или незаполненный снапшот
-// всплывают только в браузере; здесь любое изменение ключа требует осознанной
-// правки ожиданий в этом файле. Ожидания выписаны из json-тегов DTO в admin/*.go
-// вручную и никогда не выводятся из рантайма.
+// Contract tests of the panel API: every handler must return exactly the set
+// of JSON keys read by the corresponding view. The panel replies success=true
+// even to garbage, so a silent field rename or an unfilled snapshot surfaces
+// only in the browser; here any key change requires a deliberate update of
+// the expectations in this file. Expectations are written by hand from the
+// json tags of the DTOs in admin/*.go and are never derived from the runtime.
 //
-// Источник багов, которые этот файл ловит: snapshot_taken не заполнялся (всегда
-// false), а форма плана отправляла число там, где view зовёт .trim().
+// Source of the bugs this file catches: snapshot_taken was never filled (always
+// false), and the plan form sent a number where the view calls .trim().
 
 import (
 	"context"
@@ -28,12 +28,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// contractFixtureID — явный id для всех фикстур одного теста. ID в разных
-// таблицах независимы, а сидированные миграцией планы занимают id 1 и 2.
+// contractFixtureID is an explicit id for all fixtures of one test. Ids in
+// different tables are independent, and the seeded plans occupy ids 1 and 2.
 const contractFixtureID = 301
 
-// contractRow декодирует тело ответа. Для списков берёт первый элемент items,
-// для деталей — сам объект: набор ключей одной строки и есть контракт view.
+// contractRow decodes the response body. For lists it takes the first items
+// element, for details — the object itself: the key set of one row is the
+// contract of the view.
 func contractRow(t *testing.T, body []byte) map[string]any {
 	t.Helper()
 
@@ -51,7 +52,7 @@ func contractRow(t *testing.T, body []byte) map[string]any {
 	return payload
 }
 
-// contractKeys возвращает отсортированный набор ключей одной строки.
+// contractKeys returns the sorted key set of one row.
 func contractKeys(row map[string]any) []string {
 	keys := make([]string, 0, len(row))
 	for k := range row {
@@ -62,9 +63,9 @@ func contractKeys(row map[string]any) []string {
 	return keys
 }
 
-// contractSeedFixtures сажает по одной строке каждой сущности через SQL:
-// план -> нода -> продукт -> инвайт -> подписка -> заказ -> рассылка -> аудит.
-// Тестовый DSN включает проверку внешних ключей, поэтому порядок важен.
+// contractSeedFixtures seeds one row of every entity via SQL: plan -> node ->
+// product -> invite -> subscription -> order -> broadcast -> audit. The test
+// DSN enables foreign key checks, so the order matters.
 func contractSeedFixtures(t *testing.T, db *database.Service) {
 	t.Helper()
 
@@ -98,8 +99,9 @@ func contractSeedFixtures(t *testing.T, db *database.Service) {
 		VALUES (?, 'subscription', ?, 'subscription_created', 'admin', '{}', '{}', ?)`, id, id, now)
 }
 
-// contractSyncStub — минимальный дублёр сервисов подписок: панель реальной
-// службы не касается, sync отвечает ровно так, как запрограммирован тест.
+// contractSyncStub is a minimal stand-in for the subscription services: the
+// panel does not touch the real service, sync answers exactly as programmed
+// by the test.
 type contractSyncStub struct {
 	syncErr error
 }
@@ -130,9 +132,10 @@ func TestAPI_Contract_KeySets(t *testing.T) {
 	srv, db := newTestServer(t)
 	contractSeedFixtures(t, db)
 
-	// Сервисы подписок нужны для detail и sync: без SetSubscriptionServices
-	// мутирующие эндпоинты отвечают 503, а detail не соберётся вовсе.
-	// Для чтения передаётся реальная база — detail собирается из настоящих строк.
+	// Subscription services are needed for detail and sync: without
+	// SetSubscriptionServices the mutating endpoints answer 503, and detail
+	// cannot be assembled at all. A real database is passed for reads — detail
+	// is built from actual rows.
 	stub := &contractSyncStub{}
 	srv.SetSubscriptionServices(db, stub, stub)
 
@@ -230,8 +233,8 @@ func TestAPI_Contract_KeySets(t *testing.T) {
 				"sent_count", "started_at", "status", "unreachable_count",
 			},
 		},
-		// admin/src/views/BroadcastDetail.svelte — snapshot_taken обязан
-		// присутствовать даже когда он false: его отсутствие ломает бейдж.
+		// admin/src/views/BroadcastDetail.svelte — snapshot_taken must be
+		// present even when it is false: its absence breaks the badge.
 		{
 			name:   "broadcasts detail",
 			method: http.MethodGet,
@@ -255,7 +258,7 @@ func TestAPI_Contract_KeySets(t *testing.T) {
 				"entity_type", "event", "id",
 			},
 		},
-		// admin/src/views/Broadcasts.svelte — предпросмотр перед отправкой.
+		// admin/src/views/Broadcasts.svelte — preview before sending.
 		{
 			name:   "broadcasts preview",
 			method: http.MethodPost,
@@ -265,7 +268,7 @@ func TestAPI_Contract_KeySets(t *testing.T) {
 				"audience_count", "filters_text", "message_runs", "planned_at",
 			},
 		},
-		// admin/src/views/AuditLog.svelte (раскрытие строки)
+		// admin/src/views/AuditLog.svelte (row expansion)
 		{
 			name:   "audit detail",
 			method: http.MethodGet,
@@ -289,8 +292,8 @@ func TestAPI_Contract_KeySets(t *testing.T) {
 				"traffic_reminders_sent", "updated_at", "username",
 			},
 		},
-		// admin/src/views/Overview.svelte — верхний уровень; вложенные блоки
-		// проверяются отдельным сабтестом ниже.
+		// admin/src/views/Overview.svelte — top level; nested blocks are
+		// checked by a separate subtest below.
 		{
 			name:   "overview",
 			method: http.MethodGet,
@@ -307,7 +310,7 @@ func TestAPI_Contract_KeySets(t *testing.T) {
 			path:     "/admin/api/revenue?days=7",
 			expected: []string{"currencies", "currency", "days", "totals"},
 		},
-		// admin/src/views/Overview.svelte, Products.svelte — платёжный режим.
+		// admin/src/views/Overview.svelte, Products.svelte — payment mode.
 		{
 			name:     "payment config",
 			method:   http.MethodGet,
@@ -327,7 +330,7 @@ func TestAPI_Contract_KeySets(t *testing.T) {
 		})
 	}
 
-	// admin/src/views/Broadcasts.svelte — ключи каждого фрагмента сообщения.
+	// admin/src/views/Broadcasts.svelte — keys of every message fragment.
 	t.Run("broadcast preview runs", func(t *testing.T) {
 		t.Parallel()
 
@@ -349,7 +352,7 @@ func TestAPI_Contract_KeySets(t *testing.T) {
 		)
 	})
 
-	// admin/src/views/Overview.svelte — ключи каждого вложенного блока.
+	// admin/src/views/Overview.svelte — keys of every nested block.
 	t.Run("overview blocks", func(t *testing.T) {
 		t.Parallel()
 
@@ -383,8 +386,8 @@ func TestAPI_Contract_KeySets(t *testing.T) {
 		}
 	})
 
-	// admin/src/views/Overview.svelte — карточка выручки: вложенные блоки
-	// days[i] и totals.
+	// admin/src/views/Overview.svelte — revenue card: nested blocks
+	// days[i] and totals.
 	t.Run("revenue blocks", func(t *testing.T) {
 		t.Parallel()
 
@@ -404,9 +407,9 @@ func TestAPI_Contract_KeySets(t *testing.T) {
 		)
 	})
 
-	// admin/src/views/SubscriptionDetail.svelte — POST sync. warning не входит
-	// в постоянный набор: ключ появляется только при частичном сбое (omitempty),
-	// поэтому обе ветви проверяются раздельно.
+	// admin/src/views/SubscriptionDetail.svelte — POST sync. warning is not part
+	// of the permanent set: the key appears only on a partial failure (omitempty),
+	// so both branches are checked separately.
 	t.Run("sync warning absent on success", func(t *testing.T) {
 		t.Parallel()
 
@@ -440,9 +443,9 @@ func TestAPI_Contract_KeySets(t *testing.T) {
 // the UI. Registration is proven by the mux behaviour: an unregistered path
 // falls through to Go's plain-text "404 page not found", while any registered
 // route answers with a JSON body (200, 400/404 from the handler, whatever).
-// adminAPIRoutes — метод + путь-представитель для каждого маршрута
-// /admin/api/* (динамические сегменты — конкретным id). Один список питает
-// проверки регистрации и токена: новый маршрут не может появиться без обеих.
+// adminAPIRoutes is a method + representative path for every /admin/api/*
+// route (dynamic segments — a concrete id). One list feeds both the
+// registration and the token checks: a new route cannot appear without both.
 var adminAPIRoutes = []string{
 	"GET /admin/api/session",
 	"GET /admin/api/overview",
@@ -508,28 +511,29 @@ func TestAPI_RouteRegistry(t *testing.T) {
 
 			method, path, _ := strings.Cut(route, " ")
 			rec := do(t, srv, method, path, testToken, "{}")
-			// JSON, а не HTML: незарегистрированный /admin/api/* попадает в
-			// SPA-фолбэк "/admin/" и отдаёт 200 с index.html — тело «не 404»
-			// ещё не доказывало регистрацию маршрута.
+			// JSON, not HTML: an unregistered /admin/api/* falls into the SPA
+			// fallback "/admin/" and returns 200 with index.html — a body that is
+			// "not 404" did not yet prove route registration.
 			assert.Contains(t, rec.Header().Get("Content-Type"), "application/json",
 				"route %q is not registered in Handler() (SPA fallback served)", route)
 		})
 	}
 
-	// SPA-фолбэк живёт на "/admin/": корень отдаёт разметку, не 404 и не 401.
+	// The SPA fallback lives on "/admin/": the root returns markup, not 404 and
+	// not 401.
 	rec := do(t, srv, http.MethodGet, "/admin/", testToken, "")
 	assert.NotEqual(t, "404 page not found\n", rec.Body.String())
 }
 
-// W10: каждый маршрут реестра обязан требовать bearer-токен. Отдельная
-// параметризация, чтобы новый экран не мог появиться без 401-проверки.
+// W8: every route in the registry must require a bearer token. A separate
+// parameterization, so that a new screen cannot appear without a 401 check.
 func TestAPI_RouteRegistryRequiresToken(t *testing.T) {
 	t.Parallel()
 
 	srv, _ := newTestServer(t)
-	// Проверяем guard маршрута, а не бюджет rate-limiter'а. Бюджет снимается
-	// один раз ДО параллельных подтестов: общий Server только читается, а сам
-	// failedAuthLimiter потокобезопасен.
+	// We check the route guard, not the rate-limiter budget. The budget is
+	// consumed once BEFORE the parallel subtests: the shared Server is only
+	// read, and failedAuthLimiter itself is thread-safe.
 	unlimitedAuthBudget(srv)
 
 	for _, route := range adminAPIRoutes {
@@ -543,7 +547,7 @@ func TestAPI_RouteRegistryRequiresToken(t *testing.T) {
 	}
 }
 
-// W8: ответы API не кешируются (ADR-0002 P6).
+// W8: API responses are not cached (ADR-0002 P6).
 func TestAPI_ResponsesAreNotCached(t *testing.T) {
 	t.Parallel()
 

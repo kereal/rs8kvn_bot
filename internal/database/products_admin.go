@@ -293,9 +293,9 @@ func validateProductFields(p *Product) error {
 	return nil
 }
 
-// SupportedCurrencies — единый реестр валют каталога. Провайдер принимает
-// только фиат (RUB/USD/EUR), Telegram Stars — только XTR; свободный трёхбуквенный
-// код ломал форматтер панели (Intl.NumberFormat бросает RangeError).
+// SupportedCurrencies — the single registry of catalog currencies. The provider
+// accepts only fiat (RUB/USD/EUR), Telegram Stars — only XTR; a free-form
+// three-letter code broke the panel formatter (Intl.NumberFormat throws RangeError).
 var SupportedCurrencies = []string{"RUB", "USD", "EUR", "XTR"}
 
 func isValidCurrency(code string) bool {

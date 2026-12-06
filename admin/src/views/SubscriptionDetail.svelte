@@ -12,8 +12,8 @@
     revoked: { label: 'Отозвана', cls: 'badge-cancel' }
   }
 
-  // Статусы привязок к узлам: active — единственный устоявшийся (очередь
-  // пуста), остальные pending_* означают, что сверка ещё не дошла до панели.
+  // Node binding statuses: active is the only settled one (queue empty), the
+  // remaining pending_* mean the reconciliation has not reached the panel yet.
   const NODE_STATUS = {
     active: { label: 'Активна', cls: 'badge-ok' },
     pending_add: { label: 'Добавляется', cls: 'badge-warn' },
@@ -27,11 +27,11 @@
   let loading = $state(true)
   let error = $state('')
   let notice = $state('')
-  // Плашка сообщения бывает двух цветов: успех и «прошло не везде».
+  // The message banner comes in two colors: success and "did not go everywhere".
   let noticeClass = $state('notice-ok')
   let opError = $state('')
 
-  // Панель действий.
+  // Action panel.
   /** @type {import('../lib/types.js').Plan[]} */
   let plans = $state([])
   let planOpen = $state(false)
@@ -40,7 +40,7 @@
   let planError = $state('')
   let planBusy = $state(false)
 
-  // Отзыв и удаление защищены вводом хвоста subscription_id.
+  // Revoke and delete are protected by entering the tail of subscription_id.
   let confirmOpen = $state(false)
   let confirmMode = $state('') // revoke | delete
   let confirmTail = $state('')
@@ -50,14 +50,14 @@
   let resetBusy = $state(false)
   let syncBusy = $state(false)
 
-  // Живой трафик карточки: отдельный ленивый запрос, основной load() не
-  // блокирует. Ошибка — тихое «—»: карточка не должна ломаться из-за
-  // недоступности узлов.
+  // Live traffic of the card: a separate lazy request, the main load() is not
+  // blocked. An error is a silent "—": the card must not break because nodes are
+  // unavailable.
   /** @type {import('../lib/types.js').TrafficResponse|null} */
   let traffic = $state(null)
   let trafficFailed = $state(false)
 
-  // Класс цвета полосы: <80 % ok, 80–99 % warn, ≥100 % danger.
+  // Bar color class: <80 % ok, 80–99 % warn, ≥100 % danger.
   function trafficClass() {
     const pct = traffic?.percentage ?? 0
     if (pct >= 100) return 'bar-danger'
@@ -65,7 +65,7 @@
     return 'bar-ok'
   }
 
-  // Цветной бейдж процента: тот же порог, что у полосы.
+  // Colored percentage badge: the same threshold as the bar.
   function pctClass() {
     const pct = traffic?.percentage ?? 0
     if (pct >= 100) return 'badge-cancel'
@@ -78,12 +78,12 @@
     try {
       traffic = await api.get(`/admin/api/subscriptions/${id}/traffic`)
     } catch {
-      // Тихая деградация: показываем «—», карточка остаётся рабочей.
+      // Silent degradation: show "—", the card stays usable.
       trafficFailed = true
     }
   }
 
-  // jsonCount считает элементы сохранённого JSON-массива (devices/ips).
+  // jsonCount counts elements of the stored JSON array (devices/ips).
   function jsonCount(raw) {
     if (!raw) return 0
     try {
@@ -106,8 +106,8 @@
     }
   }
 
-  // Аудит этой подписки: журнал открывается отфильтрованным по
-  // entity_type/entity_id (см. AuditLog onMount). Только история, без операций.
+  // Audit of this subscription: the log opens filtered by entity_type/entity_id
+  // (see AuditLog onMount). History only, no operations.
   function openAudit() {
     sessionStorage.setItem(
       'admin_search',
@@ -143,13 +143,13 @@
     return NODE_STATUS[node.status] || { label: node.status, cls: 'badge-muted' }
   }
 
-  // В очереди всё, что ещё не устоялось: панель не подтвердила привязку.
+  // Everything in the queue has not settled yet: the panel has not confirmed the binding.
   function queuedNodes() {
     return (row.nodes || []).filter((node) => node.status !== 'active').length
   }
 
-  // Битовые маски напоминаний: установленный бит = «отправлено». Семантика
-  // битов зафиксирована в internal/database/models.go и не меняется здесь.
+  // Reminder bitmasks: a set bit means "sent". The bit semantics are pinned in
+  // internal/database/models.go and do not change here.
   const EXPIRY_REMINDERS = [
     { bit: 1 << 0, label: 'за 3 дня', offsetMs: 3 * 864e5 },
     { bit: 1 << 1, label: 'за 1 день', offsetMs: 1 * 864e5 },
@@ -173,16 +173,16 @@
     return maskChips(row.traffic_reminders_sent, TRAFFIC_REMINDERS)
   }
 
-  // Группа «о трафике» бессмысленна на бессрочных планах: воркер не считает
-  // трафик при лимите 0. Планы грузятся асинхронно, поэтому до загрузки
-  // считаем группу значимой — деградация безопасна.
+  // The "about traffic" group is meaningless on unlimited plans: the worker does not
+  // count traffic with a limit of 0. Plans load asynchronously, so until they load
+  // we treat the group as meaningful — the degradation is safe.
   function planHasTrafficLimit() {
     const plan = plans.find((p) => p.id === row.plan_id)
     return !plan || (plan.traffic_limit ?? 0) > 0
   }
 
-  // Что предстоит: ближайшее неотправленное напоминание об истечении, чей
-  // момент (истечение − порог) ещё в будущем. Для активной подписки с датой.
+  // What is coming: the nearest unsent expiry reminder whose moment
+  // (expiry − threshold) is still in the future. For an active subscription with a date.
   function nextExpiryReminder() {
     if (row.status !== 'active' || !row.expires_at) return null
     const expires = new Date(row.expires_at).getTime()
@@ -196,9 +196,9 @@
     return best
   }
 
-  // Принудительная сверка: тот же реконсайлер, что гоняет фоновый воркер,
-  // только по одному запросу оператора. 200 с warning означает, что часть
-  // панелей не ответила и привязки остались в очереди.
+  // Forced reconciliation: the same reconciler the background worker runs, only
+  // per an operator's request. 200 with a warning means part of the panels did not
+  // answer and the bindings stayed in the queue.
   async function resync() {
     syncBusy = true
     opError = ''
@@ -229,10 +229,10 @@
     planBusy = true
     planError = ''
     try {
-      // Пусто = 0: сервис сохранит текущий срок (или выдаст 30 дней
-      // подписке без срока).
-      // bind:value на input[type=number] отдаёт число (или undefined при
-      // пустом поле), поэтому приводим типы до сравнения.
+      // Empty = 0: the service will keep the current term (or issue 30 days
+      // to a subscription without a term).
+      // bind:value on input[type=number] yields a number (or undefined on an
+      // empty field), so we normalize the types before comparing.
       const rawDays = planDays === undefined || planDays === null ? '' : String(planDays).trim()
       const days = rawDays === '' ? 0 : Number(rawDays)
       await api.post(`/admin/api/subscriptions/${id}/plan`, { plan_id: Number(planChoice), days })
@@ -246,9 +246,9 @@
     }
   }
 
-  // Сброс трафика — тоже операция «с последствиями»: спрашиваем через тот же
-  // диалог, что и отзыв, а не через window.confirm (его нельзя стилизовать и
-  // он блокирует автотесты).
+  // A traffic reset is also an operation with consequences: ask via the same
+  // dialog as revoke, not via window.confirm (it cannot be styled and it
+  // blocks automated tests).
   function askResetTraffic() {
     confirmMode = 'reset'
     confirmTail = ''
@@ -267,8 +267,8 @@
       noticeClass = payload.warning ? 'notice-warn' : 'notice-ok'
       await load()
     } catch (err) {
-      // in_use здесь означает не «на запись ссылаются», а «ни один узел не
-      // ответил» (details.nodes=0): общий текст только путал бы.
+      // in_use here means not "a record references it" but "no node answered"
+      // (details.nodes=0): the generic text would only confuse.
       opError =
         err?.code === 'in_use' && err?.details?.nodes === 0
           ? 'Сброс не выполнен: ни один узел не ответил'
@@ -285,7 +285,7 @@
     confirmOpen = true
   }
 
-  // Хвост subscription_id должен совпасть: защита от случайного клика.
+  // The subscription_id tail must match: protection against an accidental click.
   function tailMatches() {
     const expected = (row.subscription_id || '').slice(-4)
     return expected.length >= 4 && confirmTail.trim() === expected
@@ -319,8 +319,8 @@
       confirmOpen = false
       await load()
     } catch (err) {
-      // Отзыв уже случился, но профили на узлах ещё снимаются: строка
-      // остаётся, доступ закрыт, удаление повторится после фоновой уборки.
+        // The revoke already happened, but the profiles on the nodes are still being
+        // removed: the row stays, access is closed, deletion is retried after the background cleanup.
       confirmError =
         err?.details?.reason === 'deprovision_incomplete'
           ? 'Доступ закрыт, но снятие профилей с узлов ещё идёт — повторите удаление позже'
@@ -451,8 +451,8 @@
     </section>
   </div>
 
-  <!-- Напоминания — отдельная секция во всю ширину (как «Узлы»/«Действия»):
-       в маленькой карточке чипы терялись. -->
+  <!-- Reminders are a separate full-width section (like "Узлы"/"Действия"):
+       chips were lost in the small card. -->
   <section class="panel reminders-panel">
     <h2>Напоминания</h2>
     <div class="rem-group">
@@ -645,9 +645,9 @@
     margin-bottom: 14px;
   }
 
-  /* Секции без карточки: заголовок и содержимое отбиты отступом от края.
-     Таблица узлов остаётся во всю ширину панели — как на других экранах,
-     поэтому отступ получает заголовок, а не секция. */
+  /* Sections without a card: the heading and the content are indented from the edge.
+     The node table stays full panel width — like on other screens, so the heading,
+     not the section, gets the indent. */
   .nodes-panel > h2 {
     padding: 14px 14px 0;
   }
@@ -656,7 +656,7 @@
     padding: 14px 16px;
   }
 
-  /* Напоминания — секция во всю ширину с внутренними отступами, как «Действия». */
+  /* Reminders are a full-width section with inner paddings, like "Действия". */
   .reminders-panel {
     padding: 14px 16px;
   }

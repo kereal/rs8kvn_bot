@@ -24,16 +24,16 @@ const (
 	auditLogMaxLimit = 200
 )
 
-// AuditLogFilter — фильтры экрана «Журнал аудита». Zero value = без фильтра.
+// AuditLogFilter — filters for the "Audit log" screen. Zero value = no filter.
 type AuditLogFilter struct {
-	EntityType EntityType // "" = все
+	EntityType EntityType // "" = all
 	EntityID   string
 	Event      string
 	ActorType  ActorType
-	From       *time.Time // окно created_at, границы включительно
+	From       *time.Time // created_at window, bounds inclusive
 	To         *time.Time
 	Sort       string // created_at | id
-	Desc       bool   // по умолчанию true
+	Desc       bool   // true by default
 	Limit      int
 	Offset     int
 }

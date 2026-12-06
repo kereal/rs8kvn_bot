@@ -4,8 +4,8 @@
   import { formatDate, formatTime, humanError } from '../lib/format.js'
   import { createLatestGuard } from '../lib/latest.js'
 
-  // Типы появятся в types.js у интегратора (typedef TrialRequestsResponse);
-  // локальная форма — чтобы svelte-check не падал до объединения веток.
+  // Types will land in types.js on the integrator's side (typedef TrialRequestsResponse);
+  // the local form keeps svelte-check from failing until the branches merge.
   /**
    * @typedef {{ id: number, ip: string, created_at: string }} TrialRequestItem
    */
@@ -16,7 +16,7 @@
   let error = $state('')
   let updatedAt = $state(null)
 
-  // Агрегат грузится отдельно и молча: сбой статистики не гасит список.
+  // The aggregate loads separately and silently: a stats failure must not blank the list.
   let stats = $state(null)
   let statsError = $state(false)
 
@@ -58,7 +58,7 @@
       stats = next
     } catch {
       if (!isCurrent()) return
-      // Карточка покажет «—», остальное остаётся живым.
+      // The card will show "—", the rest stays alive.
       stats = null
       statsError = true
     }
@@ -193,7 +193,7 @@
     white-space: nowrap;
   }
 
-  /* KPI-карточки — та же сетка, что на экране «Состояние». */
+  /* KPI cards — the same grid as on the "Состояние" screen. */
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -205,8 +205,8 @@
     padding: 14px 16px;
   }
 
-  /* Список записей отбивается от KPI-блоков: без отступа KPI-строка и
-     таблица сливаются по вертикали (заметнее всего при пустых значениях). */
+  /* The record list is distanced from the KPI blocks: without the gap the KPI row
+     and the table merge vertically (most visible with empty values). */
   .list-panel {
     margin-top: 16px;
   }

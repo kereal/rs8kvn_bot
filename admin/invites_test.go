@@ -163,11 +163,11 @@ func TestAPI_InviteDeleteLifecycle(t *testing.T) {
 	require.Equal(t, http.StatusOK, removed.Code)
 	assert.Contains(t, removed.Body.String(), `"code":"removable1"`)
 
-	// Повторное удаление отсутствующей строки — 404 (ADR-0002 P13).
+	// Deleting a missing row again — 404 (ADR-0002 P13).
 	missing := do(t, srv, http.MethodDelete, "/admin/api/invites/removable1", testToken, "")
 	require.Equal(t, http.StatusNotFound, missing.Code)
 
-	// Использованный инвайт удалить нельзя: 409 in_use с числом подписок.
+	// A used invite cannot be deleted: 409 in_use with the subscription count.
 	require.Equal(t, http.StatusCreated, do(t, srv, http.MethodPost, "/admin/api/invites", testToken,
 		`{"code":"protected1","referrer_tg_id":702}`).Code)
 	createInviteHTTPSub(t, db, 702, "protected1")

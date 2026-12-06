@@ -8,9 +8,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// SyncQueueFilter — фильтры экрана «Очередь синхронизации». Zero value = все
-// несинхронизированные привязки. Валидация строковых полей — в хендлере
-// (белый список), здесь — только SQL.
+// SyncQueueFilter — filters for the "Sync queue" screen. Zero value = all
+// unsynchronized bindings. String field validation lives in the handler
+// (whitelist); here there is only SQL.
 type SyncQueueFilter struct {
 	Status string // "" | pending_add | pending_update | pending_remove
 	Sort   string // updated_at | retry_at | subscription_id
@@ -19,9 +19,9 @@ type SyncQueueFilter struct {
 	Offset int
 }
 
-// SyncQueueRow — одна строка очереди: конкретная пара подписка↔нода, которую
-// ещё не подтвердил фоновый воркер. Читается одним SELECT'ом с JOIN'ами, N+1
-// нет; last_error обрезается в хендлере.
+// SyncQueueRow — one row of the queue: a specific subscription↔node pair
+// that the background worker has not confirmed yet. It is read by a single
+// SELECT with JOINs, no N+1; last_error is truncated in the handler.
 type SyncQueueRow struct {
 	SubscriptionID       uint       `gorm:"column:subscription_id"`
 	TelegramID           int64      `gorm:"column:telegram_id"`
@@ -35,17 +35,17 @@ type SyncQueueRow struct {
 	UpdatedAt            time.Time  `gorm:"column:updated_at"`
 }
 
-// syncQueueStatuses — статусы, которые образуют очередь. active в неё не
-// входит: это уже применённая привязка.
+// syncQueueStatuses — the statuses that make up the queue. active is not
+// among them: that is an already applied binding.
 var syncQueueStatuses = []SyncStatus{
 	SyncStatusPendingAdd,
 	SyncStatusPendingUpdate,
 	SyncStatusPendingRemove,
 }
 
-// buildSyncQueueQuery возвращает свежую цепочку с общим WHERE и JOIN'ами.
-// Используется и для COUNT, и для SELECT: фильтры total и items не могут
-// разъехаться. Сортировка и пагинация применяются вызывающей стороной.
+// buildSyncQueueQuery returns a fresh chain with the shared WHERE and
+// JOINs. It is used for both COUNT and SELECT: the filters of total and
+// items cannot diverge. Sorting and pagination are applied by the caller.
 func buildSyncQueueQuery(s *Service, ctx context.Context, f SyncQueueFilter) *gorm.DB {
 	q := s.db.WithContext(ctx).Model(&SubscriptionNode{}).
 		Joins("JOIN subscriptions ON subscriptions.id = subscription_nodes.subscription_id").
@@ -60,9 +60,9 @@ func buildSyncQueueQuery(s *Service, ctx context.Context, f SyncQueueFilter) *go
 	return q
 }
 
-// ListSyncQueue возвращает страницу очереди и общее число строк по тем же
-// фильтрам. По умолчанию строки идут от самой старой записи: возраст — главный
-// сигнал застрявшей синхронизации.
+// ListSyncQueue returns a page of the queue and the total row count for
+// the same filters. By default rows come from the oldest record: age is the
+// main signal of a stuck synchronization.
 func (s *Service) ListSyncQueue(ctx context.Context, f SyncQueueFilter) (items []SyncQueueRow, total int64, err error) {
 	err = buildSyncQueueQuery(s, ctx, f).Count(&total).Error
 	if err != nil {

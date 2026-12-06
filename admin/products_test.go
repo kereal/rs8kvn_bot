@@ -112,9 +112,9 @@ func TestAPI_ProductsCreateRejectsZeroDuration(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), `"duration_days"`)
 }
 
-// W7: валюта — из единого реестра. Незнакомый код обязан получить 400
-// validation details.currency: раньше "ABC" доходил до БД и ломал
-// Intl.NumberFormat во фронтенде (RangeError на всём экране).
+// W7: the currency comes from the single registry. An unknown code must get
+// 400 validation details.currency: earlier "ABC" reached the DB and broke
+// Intl.NumberFormat in the frontend (RangeError on the whole screen).
 func TestAPI_ProductsRejectUnknownCurrency(t *testing.T) {
 	t.Parallel()
 

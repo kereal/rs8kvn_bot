@@ -9,8 +9,8 @@ import (
 	"github.com/kereal/rs8kvn_bot/internal/logger"
 )
 
-// TrialStore — узкий read-контракт экрана «Триал-запросы». Конкретный
-// *database.Service удовлетворяет ему; экран нигде не пишет.
+// TrialStore is the narrow read contract of the "Trial requests" screen. The
+// concrete *database.Service satisfies it; the screen never writes.
 type TrialStore interface {
 	ListTrialRequests(ctx context.Context, limit, offset int) ([]database.TrialRequest, int64, error)
 	GetTrialRequestStats(ctx context.Context) (database.TrialRequestStats, error)
@@ -21,31 +21,32 @@ const (
 	trialLimitMax     = 200
 )
 
-// trialItem — одна строка списка триал-запросов. Антифрод читает IP и время,
-// больше на экран ничего не нужно.
+// trialItem is one row of the trial request list. The antifraud reads the IP
+// and the time, the screen needs nothing more.
 type trialItem struct {
 	ID        uint      `json:"id"`
 	IP        string    `json:"ip"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// trialTopIP — одна строка топа IP за сутки.
+// trialTopIP is one row of the top IP list per day.
 type trialTopIP struct {
 	IP    string `json:"ip"`
 	Count int64  `json:"count"`
 }
 
-// trialStatsResponse — форма GET /admin/api/trials/stats.
+// trialStatsResponse is the shape of GET /admin/api/trials/stats.
 type trialStatsResponse struct {
 	Requests24h  int64        `json:"requests_24h"`
 	UniqueIPs24h int64        `json:"unique_ips_24h"`
 	TopIPs       []trialTopIP `json:"top_ips"`
 }
 
-// trialStore — узкий seam экрана триал-запросов. Все store-поля сервера держат
-// одно и то же конкретное *database.Service (NewServer), поэтому берём его из
-// поля экрана заказов через утверждение типа: отдельное поле в Server не
-// заводится — admin/server.go меняет только интегратор (образец — revenue.go).
+// trialStore is a narrow seam of the trial requests screen. All server store
+// fields hold the same concrete *database.Service (NewServer), so we take it
+// from the orders screen field via a type assertion: no separate field in
+// Server is introduced — only the integrator in admin/server.go changes (the
+// pattern is revenue.go).
 func (s *Server) trialStore() (TrialStore, bool) {
 	store, ok := s.orders.(TrialStore)
 	if !ok {
@@ -63,8 +64,9 @@ func (s *Server) handleListTrials(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Сортировка у списка фиксирована (новые сверху): whitelist сортировки
-	// пуст, любые sort/order-параметры отвечают bad_request, а не игнорируются.
+	// The sorting of the list is fixed (newest on top): the sort whitelist is
+	// empty, any sort/order parameters answer bad_request instead of being
+	// ignored.
 	shared, ok := parseListParams(w, r, trialLimitDefault, trialLimitMax, nil)
 	if !ok {
 		return

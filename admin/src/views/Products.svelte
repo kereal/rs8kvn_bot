@@ -27,7 +27,7 @@
   let saving = $state(false)
   let formError = $state('')
   let form = $state(emptyForm())
-  // XTR: minor unit — целый Star, единица ввода числа и подписи меняются.
+  // XTR: the minor unit is a whole Star, the numeric input unit and the labels change.
   let starsCurrency = $derived(String(form.currency || 'RUB').trim().toUpperCase() === 'XTR')
 
   function emptyForm() {
@@ -36,7 +36,7 @@
       plan_id: 0,
       name: '',
       duration_days: 30,
-      // Значение в единицах выбранной валюты: рубли для RUB, Stars для XTR.
+      // The value is in the units of the chosen currency: rubles for RUB, Stars for XTR.
       price: 0,
       currency: 'RUB',
       is_active: true
@@ -68,7 +68,7 @@
     }
   }
 
-  // Платёжный режим — отдельно и молча: без него каталог всё равно читается.
+  // The payment mode is shown separately and silently: without it the catalog still reads.
   async function loadPayment() {
     try {
       payment = await api.get('/admin/api/payment/config')
@@ -82,8 +82,8 @@
     loadPayment()
   })
 
-  // Валюта продукта против capability активного провайдера. Нет данных или
-  // оплаты выключены — не предупреждаем: подсказка не должна врать.
+  // The product's currency against the active provider's capability. No data or
+  // payments disabled — no warning: the hint must not lie.
   function currencySupported(currency) {
     if (!payment?.enabled || !payment.supported_currencies?.length) return true
     return payment.supported_currencies.includes(String(currency || '').toUpperCase())
@@ -111,7 +111,7 @@
     })
   })
 
-  // Пустое имя — не пустая ячейка: показываем срок («30 дней»).
+  // An empty name is not an empty cell: show the duration ("30 дней").
   function displayName(item) {
     return item.name || formatDays(item.duration_days)
   }
@@ -130,7 +130,7 @@
     return `${count} ${many}`
   }
 
-  // Счётчики приходят в details контракта (код in_use), а не текстом ошибки.
+  // Counters arrive in the contract's details (in_use code), not as error text.
   function inUseText(err) {
     const details = err?.details || {}
     const parts = []
@@ -161,7 +161,7 @@
       plan_id: item.plan_id,
       name: item.name,
       duration_days: item.duration_days,
-      // XTR: minor units — сами Stars, обратного деления на 100 нет.
+      // XTR: minor units are the Stars themselves, no inverse division by 100.
       price: fromMinorUnits(item.price_cents, item.currency),
       currency: String(item.currency || 'RUB').toUpperCase(),
       is_active: item.is_active
@@ -194,7 +194,7 @@
       plan_id: form.plan_id,
       name: form.name.trim(),
       duration_days: Number(form.duration_days) || 0,
-      // Преобразование единиц живёт только в format.js.
+      // Unit conversion lives only in format.js.
       price_cents: toMinorUnits(price, currency),
       currency,
       is_active: form.is_active
@@ -213,7 +213,7 @@
       formOpen = false
       await load()
     } catch (err) {
-      // Отказ после первого заказа объясняется конкретнее общего «нельзя изменить».
+      // The refusal after the first order is explained more concretely than a generic "cannot edit".
       formError =
         err?.details?.reason === 'immutable_after_order'
           ? 'После первого заказа менять название, срок и цену нельзя — только «в продаже»'
@@ -257,7 +257,7 @@
   <div class="notice notice-ok">{notice}</div>
 {/if}
 {#if unsupportedCurrencies.length > 0}
-  <!-- Предупреждение, а не блокировка: валюта остаётся делом каталога. -->
+  <!-- A warning, not a block: the currency stays the catalog's business. -->
   <div class="notice nav-warn">
     Активный провайдер {PROVIDER_LABEL[payment.provider] || payment.provider} не принимает валюты:
     {unsupportedCurrencies.join(', ')}. Такие продукты не смогут продаваться, пока провайдер не сменится.
@@ -399,8 +399,8 @@
   </div>
   <div class="field">
     <label for="product-currency">Валюта</label>
-    <!-- Реестр валют, а не свободный текст: незнакомый код сервер отклонит, а
-         панель без него не отрендерит суммы (Intl.NumberFormat). -->
+    <!-- A registry of currencies, not free text: an unknown code is rejected by the
+         server, and without it the panel cannot render amounts (Intl.NumberFormat). -->
     <select id="product-currency" bind:value={form.currency}>
       {#each KNOWN_CURRENCIES as code}
         <option value={code}>{code}</option>

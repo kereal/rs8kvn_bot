@@ -13,11 +13,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// maxNodeNameLen — верхняя граница имени ноды (после trim).
+// maxNodeNameLen — the upper bound of a node name (after trim).
 const maxNodeNameLen = 100
 
-// NodeOverview — нода со счётчиками зависимостей для списка и guard'ов
-// удаления. Embedded, чтобы Scan одним SQL заполнил и поля ноды, и счётчики.
+// NodeOverview — a node with dependency counters for the list and the
+// delete guards. Embedded so that Scan fills both the node fields and the
+// counters in one SQL query.
 type NodeOverview struct {
 	Node `gorm:"embedded"`
 
@@ -25,15 +26,16 @@ type NodeOverview struct {
 	SubscriptionsCount int64
 }
 
-// nodeOverviewSelect — один SQL на весь список: коррелированные подзапросы
-// вместо N+1 (по образцу ListPlanOverviews).
+// nodeOverviewSelect — one SQL query for the whole list: correlated
+// subqueries instead of N+1 (following ListPlanOverviews).
 const nodeOverviewSelect = `nodes.id, nodes.name, nodes.is_active, nodes.host, nodes.api_token,
 	nodes.inbound_ids, nodes.subscription_url, nodes.type, nodes.created_at, nodes.updated_at,
 	(SELECT COUNT(*) FROM plan_nodes WHERE plan_nodes.node_id = nodes.id) AS plans_count,
 	(SELECT COUNT(*) FROM subscription_nodes WHERE subscription_nodes.node_id = nodes.id) AS subscriptions_count`
 
-// NodeFieldError — ошибка валидации конкретного поля ноды. Поле попадает
-// в details ответа 400, чтобы UI подсветил нужный input.
+// NodeFieldError — a validation error for a specific node field. The field
+// lands in the details of the 400 response so the UI can highlight the
+// right input.
 type NodeFieldError struct {
 	Field  string
 	Reason string
@@ -43,8 +45,9 @@ func (e *NodeFieldError) Error() string { return e.Field + ": " + e.Reason }
 
 func (e *NodeFieldError) Unwrap() error { return ErrNodeInvalid }
 
-// NodeInUseError — ноду нельзя удалить: есть зависимые строки. Details несёт
-// счётчики зависимостей ("plans", "subscriptions") для ответа 409 in_use.
+// NodeInUseError — the node cannot be deleted: dependent rows exist.
+// Details carries the dependency counters ("plans", "subscriptions") for
+// the 409 in_use response.
 type NodeInUseError struct {
 	Details map[string]int64
 }
@@ -56,15 +59,16 @@ func (e *NodeInUseError) Error() string {
 
 func (e *NodeInUseError) Unwrap() error { return ErrNodeInUse }
 
-// ParseInboundIDs разбирает nodes.inbound_ids (TEXT JSON-массив целых).
-// Валидация живёт здесь, а не в хендлере: экран — не единственный вызывающий.
+// ParseInboundIDs parses nodes.inbound_ids (TEXT JSON-array of integers).
+// Validation lives here, not in the handler: the screen is not the only
+// caller.
 func ParseInboundIDs(raw string) ([]int, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		raw = "[]"
 	}
 
-	// []json.RawMessage: bare "null" и скаляры не должны проходить как валидные.
+	// []json.RawMessage: a bare "null" and scalars must not pass as valid.
 	var rawIDs []json.RawMessage
 
 	err := json.Unmarshal([]byte(raw), &rawIDs)
@@ -95,7 +99,8 @@ func ParseInboundIDs(raw string) ([]int, error) {
 	return ids, nil
 }
 
-// EncodeInboundIDs сериализует список инбаундов в TEXT-JSON для nodes.inbound_ids.
+// EncodeInboundIDs serializes the inbound list into TEXT-JSON for
+// nodes.inbound_ids.
 func EncodeInboundIDs(ids []int) string {
 	if len(ids) == 0 {
 		return "[]"
@@ -103,16 +108,17 @@ func EncodeInboundIDs(ids []int) string {
 
 	data, err := json.Marshal(ids)
 	if err != nil {
-		// []int всегда сериализуем; ветка для симметрии с ParseInboundIDs.
+		// []int is always serialized; the branch is for symmetry with
+		// ParseInboundIDs.
 		return "[]"
 	}
 
 	return string(data)
 }
 
-// ListNodeOverviews возвращает все ноды (активные и выключенные) с числом
-// привязанных планов и подписок. Один SQL: список нод — единицы-десятки,
-// пагинация не нужна, N+1 запрещён.
+// ListNodeOverviews returns all nodes (active and disabled) with the
+// number of linked plans and subscriptions. One SQL query: the node list is
+// dozens at most, pagination is not needed, N+1 is forbidden.
 func (s *Service) ListNodeOverviews(ctx context.Context) ([]NodeOverview, error) {
 	var rows []NodeOverview
 
@@ -128,7 +134,7 @@ func (s *Service) ListNodeOverviews(ctx context.Context) ([]NodeOverview, error)
 	return rows, nil
 }
 
-// GetNodeOverview возвращает одну ноду со счётчиками зависимостей.
+// GetNodeOverview returns one node with its dependency counters.
 func (s *Service) GetNodeOverview(ctx context.Context, id uint) (NodeOverview, error) {
 	var row NodeOverview
 
@@ -148,9 +154,10 @@ func (s *Service) GetNodeOverview(ctx context.Context, id uint) (NodeOverview, e
 	return row, nil
 }
 
-// CreateNodeAdmin валидирует и вставляет ноду, затем пишет аудит.
-// Существующий CreateNode (nodes.go) остаётся методом бота без валидации:
-// админский путь оборачивает его, чтобы проверка полей жила в репозитории.
+// CreateNodeAdmin validates and inserts a node, then writes the audit.
+// The existing CreateNode (nodes.go) remains a bot method without
+// validation: the admin path wraps it so field checking lives in the
+// repository.
 func (s *Service) CreateNodeAdmin(ctx context.Context, node *Node) error {
 	if node == nil {
 		return fmt.Errorf("create node: %w", ErrNodeInvalid)
@@ -173,10 +180,11 @@ func (s *Service) CreateNodeAdmin(ctx context.Context, node *Node) error {
 	return nil
 }
 
-// UpdateNodeAdmin переписывает изменяемые поля ноды. Тип ноды менять нельзя:
-// он определяет клиента провижининга, а существующие subscription_nodes этой
-// ноды провижинены старым типом. Пустой api_token означает «не менять» —
-// секрет write-only, задать пустой токен через панель нельзя.
+// UpdateNodeAdmin rewrites the mutable node fields. The node type cannot
+// be changed: it defines the provisioning client, and existing
+// subscription_nodes of this node are provisioned with the old type. An
+// empty api_token means "do not change" — the secret is write-only, an
+// empty token cannot be set through the panel.
 func (s *Service) UpdateNodeAdmin(ctx context.Context, node *Node) error {
 	if node == nil || node.ID == 0 {
 		return fmt.Errorf("update node: %w", ErrNodeNotFound)
@@ -209,10 +217,10 @@ func (s *Service) UpdateNodeAdmin(ctx context.Context, node *Node) error {
 			node.APIToken = before.APIToken
 		}
 
-		// Точечный Updates(map), а не Save: Save пишет все колонки целиком, и
-		// autoCreateTime не защищает created_at от перезаписи нулём, когда хендлер
-		// собрал структуру начисто (CreatedAt = time.Time{}). Здесь же создаётся
-		// только updated_at.
+		// A targeted Updates(map), not Save: Save writes all columns wholesale,
+		// and autoCreateTime does not protect created_at from being overwritten
+		// with zero when the handler built a clean structure
+		// (CreatedAt = time.Time{}). Here only updated_at is set.
 		result := tx.Model(&Node{}).Where("id = ?", node.ID).Updates(map[string]any{
 			"name":             node.Name,
 			"is_active":        node.IsActive,
@@ -241,9 +249,10 @@ func (s *Service) UpdateNodeAdmin(ctx context.Context, node *Node) error {
 	return nil
 }
 
-// DeleteNode удаляет ноду, на которую ничего не ссылается. plan_nodes каскадно
-// удалится вместе с нодой (тихая отвязка), а FK subscription_nodes без
-// ON DELETE уронит DELETE — оба случая перехватываются guard'ом со счётчиками.
+// DeleteNode deletes a node nothing references. plan_nodes will be deleted
+// cascading with the node (a silent unlink), while the subscription_nodes
+// FK without ON DELETE makes the DELETE fail — both cases are caught by
+// the guard with counters.
 func (s *Service) DeleteNode(ctx context.Context, id uint) (Node, error) {
 	var deleted Node
 
@@ -275,7 +284,7 @@ func (s *Service) DeleteNode(ctx context.Context, id uint) (Node, error) {
 
 		err = tx.Delete(&Node{}, id).Error
 		if err != nil {
-			// Гонка с появившейся зависимостью упирается во внешний ключ SQLite.
+			// A race with an appearing dependency runs into the SQLite foreign key.
 			if strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
 				return fmt.Errorf("delete node %d: %w", id, ErrNodeInUse)
 			}
@@ -294,11 +303,12 @@ func (s *Service) DeleteNode(ctx context.Context, id uint) (Node, error) {
 	return deleted, nil
 }
 
-// ReplacePlanNodes заменяет набор нод плана целиком (идемпотентно): удаляются
-// только отвязанные ноды, добавляются только новые — повтор того же набора не
-// трогает строки. Отвязать ноду с subscription_nodes можно: панель меняет
-// конфигурацию, а не состояния (ADR-0002 §2), фактическое удаление клиентов
-// выполнит SyncService.ReconcilePlanNodes.
+// ReplacePlanNodes replaces the plan's node set wholesale (idempotently):
+// only unlinked nodes are deleted, only new ones are added — repeating the
+// same set does not touch rows. A node with subscription_nodes can be
+// unlinked: the panel changes the configuration, not the states
+// (ADR-0002 §2), and the actual client removal is done by
+// SyncService.ReconcilePlanNodes.
 func (s *Service) ReplacePlanNodes(ctx context.Context, planID uint, nodeIDs []uint) ([]uint, error) {
 	target := sortedUniqueIDs(nodeIDs)
 
@@ -374,8 +384,8 @@ func (s *Service) ReplacePlanNodes(ctx context.Context, planID uint, nodeIDs []u
 	return target, nil
 }
 
-// GetPlanNodeIDs возвращает идентификаторы нод, привязанных к плану.
-// Имя без «Count»: это список, а не счётчик.
+// GetPlanNodeIDs returns the identifiers of nodes linked to a plan.
+// The name has no "Count": this is a list, not a counter.
 func (s *Service) GetPlanNodeIDs(ctx context.Context, planID uint) ([]uint, error) {
 	var plan Plan
 
@@ -406,9 +416,9 @@ func (s *Service) GetPlanNodeIDs(ctx context.Context, planID uint) ([]uint, erro
 	return ids, nil
 }
 
-// validateNodeFields проверяет поля ноды для create/update. Общие для обеих
-// операций правила: имя, subscription_url, допустимый тип, host для типов с
-// панелью, корректный inbound_ids.
+// validateNodeFields checks the node fields for create/update. Rules shared
+// by both operations: name, subscription_url, an allowed type, host for
+// types with a panel, and a valid inbound_ids.
 func validateNodeFields(node *Node) error {
 	if node.Name == "" {
 		return &NodeFieldError{Field: "name", Reason: "is required"}
@@ -431,7 +441,8 @@ func validateNodeFields(node *Node) error {
 			}
 		}
 	case NodeTypeFetch:
-		// fetch-нода читает subscription_url как источник конфига; host не нужен.
+		// A fetch-type node reads subscription_url as the config source; host is
+		// not needed.
 	default:
 		return &NodeFieldError{
 			Field:  "type",
@@ -447,7 +458,7 @@ func validateNodeFields(node *Node) error {
 	return nil
 }
 
-// isHTTPURL проверяет схему http/https и непустой host.
+// isHTTPURL checks the http/https scheme and a non-empty host.
 func isHTTPURL(raw string) bool {
 	if raw == "" {
 		return false
@@ -461,7 +472,7 @@ func isHTTPURL(raw string) bool {
 	return (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
 }
 
-// sortedUniqueIDs убирает дубликаты и сортирует входной набор.
+// sortedUniqueIDs removes duplicates and sorts the input set.
 func sortedUniqueIDs(ids []uint) []uint {
 	seen := make(map[uint]bool, len(ids))
 	unique := make([]uint, 0, len(ids))
@@ -478,8 +489,8 @@ func sortedUniqueIDs(ids []uint) []uint {
 	return unique
 }
 
-// excludeIDs возвращает элементы from, отсутствующие в exclude (порядок from
-// сохраняется; оба набора уже без дубликатов).
+// excludeIDs returns the elements of from that are absent from exclude
+// (the order of from is preserved; both sets are already deduplicated).
 func excludeIDs(from, exclude []uint) []uint {
 	if len(from) == 0 || len(exclude) == 0 {
 		return from
@@ -500,7 +511,7 @@ func excludeIDs(from, exclude []uint) []uint {
 	return rest
 }
 
-// missingIDs перечисляет идентификаторы из want, которых нет среди found.
+// missingIDs lists the identifiers from want that are not among found.
 func missingIDs(want []uint, found []Node) string {
 	present := make(map[uint]bool, len(found))
 	for _, node := range found {

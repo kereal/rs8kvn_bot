@@ -4,7 +4,7 @@
   import { formatDate, humanError } from '../lib/format.js'
   import Modal from '../lib/Modal.svelte'
 
-  // Словарь статусов — локальная константа вью.
+  // Status labels — a local view constant.
   const STATUS = {
     scheduled: { label: 'Запланирована', cls: 'badge-warn' },
     running: { label: 'Идёт', cls: 'badge-ok' },
@@ -22,8 +22,8 @@
   let notice = $state('')
   let warn = $state('')
 
-  // Диалог деактивации заблокировавших: обязательное подтверждение
-  // с точными числами blocked/unreachable (§3, §7).
+  // Deactivation of blocked users: mandatory confirmation with exact
+  // blocked/unreachable counts (§3, §7).
   let deactivateOpen = $state(false)
   let deactivating = $state(false)
 
@@ -59,9 +59,9 @@
   function canDeactivate() {
     return (row.status === 'completed' || row.status === 'failed') && row.blocked_count + row.unreachable_count > 0
   }
-  // «Только чтение» = нет ни одной доступной мутации. Completed с
-  // заблокировавшими получателями — не read-only: деактивация остаётся
-  // доступной, поэтому баннер не должен противоречить кнопке рядом.
+  // "Read-only" means no mutation is available. Completed with blocked
+  // recipients is not read-only: deactivation stays available, so the banner
+  // must not contradict the button next to it.
   function readOnly() {
     return !canCancel() && !canRetry() && !canDeactivate()
   }
@@ -90,8 +90,8 @@
     }
   }
 
-  // Частичный сбой — предупреждение, а не успех: service возвращает
-  // {targets, revoked, failed} и, при сбоях, поле error (§3).
+  // Partial failure is a warning, not a success: the service returns
+  // {targets, revoked, failed} and, on failures, an error field (§3).
   async function deactivateBlocked() {
     deactivateOpen = false
     deactivating = true

@@ -12,8 +12,8 @@ import (
 	"github.com/kereal/rs8kvn_bot/internal/logger"
 )
 
-// revenueCurrencyRe — допустимая валюта запроса: три латинские буквы
-// (RUB, XTR, USD…). Всё прочее — bad_request.
+// revenueCurrencyRe is the allowed request currency: three Latin letters
+// (RUB, XTR, USD...). Everything else is bad_request.
 var revenueCurrencyRe = regexp.MustCompile(`^[A-Za-z]{3}$`)
 
 // RevenueStore is the narrow read contract of the revenue aggregate. The
@@ -48,9 +48,9 @@ type revenueDay struct {
 	RevenueCents int64  `json:"revenue_cents"`
 }
 
-// revenueTotals — gross/refund/net одной валюты. revenue_cents оставлен как
-// прежнее имя gross (на нём уже висит UI и контрактный тест); новые поля
-// называют семантику явно.
+// revenueTotals are gross/refund/net of one currency. revenue_cents keeps the
+// old gross name (the UI and the contract test already rely on it); the new
+// fields name the semantics explicitly.
 type revenueTotals struct {
 	PaidOrders        int64 `json:"paid_orders"`
 	RevenueCents      int64 `json:"revenue_cents"`
@@ -65,10 +65,10 @@ type revenueTotals struct {
 }
 
 func (s *Server) handleRevenue(w http.ResponseWriter, r *http.Request) {
-	// Узкий seam экрана выручки. Все store-поля сервера держат одно и то же
-	// конкретное *database.Service (NewServer), поэтому GetRevenueStats берём
-	// из поля экрана заказов через утверждение типа: отдельное поле в Server
-	// не заводится — admin/server.go меняет только интегратор.
+	// A narrow seam of the revenue screen. All server store fields hold the same
+	// concrete *database.Service (NewServer), so GetRevenueStats is taken from
+	// the orders screen field via a type assertion: no separate field in Server
+	// is introduced — only the integrator in admin/server.go changes.
 	store, ok := s.orders.(RevenueStore)
 	if !ok {
 		logger.Error("admin: orders store does not implement RevenueStore")
@@ -86,9 +86,10 @@ func (s *Server) handleRevenue(w http.ResponseWriter, r *http.Request) {
 		days = min(max(parsed, revenueMinDays), revenueMaxDays)
 	}
 
-	// Валюта агрегата: пустая — авто-выбор в хранилище (RUB при наличии,
-	// иначе первая в стабильном порядке). Формат — три латинские буквы
-	// (RUB, XTR, USD…): всё прочее — bad_request, а не пустой результат.
+	// The aggregate currency: empty — auto-selection in the storage (RUB if
+	// present, otherwise the first in stable order). The format is three Latin
+	// letters (RUB, XTR, USD...): everything else is bad_request, not an empty
+	// result.
 	currency := ""
 	if raw := r.URL.Query().Get("currency"); raw != "" {
 		if !revenueCurrencyRe.MatchString(raw) {
@@ -113,7 +114,7 @@ func (s *Server) handleRevenue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Пустой список отдаём как [], а не null: панель итерируется по нему.
+	// An empty list is returned as [], not null: the panel iterates over it.
 	if stats.Currencies == nil {
 		stats.Currencies = []string{}
 	}

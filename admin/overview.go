@@ -42,8 +42,9 @@ type overviewDatabase struct {
 	SizeBytes int64  `json:"size_bytes"`
 }
 
-// overviewOrders — заказы «Состояния»: счётчик ручной сверки рядом с общим
-// total, чтобы неопределённые платежи были видны не только в списке.
+// overviewOrders are the orders of the "Status" screen: the manual
+// reconciliation counter next to the overall total, so uncertain payments are
+// visible not only in the list.
 type overviewOrders struct {
 	Total     int64            `json:"total"`
 	ByStatus  map[string]int64 `json:"by_status"`
@@ -70,8 +71,8 @@ type overviewAudit struct {
 	Events24h int64 `json:"events_24h"`
 }
 
-// overviewExpiring — активные подписки, истекающие в ближайшие 30 дней:
-// total за окно и по бакету на день (нулевые дни включены).
+// overviewExpiring are active subscriptions expiring within 30 days: the
+// total for the window and the bucket per day (zero days included).
 type overviewExpiring struct {
 	Total int64                 `json:"total"`
 	Days  []overviewExpiringDay `json:"days"`

@@ -5,7 +5,7 @@
   import { createLatestGuard } from '../lib/latest.js'
   import Modal from '../lib/Modal.svelte'
 
-  // Словарь статусов — локальная константа вью (см. ТЗ 00-common.md).
+  // Status labels — a local view constant (see spec 00-common.md).
   const STATUS = {
     scheduled: { label: 'Запланирована', cls: 'badge-warn' },
     running: { label: 'Идёт', cls: 'badge-ok' },
@@ -26,46 +26,46 @@
   let notice = $state('')
   let limit = $state(50)
   let offset = $state(0)
-  // Фильтр списка по статусу: '' = все статусы.
+  // List filter by status: '' = all statuses.
   let statusFilter = $state('')
 
-  // Форма (создание/правка черновика). ever_paid — трёхсостояние:
-  // '' = не важно, 'true' = платили, 'false' = не платили.
+  // Form (creating/editing a draft). ever_paid is three-state:
+  // '' = does not matter, 'true' = paid, 'false' = never paid.
   let formOpen = $state(false)
   let editingID = $state(null)
   let saving = $state(false)
   let formError = $state('')
   let form = $state(emptyForm())
 
-  // Предпросмотр аудитории: обновляется с debounce 400 мс, 0 блокирует «Сохранить».
+  // Audience preview: refreshed with a 400 ms debounce, 0 blocks "Save".
   /** @type {number|null} */
   let audience = $state(null)
   let audienceError = $state('')
   let previewTimer
 
-  // Предпросмотр перед отправкой: точное число получателей, фильтр,
-  // расписание и текст, разобранный как в Telegram. Ничего не отправляет —
-  // только показывает, что увидит получатель.
+  // Preview before sending: the exact recipient count, filter, schedule and
+  // text parsed as in Telegram. It sends nothing — it only shows what the
+  // recipient will see.
   let previewOpen = $state(false)
   let previewing = $state(false)
   /** @type {import('../lib/types.js').BroadcastPreview|null} */
   let preview = $state(null)
 
-  // Идемпотентность создания (ТЗ 06 §4): ключ обязателен, повтор того же
-  // payload с тем же ключом безопасен (сеть моргнула, retry). Ключ
-  // генерируется при открытии формы и пересоздаётся при изменении payload.
+  // Creation idempotency (spec 06 §4): the key is mandatory, repeating the same
+  // payload with the same key is safe (blip in the network, retry). The key is
+  // generated when the form opens and re-created whenever the payload changes.
   let idempotencyKey = $state('')
   let keyPayload = $state('')
 
-  // 128 hex-символов из 64 случайных байт — crypto.getRandomValues, не Math.random.
+  // 128 hex chars from 64 random bytes — crypto.getRandomValues, not Math.random.
   function newIdempotencyKey() {
     const bytes = new Uint8Array(64)
     crypto.getRandomValues(bytes)
     return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
   }
 
-  // Сигнатура payload создания: совпадение сигнатуры = тот же payload для
-  // сервера (name, message_text, filters, planned_at).
+  // Creation payload signature: a match means the same payload to the server
+  // (name, message_text, filters, planned_at).
   function payloadSignature() {
     const p = formPayload()
     return JSON.stringify([p.name, p.message_text, p.filters, p.planned_at])
@@ -110,7 +110,7 @@
     }
   }
 
-  // Смена фильтра статуса сбрасывает пагинацию на первую страницу.
+  // Changing the status filter resets pagination to the first page.
   function resetAndLoad() {
     offset = 0
     load()
@@ -156,7 +156,7 @@
     return row.status !== 'running'
   }
 
-  // --- Фильтры формы -> тело запроса ---
+  // --- Form filters -> request body ---
 
   function filterFromBody() {
     const f = {}
@@ -184,7 +184,7 @@
     return params.toString()
   }
 
-  // Предпросмотр аудитории — debounce 400 мс на изменение фильтров.
+  // Audience preview — 400 ms debounce on filter changes.
   $effect(() => {
     if (!formOpen) return
     void filterFromBody()
@@ -202,10 +202,10 @@
     return () => clearTimeout(previewTimer)
   })
 
-  // Изменение payload создания (любое поле формы) требует новый ключ:
-  // сервер считает тот же ключ с другим payload конфликтом (409). Ключ
-  // сохраняется между попытками отправки одного payload — retry после
-  // сетевой ошибки вернёт уже созданную рассылку, а не продублирует её.
+  // Any payload change (any form field) requires a new key: the server treats
+  // the same key with a different payload as a conflict (409). The key is kept
+  // across send attempts of one payload — a retry after a network error returns
+  // the already created broadcast instead of duplicating it.
   $effect(() => {
     if (!formOpen || editingID) return
     const signature = payloadSignature()
@@ -229,8 +229,8 @@
     form = emptyForm()
     audience = null
     formError = ''
-    // Свежий ключ на каждое открытие формы: прошлые создания не должны
-    // склеиваться с новым черновиком.
+    // Fresh key every time the form opens: past creations must not be glued
+    // together with a new draft.
     idempotencyKey = newIdempotencyKey()
     keyPayload = payloadSignature()
     formOpen = true
@@ -256,7 +256,7 @@
     formOpen = true
   }
 
-  // RFC3339 UTC -> значение для datetime-local (локальное время).
+  // RFC3339 UTC -> value for datetime-local (local time).
   function toLocalInput(value) {
     const d = new Date(value)
     if (Number.isNaN(d.getTime())) return ''
@@ -275,7 +275,7 @@
     return ''
   }
 
-  // Тело запроса формы — одинаковое для предпросмотра и для сохранения.
+  // Form request body — the same for preview and for saving.
   function formPayload() {
     return {
       name: form.name.trim(),
@@ -285,8 +285,8 @@
     }
   }
 
-  // Шаг 1 → шаг 2: кнопка «Просмотр» ничего не сохраняет и не отправляет —
-  // сервер считает аудиторию и разбирает текст так же, как воркер.
+  // Step 1 -> step 2: the "Preview" button saves and sends nothing — the
+  // server counts the audience and parses the text the same way the worker does.
   async function openPreview() {
     const problem = validateForm()
     if (problem) {
@@ -309,8 +309,8 @@
     }
   }
 
-  // Возврат в форму из превью: курсор ставим в текст сообщения — после
-  // просмотра правят обычно именно его.
+  // Returning to the form from the preview: put the cursor into the message
+  // text — after a preview that is what usually gets edited.
   async function backToForm() {
     previewOpen = false
     formOpen = true
@@ -318,9 +318,9 @@
     document.getElementById('bc-text')?.focus()
   }
 
-  // Шаг 2 → отправка: запрос уходит только после подтверждения в превью.
-  // Повторный клик при сохранении отбрасывается: иначе двойной submit
-  // создал бы две рассылки или конфликт ключей.
+  // Step 2 -> send: the request goes out only after confirmation in the preview.
+  // A repeated click while saving is discarded: otherwise a double submit
+  // would create two broadcasts or a key conflict.
   async function doSave() {
     if (saving) return
     saving = true
@@ -340,8 +340,8 @@
       formOpen = false
       await load()
     } catch (err) {
-      // Ошибка валидации или гонки с другой правкой — возвращаем в форму,
-      // где видно, что именно не так.
+      // Validation error or a race with another edit — return to the form, where
+      // it is visible what exactly is wrong.
       formError = describeSaveError(err)
       previewOpen = false
       formOpen = true
@@ -350,7 +350,7 @@
     }
   }
 
-  // Текст кнопки подтверждения: точное число получателей в нём обязательно.
+  // Confirm button label: it must carry the exact recipient count.
   function confirmLabel() {
     if (editingID) return 'Сохранить черновик'
     const count = preview?.audience_count ?? 0
@@ -360,7 +360,7 @@
   }
 
   function describeSaveError(err) {
-    // details приходят из контракта: {"name"|"message_text"|"filters"|"planned_at": текст}.
+    // details come from the contract: {"name"|"message_text"|"filters"|"planned_at": text}.
     if (err?.details) {
       const first = Object.values(err.details)[0]
       if (first) return String(first)
@@ -800,8 +800,8 @@
     gap: 14px;
   }
 
-  /* Три действия в подвале не помещаются в 480px: переносятся, основная
-     кнопка остаётся справа. */
+  /* The three footer actions do not fit into 480px: they wrap, the primary
+     button stays on the right. */
   .preview-actions {
     display: flex;
     flex-wrap: wrap;
@@ -845,8 +845,8 @@
     color: var(--danger);
   }
 
-  /* Пузырь сообщения: переносы строк сохраняются, разметка Telegram видна
-     так же, как в чате. */
+  /* Message bubble: line breaks are preserved, Telegram markup is visible
+     the same way as in a chat. */
   .bubble {
     max-width: 460px;
     padding: 10px 12px;

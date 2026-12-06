@@ -14,9 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// revenueRequest обслуживает GET /admin/api/revenue через локальный mux с тем
-// же withAuth, что и в server.go: роут регистрирует интегратор, а тест обязан
-// проверять хендлер и его guard'ы без правки server.go.
+// revenueRequest serves GET /admin/api/revenue through a local mux with the
+// same withAuth as in server.go: the route is registered by the integrator,
+// and the test must check the handler and its guards without modifying
+// server.go.
 func revenueRequest(t *testing.T, srv *Server, token, query string) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -34,14 +35,14 @@ func revenueRequest(t *testing.T, srv *Server, token, query string) *httptest.Re
 	return rec
 }
 
-// revenueSeedTelegramID выдаёт уникальный telegram_id для каждого сида:
-// subscriptions.telegram_id — uniqueIndex, а хелпер может вызываться
-// несколько раз в одном тесте (смешанные валюты).
+// revenueSeedTelegramID returns a unique telegram_id for each seed:
+// subscriptions.telegram_id is a uniqueIndex, and the helper may be called
+// several times in one test (mixed currencies).
 var revenueSeedTelegramID atomic.Int64
 
-// seedRevenueOrder создаёт план -> продукт -> подписку -> один оплаченный
-// заказ сегодня в заданной валюте: минимальный сет для проверки формы ответа
-// выручки.
+// seedRevenueOrder creates plan -> product -> subscription -> one paid order
+// today in the given currency: the minimal set for checking the revenue
+// response shape.
 func seedRevenueOrder(t *testing.T, db *database.Service, currency string, amountCents int64) {
 	t.Helper()
 	ctx := context.Background()
@@ -58,9 +59,9 @@ func seedRevenueOrder(t *testing.T, db *database.Service, currency string, amoun
 	}
 	require.NoError(t, db.CreateSubscription(ctx, sub, ""))
 
-	// Оплата фиксируется текущим моментом: окно выручки покрывает
-	// последние дни, поэтому заказ остаётся в окне даже если между
-	// созданием заказа и запросом сменились сутки (00:00 UTC).
+	// The payment is recorded at the current moment: the revenue window covers
+	// the last days, so the order stays in the window even if the day changes
+	// (00:00 UTC) between creating the order and making the request.
 	paidAt := time.Now().UTC()
 	require.NoError(t, db.GetDB().Create(&database.Order{
 		SubscriptionID: sub.ID, ProductID: product.ID, Status: database.OrderStatusPaid,
@@ -68,8 +69,8 @@ func seedRevenueOrder(t *testing.T, db *database.Service, currency string, amoun
 	}).Error)
 }
 
-// TestAPI_Revenue проверяет экран выручки: окно дней, авторизацию, клампы и
-// поведение при сбое хранилища.
+// TestAPI_Revenue checks the revenue screen: the day window, authorization,
+// clamps and the behaviour on a storage failure.
 func TestAPI_Revenue(t *testing.T) {
 	t.Parallel()
 
@@ -86,11 +87,11 @@ func TestAPI_Revenue(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 
 		require.Len(t, payload.Days, 5)
-		// Дата конкретного дня с заказом не фиксируется: handler сам берёт
-		// time.Now().UTC(). На границе 00:00 UTC заказ остаётся внутри
-		// многодневного окна, но может попасть в предыдущий календарный день.
-		// Проверяем инвариант: ровно один день с заказом, остальные дни окна
-		// нулевые.
+		// The date of the specific day with an order is not fixed: the handler
+		// takes time.Now().UTC() itself. At the 00:00 UTC boundary the order stays
+		// inside the multi-day window, but may fall into the previous calendar
+		// day. We check the invariant: exactly one day with an order, the other
+		// days of the window are zero.
 		var paidDays int
 		for _, day := range payload.Days {
 			if day.Orders != 0 || day.RevenueCents != 0 {
@@ -112,8 +113,8 @@ func TestAPI_Revenue(t *testing.T) {
 		assert.Equal(t, []string{"RUB"}, payload.Currencies)
 	})
 
-	// Смешанные RUB+XTR: авто-выбор остаётся на RUB, суммы и счётчики —
-	// строго выбранной валюты, currencies перечисляет обе.
+	// Mixed RUB+XTR: auto-selection stays on RUB, the amounts and counters are
+	// strictly of the selected currency, currencies lists both.
 	t.Run("mixed currencies keep amounts in selected currency", func(t *testing.T) {
 		t.Parallel()
 
@@ -142,8 +143,8 @@ func TestAPI_Revenue(t *testing.T) {
 		assert.Equal(t, int64(199), payload.Totals.AvgCheckCents)
 	})
 
-	// Запрошенной валюты нет среди оплаченных: нулевая статистика этой
-	// валюты и доступный список currencies.
+	// The requested currency is absent among the paid ones: zero stats for that
+	// currency and the available list of currencies.
 	t.Run("missing currency returns empty stats with available list", func(t *testing.T) {
 		t.Parallel()
 
@@ -165,8 +166,8 @@ func TestAPI_Revenue(t *testing.T) {
 		}
 	})
 
-	// Возвраты живут только в журнале аудита и входят в totals строго своей
-	// валюты: gross/refund/net — три разных числа одного периода.
+	// Refunds live only in the audit log and enter the totals strictly in their
+	// own currency: gross/refund/net are three different numbers of one period.
 	t.Run("refunds split gross net and currency", func(t *testing.T) {
 		t.Parallel()
 

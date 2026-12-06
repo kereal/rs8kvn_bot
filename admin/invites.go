@@ -73,9 +73,9 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	if invite.Code == "" {
 		origin = database.InviteOriginGenerated
 
-		// Спека 03 §3: занятый сгенерированный код — не ошибка оператора, а
-		// коллизия; перегенерируем до 5 раз, затем 500 internal. Ошибки
-		// referrer'а и прочие — наружу как обычно.
+		// Spec 03 §3: a taken generated code is not an operator error but a
+		// collision; regenerate up to 5 times, then 500 internal. Referrer errors
+		// and the like are exposed as usual.
 		const maxGenerateAttempts = 5
 
 		var lastCollision error

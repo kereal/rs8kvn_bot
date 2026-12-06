@@ -14,32 +14,32 @@ import (
 )
 
 const (
-	// nodeHealthCheckConcurrency ограничивает одновременные пинги: панели за
-	// одним админом не должны получать залп запросов.
+	// nodeHealthCheckConcurrency limits simultaneous pings: panels of one admin
+	// must not receive a burst of requests.
 	nodeHealthCheckConcurrency = 4
-	// nodeHealthCheckTimeout — общий бюджет ручного прогона. Ноды, не
-	// успевшие ответить, остаются available:false и не держат запрос вечно.
+	// nodeHealthCheckTimeout is the total budget of a manual run. Nodes that did
+	// not answer in time stay available:false and never hold the request open.
 	nodeHealthCheckTimeout = 20 * time.Second
-	// nodeHealthCheckErrorLimit — длина текста ошибки в ответе.
+	// nodeHealthCheckErrorLimit is the length of the error text in the response.
 	nodeHealthCheckErrorLimit = 200
 )
 
-// nodeHealthItem — результат проверки одной ноды. Ошибка сети — данные
-// (available:false), а не ошибка протокола.
+// nodeHealthItem is the result of checking one node. A network error is data
+// (available:false), not a protocol error.
 type nodeHealthItem struct {
 	NodeID    uint   `json:"node_id"`
 	Name      string `json:"name"`
 	Type      string `json:"type"`
 	Available bool   `json:"available"`
 	LatencyMS int64  `json:"latency_ms"`
-	// Supported — у типа ноды есть health-клиент (3x-ui с токеном). Для
-	// proxman/fetch проверка не выполняется и это не считается падением.
+	// Supported reports whether the node type has a health client (3x-ui with a
+	// token). For proxman/fetch no check is performed and that is not a failure.
 	Supported bool   `json:"supported"`
 	Error     string `json:"error,omitempty"`
 }
 
-// nodeHealthCheckResponse — сводный результат ручного прогона. checked_at =
-// null в GET, пока проверка ни разу не запускалась.
+// nodeHealthCheckResponse is the summary result of a manual run. checked_at =
+// null in GET while the check has never been started.
 type nodeHealthCheckResponse struct {
 	CheckedAt   *time.Time       `json:"checked_at"`
 	Items       []nodeHealthItem `json:"items"`
@@ -48,8 +48,8 @@ type nodeHealthCheckResponse struct {
 	Unsupported int              `json:"unsupported"`
 }
 
-// SetNodeHealthLast хранит последний результат только в памяти процесса:
-// health — ручная диагностика, а не доменный факт, и в БД не пишется.
+// SetNodeHealthLast stores the last result only in the process memory: health
+// is manual diagnostics, not a domain fact, and it is not written to the DB.
 func (s *Server) setNodeHealthLast(result nodeHealthCheckResponse) {
 	s.nodeHealthMu.Lock()
 	defer s.nodeHealthMu.Unlock()
@@ -68,8 +68,8 @@ func (s *Server) lastNodeHealth() nodeHealthCheckResponse {
 	return *s.nodeHealthLast
 }
 
-// handleNodeHealthCheck проверяет все ноды вручную. POST, потому что это
-// действие оператора (сетевые вызовы), и фонового polling нет.
+// handleNodeHealthCheck checks all nodes manually. POST, because this is an
+// operator action (network calls), and there is no background polling.
 func (s *Server) handleNodeHealthCheck(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.nodes.ListNodeOverviews(r.Context())
 	if err != nil {
@@ -132,20 +132,21 @@ func (s *Server) handleNodeHealthCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-// handleNodeHealthLast отдаёт последний результат этого процесса. После
-// рестарта панели результата нет: health не персистится.
+// handleNodeHealthLast returns the last result of this process. After a panel
+// restart there is no result: health is not persisted.
 func (s *Server) handleNodeHealthLast(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.lastNodeHealth())
 }
 
-// nodeHealthSupported: пинг есть только у 3x-ui с токеном. proxman/fetch
-// опрашиваются иначе — health-клиент для них не вызывается.
+// nodeHealthSupported: only 3x-ui with a token can be pinged. proxman/fetch
+// are polled differently — no health client is called for them.
 func nodeHealthSupported(node *database.Node) bool {
 	return node.Type == database.NodeType3xUI && strings.TrimSpace(node.APIToken) != ""
 }
 
-// pingNode пингует панель готовым xui.Client.Ping. Возвращает данные, а не
-// ошибку: недоступность одной ноды не ломает сводный прогон.
+// pingNode pings the panel with the ready-made xui.Client.Ping. It returns
+// data, not an error: the unavailability of one node does not break the
+// summary run.
 func pingNode(ctx context.Context, node *database.Node) (bool, int64, string) {
 	client, err := xui.NewClient(node.Host, node.APIToken)
 	if err != nil {
@@ -166,10 +167,11 @@ func pingNode(ctx context.Context, node *database.Node) (bool, int64, string) {
 	return true, latency, ""
 }
 
-// sanitizeNodeHealthError убирает из текста ошибки секреты: токен панели и
-// credentials в URL хоста. Текст ошибки — свободная строка HTTP-клиента, её
-// нельзя отдавать как есть. Само вычищение общее с live-карточкой ноды
-// (internal/sanitize), здесь добавляется только лимит длины для панели.
+// sanitizeNodeHealthError strips secrets from the error text: the panel token
+// and credentials in the host URL. The error text is a free-form HTTP client
+// string and cannot be exposed as is. The scrubbing itself is shared with the
+// live node card (internal/sanitize); only the length limit is added here for
+// the panel.
 func sanitizeNodeHealthError(message string, node *database.Node) string {
 	message = sanitize.NodeError(message, node.APIToken)
 

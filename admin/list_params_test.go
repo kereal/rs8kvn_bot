@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Тесты общего контракта limit/offset/sort/order (P7/P8): единый парсер —
-// единое поведение для всех списков панели.
+// Tests of the common limit/offset/sort/order contract (P7/P8): one parser —
+// one behaviour for all panel lists.
 
 var listParamsSortColumns = map[string]bool{"id": true, "created_at": true}
 

@@ -10,34 +10,36 @@ import (
 	"gorm.io/gorm"
 )
 
-// seedRichDemo наполняет базу щедрым выдуманным датасетом: все экраны получают
-// много разнообразных строк, чтобы вёрстку и агрегаты можно было смотреть на
-// «живых» данных, а не на двух заглушках. Рассчитан на запуск с -empty -demo;
-// на копии реальной базы строки с занятыми ключами (telegram_id, коды инвайтов)
-// молча пропускаются (INSERT OR IGNORE), остальные — Warn в лог.
+// seedRichDemo fills the database with a generous fictional dataset: every
+// screen gets many diverse rows so the layout and aggregates can be looked
+// at on "live" data rather than two stubs. Designed to run with
+// -empty -demo; on a copy of a real database, rows with occupied keys
+// (telegram_id, invite codes) are silently skipped (INSERT OR IGNORE), the
+// rest become a Warn in the log.
 //
-// Датасет покрывает: 3 ноды (вкл. выключенную), товары в двух валютах,
-// 24 подписки со всеми статусами и разбросом сроков/масок напоминаний,
-// привязки узлов во всех состояниях (вкл. застрявшие pending_remove с
-// ретраями), оплаты за 45 дней (гистограмма выручки + «несколько валют»),
-// 4 рассылки с полным delivery_report, триал-запросы с выраженным топ-IP,
-// инвайты и журнал аудита.
+// The dataset covers: 3 nodes (including a disabled one), products in two
+// currencies, 24 subscriptions with all statuses and a spread of expiry
+// dates/reminder masks, node bindings in all states (including stuck
+// pending_remove with retries), payments over 45 days (revenue histogram +
+// "several currencies"), 4 broadcasts with a full delivery_report, trial
+// requests with a pronounced top-IP, invites and the audit log.
 func seedRichDemo(store *database.Service) {
 	db := store.GetDB()
 
 	statements := []string{
-		// Пустая база содержит только встроенные trial/free — премиум создаём,
-		// если его нет: на всё дальше ссылаемся по имени.
+		// The empty database contains only the built-in trial/free plans — we
+		// create the premium one if it is missing: everything below
+		// references plans by name.
 		`INSERT OR IGNORE INTO plans (name, devices_limit, traffic_limit, is_active)
 		 VALUES ('premium', 3, 0, 1)`,
 
-		// --- Ноды: две активные, одна выключенная ---
+		// --- Nodes: two active, one disabled ---
 		`INSERT OR IGNORE INTO nodes (id, name, is_active, host, subscription_url, type, inbound_ids)
 		 VALUES (1, 'demo-fra', 1, 'https://demo-fra.example.test/pnl', 'https://demo-fra.example.test/sub', '3x-ui', '[1,2]'),
 		        (2, 'demo-ams', 1, 'https://demo-ams.example.test/pnl', 'https://demo-ams.example.test/sub', '3x-ui', '[7]'),
 		        (3, 'demo-old', 0, 'https://demo-old.example.test/pnl', 'https://demo-old.example.test/sub', '3x-ui', '[3]')`,
 
-		// --- Товары: премиум в рублях (4 срока) + пробник в долларах ---
+		// --- Products: premium in rubles (4 terms) + a sampler in dollars ---
 		`INSERT OR IGNORE INTO products (id, plan_id, name, duration_days, price_cents, currency, is_active)
 		 VALUES (1, (SELECT id FROM plans WHERE name='premium'), 'Premium на 30 дней', 30, 29900, 'RUB', 1),
 		        (2, (SELECT id FROM plans WHERE name='premium'), 'Premium на 90 дней', 90, 79900, 'RUB', 1),
@@ -45,12 +47,13 @@ func seedRichDemo(store *database.Service) {
 		        (4, (SELECT id FROM plans WHERE name='premium'), 'Premium на год', 360, 299900, 'RUB', 1),
 		        (5, (SELECT id FROM plans WHERE name='premium'), 'Premium trial (USD)', 45, 499, 'USD', 1)`,
 
-		// --- Привязка планов к нодам ---
+		// --- Plan-to-node bindings ---
 		`INSERT OR IGNORE INTO plan_nodes (plan_id, node_id)
 		 SELECT p.id, n.id FROM plans p, nodes n WHERE n.id <= 2 AND p.name IN ('premium','free')`,
 
-		// --- Подписки: все статусы, разброс сроков и масок напоминаний ---
-		// Истекающие близко (для «Истекают» и чипов напоминаний).
+		// --- Subscriptions: all statuses, a spread of expiry dates and reminder
+		// masks ---
+		// Expiring soon (for "Expiring" and the reminder chips).
 		`INSERT OR IGNORE INTO subscriptions
 		 (id, telegram_id, username, client_id, subscription_id, status, plan_id, created_at, started_at, expires_at, last_request, price_paid_cents, currency, reminders_sent, traffic_reminders_sent, devices, ips)
 		 VALUES
@@ -65,7 +68,7 @@ func seedRichDemo(store *database.Service) {
 		 (109, 991009, 'sergey_demo', 'c-109', 'sub-109', 'active', (SELECT id FROM plans WHERE name='trial'),   datetime('now','-1 days'), datetime('now','-1 days'), datetime('now','+2 days'),   NULL, 0, 'RUB', 0, 0, '[]', '[]'),
 		 (110, 991010, 'lena_demo',   'c-110', 'sub-110', 'active', (SELECT id FROM plans WHERE name='trial'),   datetime('now','-2 days'), datetime('now','-2 days'), datetime('now','+1 hours'),  NULL, 0, 'RUB', 0, 0, '[]', '[]')`,
 
-		// Неистекающие активные + прочие статусы.
+		// Non-expiring active ones + the other statuses.
 		`INSERT OR IGNORE INTO subscriptions
 		 (id, telegram_id, username, client_id, subscription_id, status, plan_id, created_at, started_at, expires_at, last_request, price_paid_cents, currency, reminders_sent, traffic_reminders_sent, devices, ips, referred_by)
 		 VALUES
@@ -77,7 +80,7 @@ func seedRichDemo(store *database.Service) {
 		 (116, 991016, 'tanya_demo',  'c-116', 'sub-116', 'canceled', (SELECT id FROM plans WHERE name='premium'), datetime('now','-45 days'), datetime('now','-45 days'), datetime('now','-2 days'), NULL, 29900, 'RUB', 0, 0, '[]', '[]', NULL),
 		 (117, 991017, 'yura_demo',   'c-117', 'sub-117', 'revoked', (SELECT id FROM plans WHERE name='premium'), datetime('now','-80 days'), datetime('now','-80 days'), datetime('now','-10 days'), NULL, 29900, 'RUB', 0, 0, '[]', '[]', 991002)`,
 
-		// --- Привязки узлов: активные, ожидание, застрявшее удаление ---
+		// --- Node bindings: active, pending, stuck removal ---
 		`INSERT OR IGNORE INTO subscription_nodes (subscription_id, node_id, status, retry_count, updated_at)
 		 SELECT s.id, 1, 'active', 0, datetime('now') FROM subscriptions s WHERE s.id BETWEEN 101 AND 112`,
 		`INSERT OR IGNORE INTO subscription_nodes (subscription_id, node_id, status, retry_count, updated_at)
@@ -106,11 +109,12 @@ func seedRichDemo(store *database.Service) {
 	seedRichDemoMisc(db)
 }
 
-// seedRichDemoOrders — оплаты за 45 дней: гистограмма выручки, средний чек,
-// разброс callback_amount, вторая валюта (USD) и неоплаченные статусы.
+// seedRichDemoOrders — payments over 45 days: a revenue histogram, the
+// average check, a spread of callback_amount, a second currency (USD) and
+// unpaid statuses.
 func seedRichDemoOrders(db *gorm.DB) {
 	statements := []string{
-		// Оплаченные: по одному-два в день, чтобы столбики гистограммы были живые.
+		// Paid: one or two per day so the histogram bars are alive.
 		`INSERT INTO orders (subscription_id, product_id, status, amount_cents, currency, payment_provider, provider_payment_id, created_at, paid_at, activated_at, callback_amount_cents, provider_fee_cents)
 		 SELECT 101, 1, 'paid', 29900, 'RUB', 'yookassa', 'demo-pay-1',  datetime('now','-1 days','+3 hours'), datetime('now','-1 days'), datetime('now','-1 days'), 29900, 500
 		 WHERE NOT EXISTS (SELECT 1 FROM orders WHERE provider_payment_id='demo-pay-1')`,
@@ -147,7 +151,7 @@ func seedRichDemoOrders(db *gorm.DB) {
 		`INSERT INTO orders (subscription_id, product_id, status, amount_cents, currency, payment_provider, provider_payment_id, created_at, paid_at, activated_at, callback_amount_cents, provider_fee_cents)
 		 SELECT 117, 5, 'paid', 499, 'USD', 'stripe', 'demo-pay-12', datetime('now','-40 days','+2 hours'), datetime('now','-40 days'), datetime('now','-40 days'), 505, 30
 		 WHERE NOT EXISTS (SELECT 1 FROM orders WHERE provider_payment_id='demo-pay-12')`,
-		// Неоплаченные: очередь и история отказов.
+		// Unpaid: the queue and the history of failures.
 		`INSERT INTO orders (subscription_id, product_id, status, amount_cents, currency, payment_provider, created_at, payment_url, payment_expires_at)
 		 SELECT 101, 2, 'pending', 79900, 'RUB', 'yookassa', datetime('now','-5 hours'), 'https://yoomoney.ru/checkout/demo', datetime('now','+55 minutes')
 		 WHERE NOT EXISTS (SELECT 1 FROM orders WHERE status='pending')`,
@@ -172,8 +176,9 @@ func seedRichDemoOrders(db *gorm.DB) {
 	}
 }
 
-// seedRichDemoBroadcasts — четыре рассылки во всех статусах, у завершённой —
-// полный delivery_report для секции «Не доставлено».
+// seedRichDemoBroadcasts — four broadcasts in all statuses, with the
+// completed one carrying a full delivery_report for the "Undelivered"
+// section.
 func seedRichDemoBroadcasts(db *gorm.DB) {
 	statements := []string{
 		`INSERT INTO broadcasts (name, filters, message_text, status, recipients_total, sent_count, blocked_count, unreachable_count, failed_count, delivery_report, created_at, updated_at, started_at, finished_at)
@@ -204,7 +209,8 @@ func seedRichDemoBroadcasts(db *gorm.DB) {
 	}
 }
 
-// seedRichDemoMisc — триал-запросы (выраженный топ-IP), инвайты и аудит.
+// seedRichDemoMisc — trial requests (a pronounced top-IP), invites and
+// audit.
 func seedRichDemoMisc(db *gorm.DB) {
 	statements := []string{
 		`INSERT INTO trial_requests (ip, created_at)

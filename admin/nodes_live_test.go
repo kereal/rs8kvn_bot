@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeNodeLiveSource — стаб живого опроса ноды: возвращают заготовленный
-// снимок или ошибку, тело запроса не проверяют.
+// fakeNodeLiveSource is a stub of the live node poll: it returns a prepared
+// snapshot or an error and does not check the request body.
 type fakeNodeLiveSource struct {
 	info *service.NodeLiveInfo
 	err  error
@@ -35,7 +35,7 @@ func TestNodesLive_503WithoutSource(t *testing.T) {
 
 	srv, _ := newTestServer(t)
 
-	// Без SetNodeLiveSource эндпоинт отвечает 503, а не падает.
+	// Without SetNodeLiveSource the endpoint answers 503 instead of crashing.
 	rec := do(t, srv, http.MethodGet, "/admin/api/nodes/1/live", testToken, "")
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 

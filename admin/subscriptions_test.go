@@ -121,7 +121,7 @@ func TestAPI_SubscriptionsList(t *testing.T) {
 	assert.Equal(t, int64(3), total)
 	require.Len(t, items, 3)
 
-	// Default order: id desc — последняя созданная (sub-333) первая.
+	// Default order: id desc — the last created one (sub-333) first.
 	assert.Greater(t, items[0]["id"], items[1]["id"])
 	assert.Equal(t, "sub-333", items[0]["subscription_id"])
 
@@ -138,7 +138,7 @@ func TestAPI_SubscriptionsList(t *testing.T) {
 	assert.NotNil(t, first["expires_at"])
 	assert.Equal(t, float64(0), first["nodes_active"])
 	assert.Equal(t, float64(0), first["nodes_total"])
-	// Список не тянет тяжёлые поля.
+	// The list does not pull the heavy fields.
 	assert.NotContains(t, rec.Body.String(), "devices")
 }
 
@@ -212,7 +212,7 @@ func TestAPI_SubscriptionsList_ClampsLimit(t *testing.T) {
 	rec := do(t, srv, http.MethodGet, "/admin/api/subscriptions?limit=1000", testToken, "")
 	require.Equal(t, http.StatusOK, rec.Code)
 
-	// Страница clamped до 200, total остаётся реальным.
+	// The page is clamped to 200, total stays real.
 	items, total := decodeSubscriptionsList(t, rec.Body.Bytes())
 	assert.Equal(t, int64(3), total)
 	require.LessOrEqual(t, len(items), 200)
@@ -223,8 +223,8 @@ func TestAPI_SubscriptionsRequireToken(t *testing.T) {
 
 	srv, _ := newSubscriptionTestServer(t)
 
-	// Методы должны совпадать с зарегистрированными маршрутами: Go 1.22 mux
-	// отвечает 405 на незарегистрированную пару метод/путь до авторизации.
+	// The methods must match the registered routes: the Go 1.22 mux answers 405
+	// for an unregistered method/path pair before authorization.
 	probes := []struct{ method, path string }{
 		{http.MethodGet, "/admin/api/subscriptions"},
 		{http.MethodGet, "/admin/api/subscriptions/1"},
@@ -277,7 +277,7 @@ func TestAPI_SubscriptionsDetail(t *testing.T) {
 	assert.Equal(t, "nl-1", nodes[0].(map[string]any)["node_name"])
 	assert.Equal(t, "active", nodes[0].(map[string]any)["status"])
 
-	// devices/ips отдаются валидным JSON (пустые массивы по умолчанию).
+	// devices/ips are returned as valid JSON (empty arrays by default).
 	assert.Equal(t, "[]", strings.TrimSpace(rawJSONField(t, rec.Body.Bytes(), "devices")))
 }
 
@@ -319,13 +319,13 @@ func TestAPI_SubscriptionsSetPlan(t *testing.T) {
 	assert.Equal(t, "active", sub["status"])
 	assert.NotNil(t, sub["expires_at"], "days=14 must set a future expiry")
 
-	// Строка реально обновлена.
+	// The row is really updated.
 	var row database.Subscription
 	require.NoError(t, db.GetDB().First(&row, subs[0].ID).Error)
 	require.NotNil(t, row.ExpiresAt)
 	assert.WithinDuration(t, time.Now().UTC().Add(14*24*time.Hour), *row.ExpiresAt, time.Minute)
 
-	// Аудит plan_changed.
+	// Audit plan_changed.
 	var audits []database.AuditLog
 	require.NoError(t, db.GetDB().Where("event = ?", database.AuditEventPlanChanged).Find(&audits).Error)
 	require.Len(t, audits, 1)
@@ -397,8 +397,8 @@ func TestAPI_SubscriptionsRevoke_AlreadyRevokedConflict(t *testing.T) {
 	srv, db := newSubscriptionTestServer(t)
 	subs := seedSubsForAPI(t, db)
 
-	// Первый отзыв проходит, второй — 409 stale: панель должна отличать
-	// «только что отозвал» от «уже было отозвано».
+	// The first revoke succeeds, the second one — 409 stale: the panel must
+	// distinguish "just revoked" from "already revoked".
 	first := do(t, srv, http.MethodPost, fmt.Sprintf("/admin/api/subscriptions/%d/revoke", subs[0].ID), testToken, "")
 	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
 
@@ -441,7 +441,7 @@ func TestAPI_SubscriptionsResetTraffic_NoActiveNodes(t *testing.T) {
 	srv, db := newSubscriptionTestServer(t)
 	subs := seedSubsForAPI(t, db)
 
-	// Ни одной привязки — сбрасывать нечего: 409 in_use, details.nodes=0.
+	// Not a single binding — nothing to reset: 409 in_use, details.nodes=0.
 	rec := do(t, srv, http.MethodPost, fmt.Sprintf("/admin/api/subscriptions/%d/reset-traffic", subs[0].ID), testToken, "")
 	require.Equal(t, http.StatusConflict, rec.Code)
 	assert.Contains(t, rec.Body.String(), "in_use")
@@ -469,7 +469,7 @@ func TestAPI_SubscriptionsResetTraffic_PartialFailure(t *testing.T) {
 		SubscriptionID: subs[0].ID, NodeID: nodeBad.ID, Status: database.SyncStatusActive,
 	}))
 
-	// Подменяем реестр клиентов: один узел отвечает, второй падает.
+	// Replace the client registry: one node answers, the other fails.
 	syncSvc := service.NewSyncService(db, service.NodeClients{
 		nodeOK.ID:  {Provision: &fakeVPNClient{}},
 		nodeBad.ID: {Provision: &fakeVPNClient{resetError: fmt.Errorf("panel unavailable")}},
@@ -485,7 +485,8 @@ func TestAPI_SubscriptionsResetTraffic_PartialFailure(t *testing.T) {
 	assert.Equal(t, float64(1), payload["failed_nodes"])
 	assert.Contains(t, payload, "warning", "partial failure must be visible to the admin")
 
-	// Аудит traffic_reset записан с числом успешных и упавших узлов.
+	// The traffic_reset audit is recorded with the number of successful and
+	// failed nodes.
 	var audits []database.AuditLog
 	require.NoError(t, db.GetDB().Where("event = ?", database.AuditEventTrafficReset).Find(&audits).Error)
 	require.Len(t, audits, 1)

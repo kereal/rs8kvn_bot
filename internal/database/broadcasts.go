@@ -71,7 +71,8 @@ func ParseBroadcastFilter(raw string) (BroadcastFilter, error) {
 	if err != nil {
 		return BroadcastFilter{}, fmt.Errorf("parse broadcast filter: %w", err)
 	}
-	if err := f.Validate(); err != nil {
+	err = f.Validate()
+	if err != nil {
 		return BroadcastFilter{}, err
 	}
 

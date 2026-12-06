@@ -3,9 +3,9 @@
   import { api } from '../lib/api.js'
   import { formatDate, bytesToGib, humanError } from '../lib/format.js'
 
-  // Локальное зеркало nodeLiveResult (admin/nodes.go). Канонический typedef
-  // живёт в lib/types.js (добавляется отдельно); при появлении там заменить
-  // аннотацию ниже на import('../lib/types.js').NodeLiveResponse.
+  // Local mirror of nodeLiveResult (admin/nodes.go). The canonical typedef
+  // lives in lib/types.js (added separately); once it lands, replace the
+  // annotation below with import('../lib/types.js').NodeLiveResponse.
   /** @typedef {{node_id: number, available: boolean, ping_latency_ms: number, ping_error?: string, clients: number, disabled: number, traffic_bytes: number, last_online: number}} NodeLiveResponse */
 
   let { id } = $props()
@@ -15,14 +15,14 @@
   let loading = $state(true)
   let error = $state('')
 
-  // Живые данные: отдельный ленивый запрос, загрузка карточки ноды не
-  // блокируется. Ошибка — тихая: карточка ноды остаётся рабочей.
+  // Live data: a separate lazy request, the node card load is not blocked.
+  // An error is silent: the node card keeps working.
   /** @type {NodeLiveResponse|null} */
   let live = $state(null)
   let liveFailed = $state(false)
   let livePending = $state(false)
 
-  // Карточка «Нода» читает существующий список нод: отдельного GET по id нет.
+  // The "Node" card reads the existing node list: there is no separate GET by id.
   async function load() {
     loading = true
     error = ''
@@ -43,7 +43,7 @@
     try {
       live = await api.get(`/admin/api/nodes/${id}/live`)
     } catch {
-      // Тихая деградация: живые данные показываем как «—».
+      // Silent degradation: show live data as "—".
       liveFailed = true
     } finally {
       livePending = false
@@ -133,8 +133,8 @@
 {/if}
 
 <style>
-  /* Карточки: та же сетка, что на карточке подписки. Без локальных стилей
-     панели слипались в столбик, а dl рендерился браузерными отступами. */
+  /* Cards: the same grid as on the subscription card. Without local styles
+     the row of meta blocks falls apart. */
   .cards {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));

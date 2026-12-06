@@ -34,8 +34,8 @@ type BroadcastStore interface {
 	InsertAuditLog(ctx context.Context, e *database.AuditLog) error
 }
 
-// BroadcastDeactivator выключает подписки пользователей, заблокировавших
-// бота, по итогам рассылки. Реализуется *service.SubscriptionService.
+// BroadcastDeactivator disables subscriptions of users who blocked the bot
+// after a broadcast. Implemented by *service.SubscriptionService.
 type BroadcastDeactivator interface {
 	DeactivateBlockedBroadcastRecipients(ctx context.Context, broadcastID uint) (*service.DeactivationResult, error)
 }
@@ -46,8 +46,8 @@ const (
 	broadcastsMaxLimit     = 200
 	broadcastErrorsPreview = 20
 	broadcastPlannedSlack  = 5 * time.Minute
-	// broadcastIdempotencyKeyMax — максимум символов в Idempotency-Key
-	// после trim (§4: 1..128).
+	// broadcastIdempotencyKeyMax is the maximum number of characters in an
+	// Idempotency-Key after trim (§4: 1..128).
 	broadcastIdempotencyKeyMax = 128
 )
 
@@ -93,9 +93,9 @@ type broadcastDetail struct {
 	SnapshotTaken bool                          `json:"snapshot_taken"`
 	ErrorsPreview []database.BroadcastSendError `json:"errors_preview"`
 
-	// Разобранный delivery_report (§4): списки получателей, которым не
-	// доставлено, и счётчик доставок. Ошибки ограничены
-	// broadcastErrorsPreview записями — отчёт может быть большим.
+	// Parsed delivery_report (§4): recipient lists that were not delivered and
+	// the delivery counter. Errors are limited to broadcastErrorsPreview records
+	// — the report can be large.
 	DeliveredCount int64                         `json:"delivered_count"`
 	Blocked        []int64                       `json:"blocked"`
 	Unreachable    []int64                       `json:"unreachable"`
@@ -182,7 +182,7 @@ func (s *Server) handleBroadcastAudience(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"count": count})
 }
 
-// handlePreviewBroadcast is the dry-run of the "Новая рассылка" form: it
+// handlePreviewBroadcast is the dry-run of the "New Broadcast" form: it
 // counts the audience with the same query the real send uses and returns the
 // message text parsed the way Telegram will render it. Nothing is created and
 // nothing is sent — the admin confirms the preview in a second step.
@@ -247,10 +247,10 @@ func (s *Server) handleCreateBroadcast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Идемпотентность до guard'а аудитории (§4): replay/conflict не зависят
-	// от текущего состава аудитории — после первого создания подписки могли
-	// быть отозваны или удалены, retry того же payload всё равно возвращает
-	// существующую рассылку.
+	// Idempotency sits ahead of the audience guard (§4): replay/conflict do not
+	// depend on the current audience composition — subscriptions may have been
+	// revoked or deleted after the first creation, a retry of the same payload
+	// still returns the existing broadcast.
 	err = s.broadcasts.ResolveBroadcastCreate(r.Context(), b)
 	if err != nil {
 		if !writeBroadcastIdempotencyError(w, err) {
@@ -283,8 +283,8 @@ func (s *Server) handleCreateBroadcast(w http.ResponseWriter, r *http.Request) {
 
 	err = s.broadcasts.CreateBroadcast(r.Context(), b)
 	if err != nil {
-		// Гонка: ключ вставили параллельно после resolve — классифицируем
-		// так же, как и pre-check.
+		// Race: the key was inserted in parallel after resolve — classify it the
+		// same way as in the pre-check.
 		if !writeBroadcastIdempotencyError(w, err) {
 			s.writeBroadcastStoreError(w, "create broadcast", err)
 		}
@@ -297,9 +297,9 @@ func (s *Server) handleCreateBroadcast(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toBroadcastDetail(b))
 }
 
-// writeBroadcastIdempotencyError рендерит replay (201 + существующая деталь,
-// без второго broadcast_created) и conflict (409 + details.existing_id);
-// false — ошибка другого рода, обрабатывается вызывающим.
+// writeBroadcastIdempotencyError renders replay (201 + existing detail, no
+// second broadcast_created) and conflict (409 + details.existing_id); false
+// means an error of another kind, handled by the caller.
 func writeBroadcastIdempotencyError(w http.ResponseWriter, err error) bool {
 	var (
 		replay   *database.BroadcastIdempotencyReplayError
@@ -308,8 +308,8 @@ func writeBroadcastIdempotencyError(w http.ResponseWriter, err error) bool {
 
 	switch {
 	case errors.As(err, &replay):
-		// Повтор того же payload: возвращаем существующую рассылку как
-		// есть, без второй строки и без второго broadcast_created (§4).
+		// Same payload repeated: return the existing broadcast as is, without a
+		// second row and without a second broadcast_created (§4).
 		writeJSON(w, http.StatusCreated, toBroadcastDetail(&replay.Existing))
 	case errors.As(err, &conflict):
 		writeError(w, http.StatusConflict, "conflict", "idempotency key already used with a different payload",
@@ -321,8 +321,9 @@ func writeBroadcastIdempotencyError(w http.ResponseWriter, err error) bool {
 	return true
 }
 
-// idempotencyKeyFromHeader читает и валидирует Idempotency-Key: после trim
-// обязателен и не длиннее 128 символов (§4). Нарушение — 400 validation.
+// idempotencyKeyFromHeader reads and validates the Idempotency-Key: after
+// trim it is mandatory and no longer than 128 characters (§4). A violation is
+// a 400 validation error.
 func idempotencyKeyFromHeader(w http.ResponseWriter, r *http.Request) (string, bool) {
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 
@@ -409,9 +410,9 @@ func (s *Server) handleCancelBroadcast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// canceled=false — кампания ушла из scheduled/running между pre-check и
-	// UPDATE (воркер или другой оператор). Ложный 200 + broadcast_canceled
-	// сообщал бы об отмене, которой не было.
+	// canceled=false — the campaign left scheduled/running between the pre-check
+	// and the UPDATE (worker or another operator). A false 200 +
+	// broadcast_canceled would report a cancellation that never happened.
 	if !canceled {
 		writeError(w, http.StatusConflict, "stale", "broadcast is no longer cancellable")
 
@@ -429,10 +430,10 @@ func (s *Server) handleRetryBroadcast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// scheduled допускается ради идемпотентного повтора: после первого retry
-	// кампания уже scheduled, и повторный HTTP-запрос обязан вернуть 200, а не
-	// 409. "Только failed" (W6) применяется к первому запуску и проверяется
-	// внутри ResetBroadcastRetry для всех прочих статусов.
+	// scheduled is allowed for the idempotent retry: after the first retry the
+	// campaign is already scheduled, and a repeated HTTP request must return 200
+	// instead of 409. "Only failed" (W6) applies to the first launch and is
+	// checked inside ResetBroadcastRetry for all other statuses.
 	if _, ok := s.broadcastForAction(w, r, id, "stale",
 		database.BroadcastStatusFailed, database.BroadcastStatusScheduled); !ok {
 		return
@@ -446,7 +447,8 @@ func (s *Server) handleRetryBroadcast(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !applied {
-		// Уже перепланована: повторный retry — no-op 200 без второго audit.
+		// Already rescheduled: a repeated retry is a 200 no-op without a second audit
+		// record.
 		s.writeBroadcastAfter(r.Context(), w, id)
 
 		return
@@ -666,7 +668,7 @@ func buildBroadcast(w http.ResponseWriter, payload *broadcastPayload) (*database
 		return nil, database.BroadcastFilter{}, false
 	}
 
-	// Validate() уже проверяет plan_type/subscription_status в едином месте
+	// Validate() already checks plan_type/subscription_status in one place
 	// (ParseBroadcastFilter → BroadcastFilter.Validate).
 	filterJSON, err := json.Marshal(filter)
 	if err != nil {
@@ -752,7 +754,8 @@ func parseBroadcastFilterQuery(w http.ResponseWriter, r *http.Request) (database
 		SubscriptionStatus: q.Get("subscription_status"),
 	}
 
-	if err := f.Validate(); err != nil {
+	err := f.Validate()
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "validation", "unknown filter value",
 			map[string]any{"filters": "plan_type: paid|free; subscription_status: active|revoked|all"})
 

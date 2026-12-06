@@ -9,23 +9,24 @@ import (
 	"gorm.io/gorm"
 )
 
-// Guard-предметы экрана «Рассылки» (doc/specs/admin/06-broadcasts.md §5):
-// правка черновика, удаление и повтор живут только на статусных переходах,
-// поэтому каждый отказ выражается sentinel-ошибкой.
+// Guards of the "Broadcasts" screen (doc/specs/admin/06-broadcasts.md §5):
+// draft editing, deletion and retry live only on status transitions,
+// so every refusal is expressed as a sentinel error.
 
 var (
-	// ErrBroadcastInvalid — черновик рассылки не прошёл валидацию полей
-	// (название, текст, фильтры). Детали поля — в *BroadcastFieldError.
+	// ErrBroadcastInvalid — the broadcast draft failed field validation
+	// (name, text, filters). Field details are in *BroadcastFieldError.
 	ErrBroadcastInvalid = errors.New("broadcast draft is invalid")
-	// ErrBroadcastLocked — операция запрещена текущим статусом рассылки
-	// (running нельзя править и удалять, повтор — только для failed).
+	// ErrBroadcastLocked — the operation is forbidden by the broadcast's
+	// current status (running cannot be edited or deleted, retry is only
+	// for failed).
 	ErrBroadcastLocked = errors.New("broadcast status does not allow the operation")
-	// ErrBroadcastAudienceEmpty — фильтр не выбрал ни одного получателя.
+	// ErrBroadcastAudienceEmpty — the filter selected no recipients.
 	ErrBroadcastAudienceEmpty = errors.New("broadcast audience is empty")
 )
 
-// BroadcastFieldError указывает поле черновика, не прошедшее валидацию,
-// чтобы HTTP-слой отдал details вида {"name": "…"} (ADR-0002 P9).
+// BroadcastFieldError names a draft field that failed validation,
+// so the HTTP layer returns details of the form {"name": "…"} (ADR-0002 P9).
 type BroadcastFieldError struct {
 	Field  string
 	Reason string
@@ -35,15 +36,15 @@ func (e *BroadcastFieldError) Error() string {
 	return "invalid broadcast draft: " + e.Field + ": " + e.Reason
 }
 
-// Unwrap связывает ошибку поля с sentinel'ом ErrBroadcastInvalid.
+// Unwrap links the field error with the ErrBroadcastInvalid sentinel.
 func (e *BroadcastFieldError) Unwrap() error { return ErrBroadcastInvalid }
 
 func invalidBroadcastField(field, reason string) error {
 	return &BroadcastFieldError{Field: field, Reason: reason}
 }
 
-// BroadcastOverview — карточка рассылки для списка и предпросмотра:
-// модель плюс вычисленные из JSON-полей флаги (снапшот снят, число ошибок).
+// BroadcastOverview — a broadcast card for the list and preview:
+// the model plus flags computed from JSON fields (snapshot taken, error count).
 type BroadcastOverview struct {
 	Broadcast
 
@@ -51,11 +52,12 @@ type BroadcastOverview struct {
 	ErrorCount    int64
 }
 
-// ListBroadcastOverviews возвращает страницу рассылок (id DESC — история
-// растёт, новее сверху) с общим числом после фильтра по статусу.
-// status "" = без фильтра. SnapshotTaken/ErrorCount вычисляются из
-// recipients_state/delivery_report каждой строки; повреждённый JSON не
-// роняет список — поля просто остаются нулевыми.
+// ListBroadcastOverviews returns a page of broadcasts (id DESC — the
+// history grows, newest on top) with the total count after filtering by
+// status.
+// status "" = no filter. SnapshotTaken/ErrorCount are computed from
+// recipients_state/delivery_report of each row; corrupt JSON does not
+// break the list — the fields simply stay zero.
 func (s *Service) ListBroadcastOverviews(ctx context.Context, status string, limit, offset int) ([]BroadcastOverview, int64, error) {
 	q := s.db.WithContext(ctx).Model(&Broadcast{})
 	if status != "" {
@@ -91,9 +93,10 @@ func (s *Service) ListBroadcastOverviews(ctx context.Context, status string, lim
 	return overviews, total, nil
 }
 
-// BroadcastSnapshotTaken сообщает, зафиксирован ли список получателей.
-// Список и деталь в панели читают флаг отсюда, иначе они расходятся: деталь
-// показывала «снимок не снят» даже у завершённой рассылки.
+// BroadcastSnapshotTaken reports whether the recipient list is frozen.
+// The list and the detail page in the panel read the flag from here;
+// otherwise they diverge: the detail page showed "snapshot not taken"
+// even for a completed broadcast.
 func BroadcastSnapshotTaken(b *Broadcast) bool {
 	state, err := parseBroadcastRecipientState(b)
 	if err != nil {
@@ -103,9 +106,9 @@ func BroadcastSnapshotTaken(b *Broadcast) bool {
 	return state.Snapshot
 }
 
-// CountBroadcastAudience считает аудиторию фильтра. Запрос переиспользует
-// broadcastAudienceQuery — тот же предикат, что и снапшот получателей,
-// поэтому предпросмотр в панели не может разойтись с фактической рассылкой.
+// CountBroadcastAudience counts the filter's audience. The query reuses
+// broadcastAudienceQuery — the same predicate as the recipient snapshot,
+// so the preview in the panel cannot diverge from the actual broadcast.
 func (s *Service) CountBroadcastAudience(ctx context.Context, f BroadcastFilter) (int64, error) {
 	var count int64
 
@@ -117,9 +120,10 @@ func (s *Service) CountBroadcastAudience(ctx context.Context, f BroadcastFilter)
 	return count, nil
 }
 
-// ValidateBroadcastDraft проверяет поля черновика: название 1..255 символов,
-// текст 1..4096 символов (лимит Telegram, бот режет длинный текст кусками),
-// значения фильтров из белого списка. Нарушение — *BroadcastFieldError
+// ValidateBroadcastDraft checks the draft fields: name 1..255 characters,
+// text 1..4096 characters (Telegram limit, the bot splits long text into
+// chunks), filter values from the whitelist. A violation is a
+// *BroadcastFieldError.
 // (errors.Is → ErrBroadcastInvalid).
 func ValidateBroadcastDraft(b *Broadcast) error {
 	if b == nil {
@@ -136,17 +140,18 @@ func ValidateBroadcastDraft(b *Broadcast) error {
 		return invalidBroadcastField("message_text", "текст обязателен, не длиннее 4096 символов")
 	}
 
-	if _, err := ParseBroadcastFilter(b.Filters); err != nil {
+	_, err := ParseBroadcastFilter(b.Filters)
+	if err != nil {
 		return invalidBroadcastField("filters", "неизвестное значение фильтра")
 	}
 
 	return nil
 }
 
-// UpdateBroadcastDraft правит черновик: name, filters, message_text,
-// planned_at, updated_at — и только пока status = 'scheduled'. Запущенную
-// или завершённую рассылку править нельзя (ErrBroadcastLocked).
-// UpdateBroadcast для этого не годится: он селектит другой набор колонок.
+// UpdateBroadcastDraft edits the draft: name, filters, message_text,
+// planned_at, updated_at — and only while status = 'scheduled'. A running
+// or finished broadcast cannot be edited (ErrBroadcastLocked).
+// UpdateBroadcast does not fit here: it selects a different set of columns.
 func (s *Service) UpdateBroadcastDraft(ctx context.Context, b *Broadcast) error {
 	if b == nil || b.ID == 0 {
 		return fmt.Errorf("update broadcast draft: %w", ErrBroadcastNotFound)
@@ -166,9 +171,10 @@ func (s *Service) UpdateBroadcastDraft(ctx context.Context, b *Broadcast) error 
 		return err
 	}
 
-	// Условие по статусу в самом UPDATE, а не только pre-check: ClaimBroadcast
-	// может атомарно перевести рассылку в running между чтением и записью.
-	// Без этого гейта правка применилась бы к уже запущенной кампании.
+	// The status condition is in the UPDATE itself, not only a pre-check:
+	// ClaimBroadcast can atomically move the broadcast to running between
+	// the read and the write. Without this gate, the edit would apply to an
+	// already running campaign.
 	result := s.db.WithContext(ctx).Model(&Broadcast{}).
 		Where("id = ? AND status = ?", b.ID, string(BroadcastStatusScheduled)).
 		Updates(map[string]any{
@@ -189,9 +195,10 @@ func (s *Service) UpdateBroadcastDraft(ctx context.Context, b *Broadcast) error 
 	return nil
 }
 
-// DeleteBroadcast удаляет строку рассылки. running удалять нельзя: воркер
-// держит кампанию и пишет в неё счётчики (ErrBroadcastLocked); завершённые
-// и отменённые удаляются вместе со своим отчётом.
+// DeleteBroadcast deletes the broadcast row. running cannot be deleted:
+// the worker owns the campaign and writes its counters into it
+// (ErrBroadcastLocked); completed and cancelled ones are deleted together
+// with their report.
 func (s *Service) DeleteBroadcast(ctx context.Context, id uint) error {
 	if id == 0 {
 		return fmt.Errorf("delete broadcast: %w", ErrBroadcastNotFound)
@@ -206,9 +213,10 @@ func (s *Service) DeleteBroadcast(ctx context.Context, id uint) error {
 		return fmt.Errorf("delete broadcast %d: %w", id, ErrBroadcastLocked)
 	}
 
-	// Условие `status <> 'running'` в самом DELETE, а не только pre-check:
-	// ClaimBroadcast может перевести рассылку в running между чтением и
-	// удалением, и воркер тогда продолжил бы слать по удалённой строке.
+	// The `status <> 'running'` condition is in the DELETE itself, not only a
+	// pre-check: ClaimBroadcast can move the broadcast to running between
+	// the read and the delete, and the worker would then keep sending for a
+	// deleted row.
 	result := s.db.WithContext(ctx).
 		Where("id = ? AND status <> ?", id, string(BroadcastStatusRunning)).
 		Delete(&Broadcast{})
@@ -223,21 +231,22 @@ func (s *Service) DeleteBroadcast(ctx context.Context, id uint) error {
 	return nil
 }
 
-// ResetBroadcastRetry возвращает провалившуюся рассылку в расписание вместе
-// с её failed-получателями: без сброса статусов ClaimBroadcastRecipients берёт
-// только pending, и повтор «ничего не отправлял».
+// ResetBroadcastRetry returns a failed broadcast to the schedule together
+// with its failed recipients: without resetting the statuses
+// ClaimBroadcastRecipients picks only pending ones, and the retry
+// "sent nothing".
 //
-// Правила:
-//   - допустимо только для failed; любая другая терминальная/текущая стадия —
-//     ErrBroadcastLocked (HTTP 409 stale);
-//   - failed и залипшие sending получатели → pending, LastError/Attempts
-//     сбрасываются, retry_at снимается; сообщение и аудитория не меняются;
-//   - повторный retry уже перепланированной рассылки (status=scheduled) —
-//     no-op успех: applied=false, дублей доставки не появляется. Вызывающий
-//     не пишет audit: факта повторного планирования не было.
+// Rules:
+//   - only allowed for failed; any other terminal/current stage is
+//     ErrBroadcastLocked;
+//   - failed and stuck sending recipients → pending; LastError/Attempts are
+//     reset and retry_at is cleared; the message and audience are not changed;
+//   - a repeated retry of an already rescheduled broadcast (status=scheduled)
+//     is a no-op success: applied=false, no duplicate deliveries appear.
+//     The caller writes no audit: no re-scheduling actually happened.
 //
-// Всё одной транзакцией: кампания и её JSON-снимок получателей меняются
-// вместе или не меняются вовсе.
+// Everything happens in one transaction: the campaign and its JSON
+// recipient snapshot change together or not at all.
 func (s *Service) ResetBroadcastRetry(ctx context.Context, id uint, now time.Time) (bool, error) {
 	if id == 0 {
 		return false, fmt.Errorf("reset broadcast retry: %w", ErrBroadcastNotFound)
@@ -258,8 +267,8 @@ func (s *Service) ResetBroadcastRetry(ctx context.Context, id uint, now time.Tim
 		}
 
 		if current.Status == string(BroadcastStatusScheduled) {
-			// Уже перепланована: повторный вызов не должен ни сбрасывать, ни
-			// дублировать получателей.
+			// Already rescheduled: a repeated call must neither reset nor
+			// duplicate the recipients.
 			return nil
 		}
 
@@ -294,8 +303,8 @@ func (s *Service) ResetBroadcastRetry(ctx context.Context, id uint, now time.Tim
 			"status":     string(BroadcastStatusScheduled),
 			"retry_at":   nil,
 			"updated_at": now.UTC(),
-			// Счётчики доставки не сбрасываются: они — фактическая история
-			// кампании, а retry только добавляет к ней новые исходы.
+			// Delivery counters are not reset: they are the actual history of the
+			// campaign, and the retry only adds new outcomes to it.
 			"recipients_state": current.RecipientsState,
 		})
 		if result.Error != nil {
@@ -313,6 +322,6 @@ func (s *Service) ResetBroadcastRetry(ctx context.Context, id uint, now time.Tim
 	return applied, nil
 }
 
-// countRunes — длина строки в символах (лимиты Telegram считаются символами,
-// не байтами).
+// countRunes — the length of a string in characters (Telegram limits are
+// counted in characters, not bytes).
 func countRunes(s string) int { return len([]rune(s)) }

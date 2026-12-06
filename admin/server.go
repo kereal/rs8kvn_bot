@@ -70,12 +70,12 @@ type Server struct {
 	nodeLive   NodeLiveSource // node detail: live panel read (SetNodeLiveSource)
 	syncQueue  SyncQueueStore // screen: sync queue (read-only)
 
-	// nodeRuntime — пересборка runtime-реестра клиентов после мутации ноды
-	// (SetNodeRuntimeSync). Без неё новый host/token и is_active применяются
-	// только после рестарта бота.
+	// nodeRuntime rebuilds the runtime client registry after a node mutation
+	// (SetNodeRuntimeSync). Without it the new host/token and is_active apply
+	// only after a bot restart.
 	nodeRuntime NodeRuntimeSync
-	// planNodesReconciler — DB-setup-фаза для активных подписок плана после
-	// замены набора нод (SetPlanNodeReconciler).
+	// planNodesReconciler is the DB-setup phase for active subscriptions of a
+	// plan after replacing the node set (SetPlanNodeReconciler).
 	planNodesReconciler PlanNodeReconciler
 
 	// screen: overview — aggregates over the domain tables (see database
@@ -84,12 +84,13 @@ type Server struct {
 	build     BuildInfo
 	startedAt time.Time
 
-	// payment — снимок активного платёжного режима из config.Config
-	// (SetPaymentConfig). Только чтение: панель провайдер не переключает.
+	// payment is a snapshot of the active payment mode from config.Config
+	// (SetPaymentConfig). Read-only: the panel does not switch the provider.
 	payment PaymentConfig
 
-	// nodeHealthLast — последний ручной health-check нод. Живёт только в
-	// памяти процесса: health не доменный факт и в БД не пишется.
+	// nodeHealthLast is the last manual health check of nodes. It lives only in
+	// the process memory: health is not a domain fact and is not written to the
+	// DB.
 	nodeHealthMu   sync.Mutex
 	nodeHealthLast *nodeHealthCheckResponse
 
@@ -158,8 +159,9 @@ func (s *Server) SetPaymentConfig(cfg PaymentConfig) {
 	s.payment = cfg
 }
 
-// NodeRuntimeSync пересобирает runtime-реестр клиентов нод из БД. Реализация
-// живёт в composition root: фабрики XUI/VPN-клиентов — не дело панели.
+// NodeRuntimeSync rebuilds the runtime registry of node clients from the DB.
+// The implementation lives in the composition root: XUI/VPN client factories
+// are not the panel's business.
 type NodeRuntimeSync interface {
 	SyncNodeRuntime(ctx context.Context) error
 }
@@ -171,7 +173,8 @@ func (s *Server) SetNodeRuntimeSync(sync NodeRuntimeSync) {
 	s.nodeRuntime = sync
 }
 
-// PlanNodeReconciler переносит активные подписки плана на новый набор нод.
+// PlanNodeReconciler moves the active subscriptions of a plan to the new node
+// set.
 type PlanNodeReconciler interface {
 	ReconcilePlanSubscriptions(ctx context.Context, planID uint) error
 }
@@ -292,19 +295,19 @@ func (s *Server) Start() error {
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		// Деактивация заблокировавших бот идёт синхронно: до 25 нод × 10 c
-		// (~250 c) на каждого получателя. При WriteTimeout 30 c ответ
-		// обрывался, а работа уже была выполнена («сделано на сервере, 500
-		// оператору»). Бюджет согласован с максимальной длительностью глубоких
-		// сервисных вызовов; быстрые экраны от этого не страдают.
+		// Deactivation of users who blocked the bot runs synchronously: up to 25
+		// nodes × 10 s (~250 s) per recipient. With a 30 s WriteTimeout the
+		// response was cut off while the work had already been done ("done on the
+		// server, 500 to the operator"). The budget is aligned with the maximum
+		// duration of deep service calls; fast screens do not suffer from it.
 		WriteTimeout: 5 * time.Minute,
 		IdleTimeout:  60 * time.Second,
 	}
 	server := s.server
 	s.mu.Unlock()
 
-	// Единственный лог старта панели: стартовое сообщение с URL печатает
-	// cmd/bot/main.go (там известен публичный URL и адрес привязки).
+	// The only panel startup log: the startup message with the URL is printed
+	// by cmd/bot/main.go (there the public URL and the bind address are known).
 	go func() {
 		defer logger.Recover("admin HTTP server")
 
@@ -435,8 +438,9 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 
-		// ADR-0002 P6: ответы API не кешируются ни прокси, ни браузером —
-		// в них деньги, персональные данные и секретные для оператора срезы.
+		// ADR-0002 P6: API responses are cached neither by a proxy nor by the
+		// browser — they contain money, personal data and operator-sensitive
+		// slices.
 		if strings.HasPrefix(r.URL.Path, "/admin/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}

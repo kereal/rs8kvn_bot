@@ -4,9 +4,9 @@
   import { formatDate, formatTime, humanError } from '../lib/format.js'
   import { createLatestGuard } from '../lib/latest.js'
 
-  // Русские подписи — локальный словарь экрана (spec 07 §7): опции select
-  // приходят с сервера (/admin/api/audit/events), подписи — отсюда. Новое
-  // событие, которого ещё нет в словаре, показывается своим кодом моноширинно.
+  // Russian labels are the screen's local dictionary (spec 07 §7): select
+  // options come from the server (/admin/api/audit/events) while the labels
+  // come from here. A new event missing from the dictionary shows as its code, in monospace.
   const EVENT_LABELS = {
     subscription_created: 'Подписка создана',
     trial_created: 'Пробная подписка создана',
@@ -93,14 +93,14 @@
   let filterEntityId = $state('')
   let fromDate = $state('')
   let toDate = $state('')
-  // Порядок по умолчанию — новые сверху (spec 07 §7); смена фильтров его
-  // не сбрасывает, а переключение на asc — явное действие пользователя.
+  // Default order — newest first (spec 07 §7); changing filters does not reset
+  // it, switching to asc is an explicit user action.
   let newestFirst = $state(true)
   let limit = $state(50)
   let offset = $state(0)
 
-  // Раскрытие: разворачивается одна строка; ответ /admin/api/audit/{id}
-  // кэшируется на время сессии списка — повторное раскрытие не рефетчит.
+  // Expansion: a single row expands; the /admin/api/audit/{id} response is
+  // cached for the lifetime of the list — re-expansion does not refetch.
   let expandedId = $state(null)
   let detailsCache = $state({})
 
@@ -116,7 +116,7 @@
     return ACTOR_LABELS[value] || value
   }
 
-  // null в old/new_state расшифровывается по семантике миграции 039.
+  // null in old/new_state is interpreted by the semantics of migration 039.
   function stateMeaning(event) {
     if (event.endsWith('_deleted')) return 'Сущность удалена — полей не осталось'
     if (event.endsWith('_created')) return 'Сущность создана — полей до этого не было'
@@ -144,7 +144,7 @@
     return JSON.stringify(value, null, 2)
   }
 
-  // ---- данные --------------------------------------------------------------
+  // ---- data --------------------------------------------------------------
   async function loadRegistry() {
     try {
       const data = await api.get('/admin/api/audit/events')
@@ -152,13 +152,13 @@
       entityTypes = data.entity_types || []
       actorTypes = data.actor_types || []
     } catch (err) {
-      // Реестр нужен только фильтрам: список продолжит работать, коды событий
-      // останутся видны как есть.
+      // The registry is only needed for filters: the list keeps working even if it
+      // fails, event codes simply stay visible as-is.
       console.warn('audit events registry failed', err)
     }
   }
 
-  // Гонка фильтров: ответ по старым фильтрам не перезаписывает новые строки.
+  // Filter race: a response for the old filters must not overwrite the new rows.
   const latest = createLatestGuard()
 
   async function load() {
@@ -194,8 +194,8 @@
     }
   }
 
-  // Смена фильтров/размера страницы возвращает к первой странице и сохраняет
-  // выбранный порядок (desc по умолчанию, spec 07 §7).
+  // Changing filters or the page size returns to the first page and keeps the
+  // selected order (desc by default, spec 07 §7).
   function applyFilters() {
     offset = 0
     load()
@@ -226,7 +226,7 @@
     try {
       detailsCache = { ...detailsCache, [row.id]: await api.get(`/admin/api/audit/${row.id}`) }
     } catch (err) {
-      // Раскрытие только для чтения: ошибка не роняет список.
+      // Expansion is read-only: an error does not take the list down.
       error = humanError(err)
     }
   }
@@ -243,13 +243,13 @@
     try {
       await navigator.clipboard.writeText(text)
     } catch {
-      // Буфер обмена недоступен — молча игнорируем, кнопка не критична.
+      // Clipboard unavailable — silently ignored, the button is not critical.
     }
   }
 
   onMount(() => {
-    // Карточки заказа/подписки/инвайта кладут предустановку сюда (одноразовый
-    // ключ): открываем журнал сразу отфильтрованным по их сущности.
+    // Order/subscription/invite cards put a preset here (a one-shot key): the
+    // audit log opens already filtered to their entity.
     const search = sessionStorage.getItem('admin_search')
     if (search) {
       sessionStorage.removeItem('admin_search')
@@ -260,7 +260,7 @@
           if (preset.entity_id) filterEntityId = String(preset.entity_id)
         }
       } catch {
-        // мусор в хранилище — игнорируем
+        // garbage in storage — ignored
       }
     }
     loadRegistry()
@@ -505,8 +505,8 @@
     white-space: nowrap;
   }
 
-  /* Цвета бейджей — из темы: жёсткие тёмные оттенки в тёмной теме были
-     почти не видны на тёмном фоне. */
+  /* Badge colors come from the theme: hard-coded dark shades were almost
+     invisible on the dark background of the dark theme. */
   .actor-admin {
     border-color: color-mix(in srgb, var(--warn) 55%, transparent);
     color: var(--warn);
@@ -562,9 +562,9 @@
     padding: 8px;
     border: 1px solid var(--border);
     border-radius: 6px;
-    /* Фон и цвет — из темы: в тёмной теме блок остаётся тёмным, текст
-       читаемым. Раньше здесь был жёсткий белый фон с цветом страницы. */
-    background: var(--bg);
+    /* Background and color come from the theme: in the dark theme the block
+       stays dark and the text readable. It used to be a hardcoded white
+       background with the page color. */
     color: var(--text);
     font-size: 12px;
   }

@@ -18,10 +18,10 @@ import (
 	"go.uber.org/zap"
 )
 
-// NodeStore — узкий контракт экрана «Ноды». Конкретный *database.Service
-// удовлетворяет ему. CreateNodeAdmin оборачивает ботовский CreateNode
-// валидацией и аудитом; GetNodeByID возвращает ноду целиком (с токеном) для
-// health-пинга — токен в ответ не идёт.
+// NodeStore is the narrow contract of the "Nodes" screen. The concrete
+// *database.Service satisfies it. CreateNodeAdmin wraps the bot's CreateNode
+// with validation and auditing; GetNodeByID returns the node in full (with
+// the token) for the health ping — the token does not go into the response.
 type NodeStore interface {
 	ListNodeOverviews(ctx context.Context) ([]database.NodeOverview, error)
 	GetNodeOverview(ctx context.Context, id uint) (database.NodeOverview, error)
@@ -33,8 +33,8 @@ type NodeStore interface {
 	GetNodeByID(ctx context.Context, id uint) (*database.Node, error)
 }
 
-// nodeItem — DTO ответа. api_token в DTO не попадает никогда (P16):
-// вместо секрета — has_api_token.
+// nodeItem is the response DTO. api_token never gets into the DTO (P16):
+// instead of the secret — has_api_token.
 type nodeItem struct {
 	ID                 uint      `json:"id"`
 	Name               string    `json:"name"`
@@ -50,8 +50,8 @@ type nodeItem struct {
 	UpdatedAt          time.Time `json:"updated_at"`
 }
 
-// nodePayload — тело create/PUT. Write-only: нигде не сериализуется.
-// В PUT пустая api_token = «не менять».
+// nodePayload is the body of create/PUT. Write-only: it is never serialized.
+// In PUT an empty api_token means "do not change".
 type nodePayload struct {
 	Name            string `json:"name"`
 	Type            string `json:"type"`
@@ -144,12 +144,12 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Runtime-снимок обновляется только после физического удаления строки:
-	// guard 409 in_use выше уже отсёк ссылающиеся ноды.
+	// The runtime snapshot is updated only after the row is physically deleted:
+	// the 409 in_use guard above has already cut off referencing nodes.
 	s.refreshNodeRuntime(r.Context(), "delete node")
 
-	// Удалённая строка без счётчиков (они обнулились вместе с зависимостями):
-	// UI показывает, что именно удалил.
+	// The deleted row without counters (they were zeroed together with the
+	// dependencies): the UI shows exactly what was deleted.
 	item, err := toNodeItem(database.NodeOverview{Node: node})
 	if err != nil {
 		s.writeStoreError(w, "delete node", err)
@@ -194,9 +194,10 @@ func (s *Server) handlePutPlanNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// DB-setup-фаза для существующих активных подписок плана: новые ноды →
-	// pending_add, удалённые → pending_remove. Ошибка возвращается оператору:
-	// без неё воркеру нечего ретраить (внешняя отдача — best-effort внутри).
+	// DB-setup phase for the existing active subscriptions of a plan: new nodes
+	// -> pending_add, removed -> pending_remove. The error is returned to the
+	// operator: without it the worker has nothing to retry (external delivery is
+	// best-effort inside).
 	if s.planNodesReconciler != nil {
 		err = s.planNodesReconciler.ReconcilePlanSubscriptions(r.Context(), id)
 		if err != nil {
@@ -213,10 +214,11 @@ func (s *Server) handlePutPlanNodes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"node_ids": ids})
 }
 
-// refreshNodeRuntime пересобирает runtime-реестр клиентов после коммита
-// DB-мутации ноды. Мутация уже состоялась, поэтому ошибка не превращается в
-// 500 для оператора (иначе «сделано на сервере, ошибка в панели»): она
-// логируется, а следующий mutation/рестарт восстановит снимок.
+// refreshNodeRuntime rebuilds the runtime client registry after the node DB
+// mutation is committed. The mutation has already happened, so the error is
+// not turned into a 500 for the operator (otherwise "done on the server, error
+// in the panel"): it is logged, and the next mutation or restart restores the
+// snapshot.
 func (s *Server) refreshNodeRuntime(ctx context.Context, op string) {
 	if s.nodeRuntime == nil {
 		return
@@ -228,8 +230,8 @@ func (s *Server) refreshNodeRuntime(ctx context.Context, op string) {
 	}
 }
 
-// nodeHealthResult — результат ручной диагностики. Ошибка сети — данные, а не
-// ошибка протокола: хендлер отвечает 200 c available:false.
+// nodeHealthResult is the result of manual diagnostics. A network error is
+// data, not a protocol error: the handler answers 200 with available:false.
 type nodeHealthResult struct {
 	Available bool   `json:"available"`
 	LatencyMS int64  `json:"latency_ms"`
@@ -267,13 +269,13 @@ func (s *Server) handleNodeHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.checkNodeHealth(r, node))
 }
 
-// checkNodeHealth пингует панель через готовый xui.Client.Ping — сетевой код
-// не дублируется. Новый HTTP-клиент не открывается: NewClient строит клиента
-// с тем же транспортом, что и провижининг.
+// checkNodeHealth pings the panel with the ready-made xui.Client.Ping — the
+// network code is not duplicated. No new HTTP client is opened: NewClient
+// builds a client with the same transport as provisioning.
 func (s *Server) checkNodeHealth(r *http.Request, node *database.Node) nodeHealthResult {
 	result := nodeHealthResult{CheckedAt: time.Now().UTC().Format(time.RFC3339)}
 
-	// Кривой host — результат диагностики (available:false), а не ошибка API.
+	// A bad host is a diagnostics result (available:false), not an API error.
 	client, err := xui.NewClient(node.Host, node.APIToken)
 	if err != nil {
 		result.Error = sanitizeNodeHealthError(err.Error(), node)
@@ -301,14 +303,14 @@ func (s *Server) checkNodeHealth(r *http.Request, node *database.Node) nodeHealt
 }
 
 // NodeLiveSource is the narrow service contract for the live read on the node
-// detail page (SetNodeLiveSource). Как /traffic у подписок: единственный
-// эндпоинт экрана «Ноды», который опрашивает панели, поэтому он отдельный и
-// не входит в NodeStore.
+// detail page (SetNodeLiveSource). Like /traffic for subscriptions: the only
+// endpoint of the "Nodes" screen that polls panels, so it is separate and is
+// not part of NodeStore.
 type NodeLiveSource interface {
 	GetNodeLive(ctx context.Context, nodeID uint) (*service.NodeLiveInfo, error)
 }
 
-// nodeLiveResult — DTO ответа GET /admin/api/nodes/{id}/live.
+// nodeLiveResult is the response DTO of GET /admin/api/nodes/{id}/live.
 type nodeLiveResult struct {
 	NodeID        uint   `json:"node_id"`
 	Available     bool   `json:"available"`
@@ -317,20 +319,20 @@ type nodeLiveResult struct {
 	Clients       int    `json:"clients"`
 	Disabled      int    `json:"disabled"`
 	TrafficBytes  int64  `json:"traffic_bytes"`
-	// LastOnline — unix ms из панели, 0 = нет данных.
+	// LastOnline is unix ms from the panel, 0 = no data.
 	LastOnline int64 `json:"last_online"`
 }
 
 // SetNodeLiveSource wires the live node read for the node detail page. Without
-// it the endpoint answers 503: опрос панелей — тяжёлый вызов, остальной экран
-// работает и без него.
+// it the endpoint answers 503: polling panels is a heavy call, the rest of the
+// screen works without it.
 func (s *Server) SetNodeLiveSource(src NodeLiveSource) {
 	s.nodeLive = src
 }
 
-// handleNodeLive отвечает за живые данные ноды: пинг панели и суммарный
-// трафик её активных клиентов. Best-effort: недоступность панели — данные
-// (available:false), а не ошибка протокола.
+// handleNodeLive answers for the live data of a node: a panel ping and the
+// total traffic of its active clients. Best-effort: an unavailable panel is
+// data (available:false), not a protocol error.
 func (s *Server) handleNodeLive(w http.ResponseWriter, r *http.Request) {
 	if s.nodeLive == nil {
 		writeError(w, http.StatusServiceUnavailable, "internal",
@@ -344,7 +346,7 @@ func (s *Server) handleNodeLive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 404 на неизвестную ноду — sentinel из store; живой опрос дальше.
+	// 404 for an unknown node — a sentinel from the store; live polling goes on.
 	_, err := s.nodes.GetNodeByID(r.Context(), id)
 	if err != nil {
 		s.writeStoreError(w, "load node for live", err)
@@ -371,9 +373,9 @@ func (s *Server) handleNodeLive(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// payloadToNode переводит тело запроса в модель. inbound_ids сериализуется в
-// TEXT-JSON; api_token передаётся как есть — пустая строка в PUT означает
-// «не менять» и обрабатывается в репозитории.
+// payloadToNode converts the request body into the model. inbound_ids is
+// serialized as TEXT-JSON; api_token is passed as is — an empty string in PUT
+// means "do not change" and is handled in the repository.
 func payloadToNode(payload *nodePayload) *database.Node {
 	return &database.Node{
 		Name:            payload.Name,
@@ -408,8 +410,8 @@ func toNodeItem(row database.NodeOverview) (nodeItem, error) {
 	}, nil
 }
 
-// writeNode строит DTO из свежей строки (счётчики, timestamps, актуальный
-// признак токена) — один SELECT на мутацию, N+1 нет.
+// writeNode builds the DTO from the fresh row (counters, timestamps, current
+// token flag) — one SELECT per mutation, no N+1.
 func writeNode(w http.ResponseWriter, status int, s *Server, r *http.Request, id uint) {
 	row, err := s.nodes.GetNodeOverview(r.Context(), id)
 	if err != nil {
@@ -444,16 +446,16 @@ func decodePlanNodesPayload(w http.ResponseWriter, r *http.Request) (*planNodesP
 	return &payload, ok
 }
 
-// planNodesPayload — тело PUT /admin/api/plans/{id}/nodes: полная замена
-// набора нод плана.
+// planNodesPayload is the body of PUT /admin/api/plans/{id}/nodes: a full
+// replacement of the plan's node set.
 type planNodesPayload struct {
 	NodeIDs []uint `json:"node_ids"`
 }
 
-// decodeJSONBody декодирует JSON-тело с лимитом размера, DisallowUnknownFields
-// (P4) и отказом JSON-хвоста после документа. Content-Type, если задан, должен
-// быть application/json (P4); всё остальное — 415, чтобы кривой клиент не
-// думал, что запрос принят.
+// decodeJSONBody decodes the JSON body with a size limit, DisallowUnknownFields
+// (P4) and a refusal of a JSON tail after the document. Content-Type, if set,
+// must be application/json (P4); everything else — 415, so that a malformed
+// client does not think the request was accepted.
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, target any) bool {
 	if ct := strings.TrimSpace(strings.ToLower(r.Header.Get("Content-Type"))); !strings.HasPrefix(ct, "application/json") {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
@@ -483,12 +485,12 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, target any) bool {
 	return true
 }
 
-// writeErrorDetails добавляет details к стандартному конверту ошибки (P9).
+// writeErrorDetails adds details to the standard error envelope (P9).
 func writeErrorDetails(w http.ResponseWriter, status int, code, message string, details map[string]any) {
 	writeJSON(w, status, map[string]any{"code": code, "message": message, "details": details})
 }
 
-// writeNodeInvalidError выводит ошибку валидации с details{field: причина}.
+// writeNodeInvalidError outputs a validation error with details{field: reason}.
 func writeNodeInvalidError(w http.ResponseWriter, err error) {
 	var fieldErr *database.NodeFieldError
 	if errors.As(err, &fieldErr) {
@@ -501,7 +503,8 @@ func writeNodeInvalidError(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusBadRequest, "validation", err.Error())
 }
 
-// writeNodeInUseError выводит 409 in_use со счётчиками зависимостей в details.
+// writeNodeInUseError outputs 409 in_use with the dependency counters in
+// details.
 func writeNodeInUseError(w http.ResponseWriter, err error) {
 	var inUse *database.NodeInUseError
 	if errors.As(err, &inUse) && len(inUse.Details) > 0 {

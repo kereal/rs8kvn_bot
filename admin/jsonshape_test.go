@@ -1,12 +1,14 @@
 package admin
 
-// Guard от расхождения ключей: каждый json-тег в DTO пакета admin должен
-// встречаться в коде панели (admin/src/**). Тест ловит самый частый класс
-// регрессий — переименовали поле DTO и забыли вью: экран молча показывает
-// пустую ячейку, потому что JSON.parse не падает на отсутствующем ключе.
+// Guard against key divergence: every json tag in the DTOs of package admin
+// must be present in the panel code (admin/src/**). The test catches the most
+// common class of regressions — a DTO field was renamed and the view was
+// forgotten: the screen silently shows an empty cell, because JSON.parse does
+// not fail on a missing key.
 //
-// Сравнение по тексту, а не по AST Svelte: панель читает ключи и в шаблонах
-// ({row.sent_count}), и в скриптах (item.total), а бандлер их не переименовывает.
+// Comparison is by text, not by the Svelte AST: the panel reads keys both in
+// templates ({row.sent_count}) and in scripts (item.total), and the bundler
+// does not rename them.
 
 import (
 	"go/ast"
@@ -23,7 +25,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// collectJSONTags возвращает множество json-имён из структур пакета admin.
+// collectJSONTags returns the set of json names from the structs of package
+// admin.
 func collectJSONTags(t *testing.T) map[string]string {
 	t.Helper()
 
@@ -95,8 +98,8 @@ func reflectTagValue(structTag, key string) (string, bool) {
 	return "", false
 }
 
-// panelSource склеивает весь фронтенд панели в одну строку: ключ считается
-// прочитанным, если он встречается где угодно в admin/src.
+// panelSource glues the whole panel frontend into one line: a key counts as
+// read if it occurs anywhere in admin/src.
 func panelSource(t *testing.T) string {
 	t.Helper()
 
@@ -139,8 +142,8 @@ func panelSource(t *testing.T) string {
 	return builder.String()
 }
 
-// TestPanelReadsEveryJSONKey — json-тег без упоминания в admin/src означает
-// либо мёртвое поле в DTO, либо забытую вью.
+// TestPanelReadsEveryJSONKey — a json tag without a mention in admin/src
+// means either a dead field in the DTO or a forgotten view.
 func TestPanelReadsEveryJSONKey(t *testing.T) {
 	t.Parallel()
 

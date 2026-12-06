@@ -23,11 +23,11 @@ func TestNodesHealthCheck_AggregatesWithoutFailing(t *testing.T) {
 
 	srv, _ := newTestServer(t)
 
-	// Живая панель.
+	// Live panel.
 	healthyBody := fmt.Sprintf(`{"name":"alive","type":"3x-ui","host":%q,"subscription_url":"https://sub.example.com/s/","inbound_ids":[1],"api_token":"alive-token","is_active":true}`, healthy.URL)
 	createNodeViaAPI(t, srv, healthyBody)
 
-	// Панель отвечает 500 — недоступна, но прогон продолжается.
+	// The panel answers 500 — unavailable, but the run continues.
 	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
@@ -36,7 +36,8 @@ func TestNodesHealthCheck_AggregatesWithoutFailing(t *testing.T) {
 	deadBody := fmt.Sprintf(`{"name":"dead","type":"3x-ui","host":%q,"subscription_url":"https://sub.example.com/s/","inbound_ids":[1],"api_token":"dead-token","is_active":true}`, dead.URL)
 	createNodeViaAPI(t, srv, deadBody)
 
-	// fetch-нода: health-клиента нет — не вызывается и не роняет прогон.
+	// fetch node: no health client — it is not called and does not break the
+	// run.
 	createNodeViaAPI(t, srv, `{"name":"fetcher","type":"fetch","host":"","subscription_url":"https://sub.example.com/s/","inbound_ids":[],"api_token":"","is_active":true}`)
 
 	rec := do(t, srv, http.MethodPost, "/admin/api/nodes/health/check", testToken, "")
@@ -82,7 +83,7 @@ func TestNodesHealthLast_EmptyThenStored(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &empty))
 	assert.Nil(t, empty.CheckedAt)
 	assert.Empty(t, empty.Items)
-	assert.Contains(t, rec.Body.String(), `"items":[]`) // items — [], а не null
+	assert.Contains(t, rec.Body.String(), `"items":[]`) // items is [], not null
 
 	createNodeViaAPI(t, srv, `{"name":"fetcher","type":"fetch","host":"","subscription_url":"https://sub.example.com/s/","inbound_ids":[],"api_token":"","is_active":true}`)
 
@@ -111,8 +112,8 @@ func TestNodesHealthCheck_RequiresToken(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
-// Текст ошибки — свободная строка HTTP-клиента: токен и credentials в URL не
-// должны попасть в ответ.
+// The error text is a free-form HTTP client string: the token and credentials
+// in the URL must not get into the response.
 func TestSanitizeNodeHealthError(t *testing.T) {
 	t.Parallel()
 

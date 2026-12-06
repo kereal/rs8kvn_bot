@@ -77,8 +77,8 @@ func broadcastPayloadJSON(name, text, filters string, planned string) string {
 	return fmt.Sprintf(`{"name":%q,"message_text":%q,"filters":%s,"planned_at":%s}`, name, text, filters, plannedPart)
 }
 
-// doCreateBroadcast отправляет POST /admin/api/broadcasts с валидным
-// уникальным Idempotency-Key — после миграции 042 ключ обязателен (§4).
+// doCreateBroadcast sends POST /admin/api/broadcasts with a valid unique
+// Idempotency-Key — after migration 042 the key is mandatory (§4).
 func doCreateBroadcast(t *testing.T, srv *Server, key, body string) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -112,16 +112,16 @@ func TestAPI_BroadcastsCreate(t *testing.T) {
 	assert.Equal(t, "Чёрная пятница", detail["name"])
 	assert.Equal(t, "scheduled", detail["status"])
 	assert.Equal(t, "Скидки!", detail["message_text"])
-	// filters отдаются распарсенным объектом, message-текст — целиком (черновик).
+	// filters is returned as a parsed object, the message text — in full (draft).
 	assert.Equal(t, map[string]any{}, detail["filters"])
 	assert.NotEmpty(t, detail["filters_text"])
 	assert.Contains(t, detail, "errors_preview")
 	assert.Contains(t, detail, "snapshot_taken")
 
-	// Полный delivery_report не отдаётся нигде (§4).
+	// The full delivery_report is never returned anywhere (§4).
 	assert.NotContains(t, rec.Body.String(), "delivery_report")
 
-	// Аудит: broadcast_created от админа, без полного текста.
+	// Audit: broadcast_created from an admin, without the full text.
 	rows := auditRowsByEvent(t, db, "broadcast_created")
 	require.Len(t, rows, 1)
 	assert.Equal(t, string(database.EntityBroadcast), string(rows[0].EntityType))
@@ -136,8 +136,8 @@ func TestAPI_BroadcastsCreate_RejectsNonJSONContentType(t *testing.T) {
 
 	srv, _ := newTestServer(t)
 
-	// P4: мутации принимают только application/json; кривой клиент получает
-	// 415, а не молчаливый успех.
+	// P4: mutations accept only application/json; a malformed client gets 415
+	// instead of a silent success.
 	rec := doWithHeaders(t, srv, http.MethodPost, "/admin/api/broadcasts", testToken,
 		broadcastPayloadJSON("ct", "Текст", "{}", ""),
 		map[string]string{"Content-Type": "text/plain", "Idempotency-Key": "ct-reject"})
@@ -151,8 +151,8 @@ func TestAPI_BroadcastsCreate_PlannedAtNormalizedToUTC(t *testing.T) {
 	srv, db := newTestServer(t)
 	seedBroadcastAudience(t, db, 710001, 1)
 
-	// P15: время в API — RFC3339 UTC. Клиент шлёт смещение +03:00 — сервер
-	// хранит и отдаёт тот же момент в UTC.
+	// P15: time in the API is RFC3339 UTC. The client sends a +03:00 offset — the
+	// server stores and returns the same moment in UTC.
 	rec := doCreateBroadcast(t, srv, "planned-utc",
 		broadcastPayloadJSON("utc", "Текст", "{}", "2026-12-10T14:30:00+03:00"))
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
@@ -247,9 +247,9 @@ func TestAPI_BroadcastsCreate_IdempotencyKey(t *testing.T) {
 		var created map[string]any
 		require.NoError(t, json.Unmarshal(first.Body.Bytes(), &created))
 
-		// После первого создания аудитория опустела: подписка отозвана.
-		// Retry того же payload обязан вернуть replay, а не 409 audience
-		// empty — идемпотентность не зависит от текущего состава аудитории.
+		// The audience emptied after the first creation: the subscription was
+		// revoked. A retry of the same payload must return a replay, not a 409
+		// audience empty — idempotency does not depend on the current audience.
 		require.NoError(t, db.GetDB().Model(&database.Subscription{}).
 			Where("telegram_id = ?", int64(705004)).
 			Update("status", string(database.SubscriptionStatusRevoked)).Error)
@@ -266,7 +266,8 @@ func TestAPI_BroadcastsCreate_IdempotencyKey(t *testing.T) {
 		assert.Len(t, broadcasts, 1)
 		assert.Len(t, auditRowsByEvent(t, db, "broadcast_created"), 1)
 
-		// Конфликт тоже не зависит от аудитории: тот же ключ, другой payload.
+		// The conflict also does not depend on the audience: same key, different
+		// payload.
 		third := doWithHeaders(t, srv, http.MethodPost, "/admin/api/broadcasts", testToken,
 			broadcastPayloadJSON("Другой", "Текст", "{}", ""), headers)
 		require.Equal(t, http.StatusConflict, third.Code, third.Body.String())
@@ -346,7 +347,7 @@ func TestAPI_BroadcastsUpdate_Draft(t *testing.T) {
 	assert.Equal(t, "Новый текст", detail["message_text"])
 	assert.Equal(t, map[string]any{"subscription_status": "all"}, detail["filters"])
 
-	// Аудит: old/new содержат только изменившиеся поля, текст — хэшем.
+	// Audit: old/new contain only changed fields, the text — a hash.
 	rows := auditRowsByEvent(t, db, "broadcast_updated")
 	require.Len(t, rows, 1)
 	require.NotNil(t, rows[0].OldState)
@@ -384,12 +385,12 @@ func TestAPI_BroadcastsCancel(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &detail))
 	assert.Equal(t, "canceled", detail["status"])
 
-	// Аудит отмены.
+	// Cancellation audit.
 	rows := auditRowsByEvent(t, db, "broadcast_canceled")
 	require.Len(t, rows, 1)
 	assert.Equal(t, string(database.ActorAdmin), string(rows[0].ActorType))
 
-	// Повторная отмена завершённой — 409 stale.
+	// Second cancellation of a completed one — 409 stale.
 	rec = do(t, srv, http.MethodPost, fmt.Sprintf("/admin/api/broadcasts/%d/cancel", b.ID), testToken, "")
 	require.Equal(t, http.StatusConflict, rec.Code)
 	assert.Contains(t, rec.Body.String(), "stale")
@@ -408,21 +409,21 @@ func TestAPI_BroadcastsRetry(t *testing.T) {
 	var detail map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &detail))
 	assert.Equal(t, "scheduled", detail["status"])
-	// last_error сохраняется: админ должен видеть причину провала.
+	// last_error is preserved: the admin must see the reason for the failure.
 	assert.NotEmpty(t, detail["retry_count"])
 
 	rows := auditRowsByEvent(t, db, "broadcast_retried")
 	require.Len(t, rows, 1)
 
-	// Повторный retry уже scheduled-рассылки — идемпотентный 200 без второго
-	// audit: дублей доставки и ложных событий быть не должно (W6).
+	// A repeated retry of an already scheduled broadcast — idempotent 200 without
+	// a second audit record: no duplicate delivery or false events (W6).
 	rec = do(t, srv, http.MethodPost, fmt.Sprintf("/admin/api/broadcasts/%d/retry", b.ID), testToken, "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &detail))
 	assert.Equal(t, "scheduled", detail["status"])
 	assert.Len(t, auditRowsByEvent(t, db, "broadcast_retried"), 1)
 
-	// Завершённую рассылку повторять нельзя: 409 stale.
+	// A completed broadcast cannot be repeated: 409 stale.
 	done := seedBroadcast(t, db, "Завершена", string(database.BroadcastStatusCompleted))
 	rec = do(t, srv, http.MethodPost, fmt.Sprintf("/admin/api/broadcasts/%d/retry", done.ID), testToken, "")
 	require.Equal(t, http.StatusConflict, rec.Code)
@@ -472,7 +473,7 @@ func TestAPI_BroadcastsDeactivate_PartialFailure(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 	assert.Equal(t, float64(2), payload["revoked"])
 	assert.Equal(t, float64(1), payload["failed"])
-	// Частичный сбой доезжает до панели, чтобы UI показал предупреждение.
+	// A partial failure reaches the panel so the UI shows a warning.
 	assert.Contains(t, payload["error"], "panel unreachable")
 }
 
@@ -488,7 +489,7 @@ func TestAPI_BroadcastsDeactivate_Guards(t *testing.T) {
 	require.Equal(t, http.StatusConflict, rec.Code)
 	assert.Contains(t, rec.Body.String(), "stale")
 
-	// Завершённая, но без заблокировавших — 409 in_use, details.blocked=0.
+	// Completed, but without blocked users — 409 in_use, details.blocked=0.
 	done := seedBroadcast(t, db, "Чистая", string(database.BroadcastStatusCompleted))
 	rec = do(t, srv, http.MethodPost, fmt.Sprintf("/admin/api/broadcasts/%d/deactivate-blocked", done.ID), testToken, "")
 	require.Equal(t, http.StatusConflict, rec.Code)
@@ -508,12 +509,12 @@ func TestAPI_BroadcastsDelete(t *testing.T) {
 	running := seedBroadcast(t, db, "Идёт", string(database.BroadcastStatusRunning))
 	done := seedBroadcast(t, db, "Завершённая", string(database.BroadcastStatusCompleted))
 
-	// running удалять нельзя.
+	// running cannot be deleted.
 	rec := do(t, srv, http.MethodDelete, fmt.Sprintf("/admin/api/broadcasts/%d", running.ID), testToken, "")
 	require.Equal(t, http.StatusConflict, rec.Code)
 	assert.Contains(t, rec.Body.String(), "in_use")
 
-	// Завершённая удаляется.
+	// Completed one is deleted.
 	rec = do(t, srv, http.MethodDelete, fmt.Sprintf("/admin/api/broadcasts/%d", done.ID), testToken, "")
 	require.Equal(t, http.StatusOK, rec.Code)
 
@@ -521,7 +522,7 @@ func TestAPI_BroadcastsDelete(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 	assert.Equal(t, true, payload["deleted"])
 
-	// Аудит удаления.
+	// Deletion audit.
 	rows := auditRowsByEvent(t, db, "broadcast_deleted")
 	require.Len(t, rows, 1)
 
@@ -547,14 +548,14 @@ func TestAPI_BroadcastsList_NoDeliveryReport(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 	assert.Equal(t, int64(2), payload.Total)
 	require.Len(t, payload.Items, 2)
-	// Сортировка id DESC — новее сверху.
+	// Sorting by id DESC — newest on top.
 	assert.Equal(t, "Вторая", payload.Items[0]["name"])
 
-	// Полный отчёт и текст сообщения в список не попадают.
+	// The full report and message text do not get into the list.
 	assert.NotContains(t, rec.Body.String(), "delivery_report")
 	assert.NotContains(t, rec.Body.String(), "message_text")
 
-	// Фильтр по статусу.
+	// Filter by status.
 	rec = do(t, srv, http.MethodGet, "/admin/api/broadcasts?status=scheduled", testToken, "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
@@ -594,9 +595,9 @@ func TestAPI_BroadcastsDetail_ErrorsPreview(t *testing.T) {
 	assert.Equal(t, float64(800000), first["telegram_id"])
 }
 
-// Разобранный delivery_report на карточке: blocked/unreachable — списки id,
-// errors — с лимитом 20, delivered_count — из списка доставленных. Полный
-// delivery_report по-прежнему наружу не отдаётся (§4).
+// Parsed delivery_report on the card: blocked/unreachable — id lists, errors
+// — limited to 20, delivered_count — from the delivered list. The full
+// delivery_report is still not exposed (§4).
 func TestAPI_BroadcastsDetail_DeliveryReport(t *testing.T) {
 	t.Parallel()
 
@@ -642,7 +643,7 @@ func TestAPI_BroadcastsDetail_DeliveryReport(t *testing.T) {
 	assert.Equal(t, "ошибка 0", first["error"])
 }
 
-// Без отчёта (пустой "{}") разобранные списки — пустые массивы, а не null.
+// Without a report (empty "{}") the parsed lists are empty arrays, not null.
 func TestAPI_BroadcastsDetail_DeliveryReportEmpty(t *testing.T) {
 	t.Parallel()
 
@@ -663,8 +664,8 @@ func TestAPI_BroadcastsDetail_DeliveryReportEmpty(t *testing.T) {
 	}
 }
 
-// Деталь и список читают флаг «снимок аудитории» из одного источника:
-// раньше деталь всегда отдавала false, потому что флаг просто не заполнялся.
+// Detail and list read the "audience snapshot" flag from one source: earlier
+// the detail always returned false because the flag was simply never filled.
 func TestAPI_BroadcastsDetail_SnapshotTaken(t *testing.T) {
 	t.Parallel()
 
@@ -694,11 +695,11 @@ func TestAPI_BroadcastsAudience(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 	assert.Equal(t, float64(2), payload["count"])
 
-	// Некорректное значение фильтра — 400, а не молчаливое игнорирование.
+	// An invalid filter value — 400, not silent ignoring.
 	rec = do(t, srv, http.MethodGet, "/admin/api/broadcasts/audience?plan_type=vip", testToken, "")
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 
-	// Даты только в RFC3339.
+	// Dates only in RFC3339.
 	rec = do(t, srv, http.MethodGet, "/admin/api/broadcasts/audience?registered_after=01.11.2026", testToken, "")
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
@@ -737,7 +738,7 @@ func TestAPI_BroadcastsPreview(t *testing.T) {
 	assert.Equal(t, "сайт", preview.MessageRuns[2].Text)
 	assert.Equal(t, "https://example.com", preview.MessageRuns[2].URL)
 
-	// Предпросмотр ничего не создаёт: в таблице по-прежнему пусто.
+	// The preview creates nothing: the table is still empty.
 	var count int64
 	require.NoError(t, db.GetDB().Model(&database.Broadcast{}).Count(&count).Error)
 	assert.Equal(t, int64(0), count)
@@ -749,8 +750,8 @@ func TestAPI_BroadcastsPreview_Guards(t *testing.T) {
 	srv, db := newTestServer(t)
 	seedBroadcastAudience(t, db, 830001, 1)
 
-	// Пустая аудитория — не ошибка предпросмотра: число показывается, отправка
-	// блокируется в интерфейсе.
+	// An empty audience is not a preview error: the count is shown, the send is
+	// blocked in the interface.
 	body := broadcastPayloadJSON("Пусто", "Текст", `{"plan_type":"paid"}`, "")
 	rec := do(t, srv, http.MethodPost, "/admin/api/broadcasts/preview", testToken, body)
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -761,17 +762,17 @@ func TestAPI_BroadcastsPreview_Guards(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &preview))
 	assert.Equal(t, int64(0), preview.AudienceCount)
 
-	// Невалидный черновик отклоняется тем же кодом, что и при создании.
+	// An invalid draft is rejected with the same code as on creation.
 	rec = do(t, srv, http.MethodPost, "/admin/api/broadcasts/preview", testToken,
 		broadcastPayloadJSON("", "Текст", "{}", ""))
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 
-	// Неизвестное значение фильтра — 400, а не молчаливое игнорирование.
+	// An unknown filter value — 400, not silent ignoring.
 	rec = do(t, srv, http.MethodPost, "/admin/api/broadcasts/preview", testToken,
 		broadcastPayloadJSON("Название", "Текст", `{"plan_type":"vip"}`, ""))
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 
-	// Без токена — 401.
+	// Without a token — 401.
 	rec = do(t, srv, http.MethodPost, "/admin/api/broadcasts/preview", "",
 		broadcastPayloadJSON("Название", "Текст", "{}", ""))
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)

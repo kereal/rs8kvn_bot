@@ -99,9 +99,9 @@ export const api = {
   // adding wrappers here: src/lib is shared, and each screen is developed on
   // its own branch (see doc/specs/admin/00-common.md).
   get: (path) => request('GET', path),
-  // extraHeaders — для заголовков уровня операции, например Idempotency-Key
-  // при создании рассылки (см. Broadcasts.svelte). Значения должны быть
-  // валидны для fetch() — вызывающий отвечает за их чистоту.
+  // extraHeaders — for operation-level headers, e.g. Idempotency-Key
+  // when creating a broadcast (see Broadcasts.svelte). Values must be
+  // valid for fetch() — the caller is responsible for their cleanliness.
   post: (path, body, extraHeaders) => request('POST', path, body, extraHeaders),
   put: (path, body) => request('PUT', path, body),
   del: (path) => request('DELETE', path)

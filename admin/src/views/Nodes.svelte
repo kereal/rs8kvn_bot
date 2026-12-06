@@ -29,7 +29,7 @@
   let formError = $state('')
   let form = $state(emptyForm())
 
-  // Привязки к планам: модалка «Планы ноды».
+  // Plan bindings: the "Node plans" modal.
   let bindingsOpen = $state(false)
   /** @type {import('../lib/types.js').Node|null} */
   let bindingsNode = $state(null)
@@ -40,12 +40,12 @@
   let bindingsSaving = $state(false)
   let bindingsError = $state('')
 
-  // Результаты health-проверки по id ноды, живут до перезагрузки списка.
+  // Health-check results by node id, they live until the list is reloaded.
   let health = $state({})
   let healthPending = $state({})
 
-  // Сводная ручная проверка всех нод: запускается только кнопкой, фонового
-  // polling нет.
+  // Summary manual check of all nodes: started only by a button, there is no
+  // background polling.
   let allPending = $state(false)
   /** @type {import('../lib/types.js').NodeHealthCheck|null} */
   let allResult = $state(null)
@@ -181,7 +181,7 @@
       notice = `Нода «${node.name}» удалена`
       await load()
     } catch (err) {
-      // in_use: счётчики зависимостей приходят в details контракта.
+      // in_use: dependency counters arrive in the contract's details.
       if (err?.code === 'in_use') {
         const plans = err.details?.plans || 0
         const subs = err.details?.subscriptions || 0
@@ -237,9 +237,9 @@
     }
   }
 
-  // Сводная проверка: сервер пингует ноды с ограничением concurrency и общего
-  // timeout; ошибка одной ноды приходит как available:false, а не ошибкой
-  // запроса.
+  // Summary check: the server pings the nodes with a concurrency limit and an
+  // overall timeout; a single node error arrives as available:false, not as a
+  // request error.
   async function checkAll() {
     allPending = true
     allResult = null
@@ -291,7 +291,7 @@
       for (const plan of plans) {
         if (bindingChecks[plan.id] === bindingInitial[plan.id]) continue
 
-        // PUT — полная замена набора: читаем текущий, добавляем/убираем ноду.
+        // PUT is a full replacement of the set: read the current one, add/remove the node.
         const current = await api.get(`/admin/api/plans/${plan.id}/nodes`)
         let ids = current.node_ids || []
         if (bindingChecks[plan.id]) {
@@ -331,7 +331,7 @@
 </div>
 
 {#if allResult}
-  <!-- Итог ручного прогона. Недоступные ноды — предупреждение, не ошибка. -->
+  <!-- Result of the manual run. Unavailable nodes are a warning, not an error. -->
   <div class="notice" class:notice-error={allResult.unavailable > 0} class:notice-ok={allResult.unavailable === 0}>
     Проверка в {formatTime(allResult.checked_at)}: всего {allResult.total}, недоступно {allResult.unavailable}.
     {#if allResult.unsupported > 0}Без health-клиента: {allResult.unsupported}.{/if}

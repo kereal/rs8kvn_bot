@@ -4,7 +4,7 @@
   import { formatDate, formatTime, humanError } from '../lib/format.js'
   import { createLatestGuard } from '../lib/latest.js'
 
-  // Словарь статусов — локальная константа вью (см. 00-common.md).
+  // Status labels — a local view constant (see 00-common.md).
   const STATUS = {
     active: { label: 'Активна', cls: 'badge-ok' },
     expired: { label: 'Истекла', cls: 'badge-muted' },
@@ -22,8 +22,8 @@
 
   let status = $state('')
   let planID = $state('')
-  // Часы для фильтра expiring_in: '' = без фильтра, иначе строка часов
-  // (24/168/336/720) — сервер ждёт положительное число часов.
+  // Clock for the expiring_in filter: '' = no filter, otherwise an hours string
+  // (24/168/336/720) — the server expects a positive number of hours.
   let expiring = $state('')
   let qInput = $state('')
   let qApplied = $state('')
@@ -35,12 +35,12 @@
   /** @type {import('../lib/types.js').Plan[]} */
   let plans = $state([])
 
-  // Подписи окна истечения — для примечания под фильтром.
+  // Labels of the expiry window — for the note under the filter.
   const EXPIRING_LABELS = { 24: '24 ч', 168: '7 дней', 336: '14 дней', 720: '30 дней' }
 
   let debounceTimer
-  // Гонка фильтров: более медленный ответ старого фильтра не должен
-  // перезаписать строки нового.
+  // Filter race: a slower response of an old filter must not
+  // overwrite the rows of the new one.
   const latest = createLatestGuard()
 
   async function load() {
@@ -65,7 +65,7 @@
       updatedAt = new Date().toISOString()
     } catch (err) {
       if (!isCurrent()) return
-      // Строки другого фильтра нельзя оставлять под новым: это чужие данные.
+      // Rows of another filter must not stay under a new one: they are foreign data.
       items = []
       total = 0
       error = humanError(err)
@@ -84,14 +84,14 @@
   }
 
   onMount(() => {
-    // Карточка «Истекают» на «Состоянии» кладёт предустановку сюда; флаг
-    // одноразовый: применяется один раз и снимается.
+    // The "Истекают" card on "Состояние" puts a preset here; the flag is
+    // one-shot: it is applied once and cleared.
     const preset = sessionStorage.getItem('expiring_in')
     if (preset) {
       expiring = preset
       sessionStorage.removeItem('expiring_in')
     }
-    // Глобальный поиск кладёт предустановку сюда; ключ одноразовый.
+    // Global search puts a preset here; the key is one-shot.
     const search = sessionStorage.getItem('admin_search')
     if (search) {
       sessionStorage.removeItem('admin_search')
@@ -102,7 +102,7 @@
           qApplied = parsed.q
         }
       } catch {
-        // мусор в хранилище — игнорируем
+        // garbage in storage — ignored
       }
     }
     loadPlans()
@@ -125,7 +125,7 @@
     resetAndLoad()
   }
 
-  // Поиск — серверный, с debounce 300 мс.
+  // Search is server-side, with a 300 ms debounce.
   function scheduleSearch() {
     clearTimeout(debounceTimer)
     debounceTimer = setTimeout(() => {
@@ -158,7 +158,7 @@
     return STATUS[row.status] || { label: row.status, cls: 'badge-muted' }
   }
 
-  // Истекает: пусто или истекшая подписка — прочерк; близкий срок — красным.
+  // Expiry: an empty or expired subscription is a dash; a close date is red.
   function expiringSoon(row) {
     return (
       row.status !== 'expired' &&
@@ -167,7 +167,7 @@
     )
   }
 
-  // Узлы: «2/2», а при зависших удалениях — «2/2 · −1» с подсказкой.
+  // Nodes: "2/2", but with stuck removals — "2/2 · −1" with a hint.
   function nodesLabel(row) {
     const pendingRemove = row.nodes_total - row.nodes_active
     return pendingRemove > 0 ? `${row.nodes_active}/${row.nodes_total} · −${pendingRemove}` : `${row.nodes_active}/${row.nodes_total}`

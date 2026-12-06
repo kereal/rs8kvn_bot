@@ -76,8 +76,8 @@ type orderDetail struct {
 	Refunds          []orderRefund `json:"refunds"`
 }
 
-// orderRefund — финансовый возврат из журнала аудита. Экран показывает его
-// историей: инициировать возврат панель не может.
+// orderRefund is a financial refund from the audit log. The screen shows it
+// as history: the panel cannot initiate a refund.
 type orderRefund struct {
 	Event       string    `json:"event"`
 	AmountCents int64     `json:"amount_cents"`
@@ -202,7 +202,7 @@ func parseOrderFilter(w http.ResponseWriter, r *http.Request) (database.OrderAdm
 	}
 
 	if raw := query.Get("uncertain"); raw != "" {
-		// Строго true|false: ParseBool принял бы 1/t/T/TRUE и т.п.
+		// Strictly true|false: ParseBool would also accept 1/t/T/TRUE and so on.
 		if raw != "true" && raw != "false" {
 			writeError(w, http.StatusBadRequest, "bad_request", "uncertain must be true or false")
 			return f, false

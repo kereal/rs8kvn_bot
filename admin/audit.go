@@ -24,8 +24,8 @@ const (
 	dateLayout        = "2006-01-02"
 )
 
-// auditSortColumns — белый список сортировки журнала аудита (спека 07 §7):
-// только created_at и id.
+// auditSortColumns is the whitelist of audit-log sort columns (spec 07 §7):
+// only created_at and id.
 var auditSortColumns = map[string]bool{
 	"created_at": true,
 	"id":         true,
@@ -161,7 +161,7 @@ func parseAuditFilter(w http.ResponseWriter, r *http.Request) (database.AuditLog
 		return database.AuditLogFilter{}, false
 	}
 
-	// Без sort-параметра журнал сортируется по времени (спека 07 §7).
+	// Without a sort parameter the audit log is sorted by time (spec 07 §7).
 	filter := database.AuditLogFilter{
 		Sort:   "created_at",
 		Desc:   shared.Desc,

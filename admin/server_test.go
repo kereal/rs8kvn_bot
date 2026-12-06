@@ -57,10 +57,10 @@ func resetAuthLimiter(srv *Server) {
 	srv.authLimiter = newFailedAuthLimiter(failedAuthBurst, failedAuthRefill, failedAuthPruneAt)
 }
 
-// unlimitedAuthBudget снимает лимит подборов на время теста, который проверяет
-// guard маршрутов, а не бюджет rate-limiter'а. Вызывать до старта параллельных
-// подтестов: указатель authLimiter после этого только читается, а сам лимитер
-// потокобезопасен.
+// unlimitedAuthBudget lifts the guess limit for the duration of a test that
+// checks route guards, not the rate-limiter budget. Call it before starting
+// parallel subtests: afterwards the authLimiter pointer is only read, and the
+// limiter itself is thread-safe.
 func unlimitedAuthBudget(srv *Server) {
 	srv.authLimiter = newFailedAuthLimiter(1_000_000, 0, 0)
 }
@@ -269,17 +269,17 @@ func TestStart_RequiresToken(t *testing.T) {
 	require.Error(t, srv.Start())
 }
 
-// TestServerLifecycle_TCP проходит через настоящий TCP-слушатель, а не через
-// httptest: Start на 127.0.0.1:0, реальный HTTP-запрос с bearer-токеном,
-// Stop и отказ соединения после него. Cleanup останавливает сервер, даже если
-// ассерты упали раньше Stop.
+// TestServerLifecycle_TCP goes through a real TCP listener instead of httptest:
+// Start on 127.0.0.1:0, a real HTTP request with a bearer token, Stop and a
+// refused connection afterwards. Cleanup stops the server even if the
+// assertions failed before Stop.
 func TestServerLifecycle_TCP(t *testing.T) {
 	t.Parallel()
 
 	srv, _ := newTestServer(t)
 
 	require.NoError(t, srv.Start())
-	// LIFO: остановка панели раньше закрытия тестовой БД.
+	// LIFO: stop the panel before closing the test DB.
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -323,7 +323,7 @@ func TestServerLifecycle_TCP(t *testing.T) {
 	defer cancel()
 	require.NoError(t, srv.Stop(stopCtx))
 
-	// После Stop слушатель закрыт: соединение должно быть отклонено.
+	// After Stop the listener is closed: the connection must be refused.
 	_, _, err = get()
 	require.Error(t, err)
 }

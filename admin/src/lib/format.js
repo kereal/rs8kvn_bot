@@ -16,7 +16,7 @@ export function formatGib(bytes) {
   return `${bytesToGib(bytes)} ГБ`
 }
 
-// «Обновлено в HH:MM» рядом с кнопкой обновления списковых экранов.
+// "Updated at HH:MM" next to the refresh button on list screens.
 export function formatTime(value) {
   if (!value) return '—'
   const date = new Date(value)
@@ -120,9 +120,9 @@ export const errorMessages = {
   network: 'Бот недоступен — проверьте, что он запущен и адрес ADMIN_LISTEN верный'
 }
 
-// Русский текст из details (если сервер его прислал) важнее общего описания
-// кода: оператору нужен конкретный отказ, а не ярлык категории. Сырой
-// message никогда не показывается — он англоязычный и технический.
+// The Russian text from details (when the server sends it) beats the generic
+// code description: the operator needs the concrete refusal, not a category
+// label. A raw message is never shown — it is English and technical.
 export function humanError(err) {
   const details = err?.details
   if (details && typeof details === 'object') {
