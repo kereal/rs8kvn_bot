@@ -264,7 +264,22 @@
 {:else}
   <div class="kpis">
     <section class="panel kpi">
-      <span class="kpi-label">Выручка, {revenueDays} дней{revenue?.currency ? `, ${revenue.currency}` : ''}</span>
+      <div class="kpi-head">
+        <span class="kpi-label">Чистая выручка, {revenueDays} дней{revenue?.currency ? `, ${revenue.currency}` : ''}</span>
+        <div class="periods">
+          <select class="period" bind:value={revenueDays} onchange={reloadRevenue} aria-label="Период выручки">
+            <option value={7}>7 дней</option>
+            <option value={30}>30 дней</option>
+            <option value={90}>90 дней</option>
+          </select>
+          <select class="period" bind:value={revenueCurrency} onchange={reloadRevenue} aria-label="Валюта выручки">
+            <option value="">Авто</option>
+            {#each revenue?.currencies ?? [] as cur (cur)}
+              <option value={cur}>{cur}</option>
+            {/each}
+          </select>
+        </div>
+      </div>
       {#if revenueError}
         <span class="kpi-value"></span>
         <span class="kpi-sub">не удалось загрузить</span>
@@ -278,7 +293,7 @@
         <!-- Net is the main number: gross minus the period's refunds. -->
         <span class="kpi-value">{money(revenue.totals.net_revenue_cents)}</span>
         <span class="kpi-sub">
-          gross {money(revenue.totals.gross_revenue_cents)}
+          валовая {money(revenue.totals.gross_revenue_cents)}
           возвраты {money(revenue.totals.refunded_cents)}
         </span>
         <span class="kpi-sub">
@@ -289,17 +304,6 @@
           {/if}
         </span>
       {/if}
-      <select class="period" bind:value={revenueDays} onchange={reloadRevenue} aria-label="Период выручки">
-        <option value={7}>7 дней</option>
-        <option value={30}>30 дней</option>
-        <option value={90}>90 дней</option>
-      </select>
-      <select class="period" bind:value={revenueCurrency} onchange={reloadRevenue} aria-label="Валюта выручки">
-        <option value="">Авто</option>
-        {#each revenue?.currencies ?? [] as cur (cur)}
-          <option value={cur}>{cur}</option>
-        {/each}
-      </select>
       {#if revenueUpdatedAt}<span class="kpi-hint">Выручка обновлена в {formatTime(revenueUpdatedAt)}</span>{/if}
     </section>
 
@@ -359,8 +363,7 @@
           <div class="chart-foot">
             <span>Оплат за период нет</span>
             <span>
-              Возвраты {money(revenue.totals.refunded_cents)}
-              net {money(revenue.totals.net_revenue_cents)}
+              Возвраты {money(revenue.totals.refunded_cents)}, чистая {money(revenue.totals.net_revenue_cents)}
             </span>
           </div>
         {:else}
@@ -380,8 +383,7 @@
               ср. чек {money(revenue.totals.avg_check_cents)}
             </span>
             <span>
-              Возвраты {money(revenue.totals.refunded_cents)}
-              net {money(revenue.totals.net_revenue_cents)}
+              Возвраты {money(revenue.totals.refunded_cents)}, чистая {money(revenue.totals.net_revenue_cents)}
             </span>
           </div>
           <div class="chart-foot">
@@ -404,6 +406,25 @@
           {/each}
         </div>
         <button class="btn btn-ghost" onclick={openExpiring}>Открыть подписки</button>
+      </section>
+
+      <!-- Payments belongs with the revenue charts: the mode and currencies are
+           read against the money card above, not the status badges. -->
+      <section class="panel card">
+        <h2>Платежи</h2>
+        {#if !payment}
+          <div class="kv"><span>Режим</span><span class="muted">недоступен</span></div>
+        {:else}
+          <div class="kv"><span>Провайдер</span><span>{PROVIDER_LABEL[payment.provider] || payment.provider || '—'}</span></div>
+          <div class="kv">
+            <span>Приём оплат</span>
+            <span class:strong={payment.enabled}>{payment.enabled ? 'включён' : 'выключен'}</span>
+          </div>
+          <div class="kv">
+            <span>Валюты</span>
+            <span class="mono">{payment.supported_currencies?.join(', ') || '—'}</span>
+          </div>
+        {/if}
       </section>
     </div>
 
@@ -433,23 +454,6 @@
         </button>
       {/if}
       <button class="btn btn-ghost" onclick={() => goTo('#/orders')}>Открыть заказы</button>
-    </section>
-
-    <section class="panel card">
-      <h2>Платежи</h2>
-      {#if !payment}
-        <div class="kv"><span>Режим</span><span class="muted">недоступен</span></div>
-      {:else}
-        <div class="kv"><span>Провайдер</span><span>{PROVIDER_LABEL[payment.provider] || payment.provider || '—'}</span></div>
-        <div class="kv">
-          <span>Приём оплат</span>
-          <span class:strong={payment.enabled}>{payment.enabled ? 'включён' : 'выключен'}</span>
-        </div>
-        <div class="kv">
-          <span>Валюты</span>
-          <span class="mono">{payment.supported_currencies?.join(', ') || '—'}</span>
-        </div>
-      {/if}
     </section>
 
     <section class="panel card">
@@ -521,7 +525,7 @@
      the right. */
   .kpis {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px;
     margin-bottom: 16px;
   }
@@ -532,6 +536,7 @@
     flex-direction: column;
     gap: 2px;
     padding: 16px 16px;
+    min-width: 0;
   }
 
   .kpi-label {
@@ -567,11 +572,23 @@
     opacity: 0.85;
   }
 
-  /* Revenue period — a small select in the KPI tile's corner. */
+  /* Revenue header: label and the two small selects share one row and wrap
+     instead of overlapping. */
+  .kpi-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-xs);
+    flex-wrap: wrap;
+  }
+
+  .periods {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2xs);
+  }
+
   .period {
-    position: absolute;
-    top: 12px;
-    right: 12px;
     min-height: 32px;
     font-size: 12px;
     padding: 2px 24px 2px 8px;
@@ -601,10 +618,18 @@
     align-items: start;
   }
 
-  .col-charts,
-  .col-side {
+  .col-charts {
     display: grid;
     gap: 16px;
+  }
+
+  /* Two small cards per row: otherwise the charts column ends far above the
+     right stack on a wide screen and leaves the lower-left third empty. */
+  .col-side {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-content: start;
   }
 
   .card {
@@ -716,10 +741,16 @@
 
   @media (max-width: 1100px) {
     .kpis {
-      grid-template-columns: repeat(2, 1fr);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
     .columns {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 700px) {
+    .col-side {
       grid-template-columns: 1fr;
     }
   }
