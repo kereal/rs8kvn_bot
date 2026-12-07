@@ -3,6 +3,7 @@
   import { api } from '../lib/api.js'
   import { formatDate, formatMoney, formatTime, humanError } from '../lib/format.js'
   import { createLatestGuard } from '../lib/latest.js'
+  import SortableTh from '../lib/SortableTh.svelte'
 
   // Status labels — a local view constant: entity formatting is not the job of
   // the shared format.js (see spec 07 §7).
@@ -138,13 +139,6 @@
     resetAndLoad()
   }
 
-  // The sort arrow lives next to the heading, not in a loop over the column
-  // list: sortable columns are spread across the table (ID, AMOUNT, CREATED, PAID).
-  function sortArrow(column) {
-    if (sort !== column) return ''
-    return order === 'desc' ? ' ↓' : ' ↑'
-  }
-
   function pageFirst() {
     return total === 0 ? 0 : offset + 1
   }
@@ -211,6 +205,7 @@
     <input
       class="search"
       type="search"
+      aria-label="Поиск по telegram_id или ID платежа"
       placeholder="telegram_id или ID платежа"
       bind:value={qInput}
       oninput={scheduleSearch}
@@ -226,9 +221,9 @@
       <option value="true">Требуют сверки</option>
       <option value="false">Без неопределённых</option>
     </select>
-    <input class="date" type="date" bind:value={from} onchange={resetAndLoad} />
+    <input class="date" type="date" aria-label="Создан с" bind:value={from} onchange={resetAndLoad} />
     <span class="muted">—</span>
-    <input class="date" type="date" bind:value={to} onchange={resetAndLoad} />
+    <input class="date" type="date" aria-label="Создан по" bind:value={to} onchange={resetAndLoad} />
     <span class="muted">найдено {total}</span>
   </div>
 
@@ -243,16 +238,16 @@
     <table>
       <thead>
         <tr>
-          <th class="sortable" onclick={() => sortBy('id')}>ID{sortArrow('id')}</th>
+          <SortableTh key="id" label="ID" current={sort} asc={order === 'asc'} onsort={sortBy} />
           <th>ПОЛЬЗОВАТЕЛЬ</th>
           <th>ПРОДУКТ</th>
           <th>ПЛАН</th>
           <th>СТАТУС</th>
-          <th class="sortable num" onclick={() => sortBy('amount_cents')}>СУММА{sortArrow('amount_cents')}</th>
+          <SortableTh key="amount_cents" label="Сумма" num current={sort} asc={order === 'asc'} onsort={sortBy} />
           <th class="num">СПИСАНО</th>
           <th>ПРОВАЙДЕР</th>
-          <th class="sortable" onclick={() => sortBy('created_at')}>СОЗДАН{sortArrow('created_at')}</th>
-          <th class="sortable" onclick={() => sortBy('paid_at')}>ОПЛАЧЕН{sortArrow('paid_at')}</th>
+          <SortableTh key="created_at" label="Создан" current={sort} asc={order === 'asc'} onsort={sortBy} />
+          <SortableTh key="paid_at" label="Оплачен" current={sort} asc={order === 'asc'} onsort={sortBy} />
         </tr>
       </thead>
       <tbody>

@@ -3,6 +3,7 @@
   import { api } from '../lib/api.js'
   import { formatDate, formatTime, humanError } from '../lib/format.js'
   import { createLatestGuard } from '../lib/latest.js'
+  import SortableTh from '../lib/SortableTh.svelte'
 
   // Status labels — a local view constant (see 00-common.md).
   const STATUS = {
@@ -200,6 +201,7 @@
     <input
       class="search"
       type="search"
+      aria-label="Поиск по telegram_id, username или subscription_id"
       placeholder="telegram_id, username или subscription_id"
       bind:value={qInput}
       oninput={scheduleSearch}
@@ -244,12 +246,12 @@
     <table>
       <thead>
         <tr>
-          <th class="sortable" onclick={() => sortBy('id')}>ID{sort === 'id' ? (order === 'desc' ? ' ↓' : ' ↑') : ''}</th>
+          <SortableTh key="id" label="ID" current={sort} asc={order === 'asc'} onsort={sortBy} />
           <th>ПОЛЬЗОВАТЕЛЬ</th>
           <th>ПЛАН</th>
           <th>СТАТУС</th>
-          <th class="sortable" onclick={() => sortBy('expires_at')}>ИСТЕКАЕТ{sort === 'expires_at' ? (order === 'desc' ? ' ↓' : ' ↑') : ''}</th>
-          <th class="sortable" onclick={() => sortBy('last_request')}>ПОСЛЕДНИЙ ЗАПРОС{sort === 'last_request' ? (order === 'desc' ? ' ↓' : ' ↑') : ''}</th>
+          <SortableTh key="expires_at" label="Истекает" current={sort} asc={order === 'asc'} onsort={sortBy} />
+          <SortableTh key="last_request" label="Последний запрос" current={sort} asc={order === 'asc'} onsort={sortBy} />
           <th class="num">УЗЛЫ</th>
           <th>ДЕЙСТВИЯ</th>
         </tr>

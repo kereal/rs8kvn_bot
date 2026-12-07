@@ -4,6 +4,7 @@
   import { formatDate, formatTime, humanError } from '../lib/format.js'
   import { createLatestGuard } from '../lib/latest.js'
   import Modal from '../lib/Modal.svelte'
+  import SortableTh from '../lib/SortableTh.svelte'
 
   // The bot only accepts codes ^[a-z0-9]{6,16}$: they are substituted into
   // t.me/{bot}?start=share_{code}. The server-side validation is mirrored on the client.
@@ -190,7 +191,7 @@
 
 <div class="panel">
   <div class="toolbar">
-    <input class="search" type="search" placeholder="Поиск по коду или Telegram ID" bind:value={query} />
+    <input class="search" type="search" aria-label="Поиск по коду или Telegram ID" placeholder="Поиск по коду или Telegram ID" bind:value={query} />
     <span class="muted">{rows.length} из {items.length}</span>
   </div>
 
@@ -207,9 +208,9 @@
     <table>
       <thead>
         <tr>
-          <th class="sortable" onclick={() => sortBy('code')}>Код</th>
+          <SortableTh key="code" label="Код" current={sortKey} asc={sortAsc} onsort={sortBy} />
           <th>Telegram ID</th>
-          <th class="sortable" onclick={() => sortBy('created_at')}>Создан</th>
+          <SortableTh key="created_at" label="Создан" current={sortKey} asc={sortAsc} onsort={sortBy} />
           <th class="num">Приглашено</th>
           <th class="num">Подписок</th>
           <th></th>

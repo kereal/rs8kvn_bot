@@ -76,6 +76,7 @@
     <input
       class="search"
       type="text"
+      aria-label="Поиск: order:42, sub:42, telegram_id, UUID платежа"
       placeholder="Поиск: order:42, sub:42, telegram_id, UUID платежа…"
       bind:value={query}
       onkeydown={(event) => {

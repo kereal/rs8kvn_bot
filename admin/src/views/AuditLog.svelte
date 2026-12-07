@@ -341,8 +341,21 @@
       </thead>
       <tbody>
         {#each items as row (row.id)}
-          <tr class="row" class:expanded={expandedId === row.id} onclick={() => toggleRow(row)}>
-            <td class="nowrap">{formatDate(row.created_at)}</td>
+          <tr
+            class="row"
+            class:expanded={expandedId === row.id}
+          >
+            <td class="nowrap">
+              <button
+                type="button"
+                class="row-toggle"
+                aria-expanded={expandedId === row.id}
+                onclick={() => toggleRow(row)}
+              >
+                <span>{formatDate(row.created_at)}</span>
+                <span class="row-toggle-caret" aria-hidden="true">{expandedId === row.id ? ' ▾' : ' ▸'}</span>
+              </button>
+            </td>
             <td class="mono" title={row.event}>{eventLabel(row.event)}</td>
             <td>
               {entityLabel(row.entity_type)}{row.entity_id ? ` #${row.entity_id}` : ''}
@@ -480,7 +493,30 @@
   }
 
   .row {
+    cursor: default;
+  }
+
+  .row-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    font: inherit;
+    color: inherit;
     cursor: pointer;
+  }
+
+  .row-toggle:hover,
+  .row-toggle:focus-visible {
+    color: var(--text);
+  }
+
+  .row-toggle:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    outline-offset: 2px;
+    border-radius: 4px;
   }
 
   .row.expanded {

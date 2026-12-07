@@ -4,6 +4,7 @@
   import { bytesToGib, formatDate, formatGib, formatTime, gibToBytes, humanError } from '../lib/format.js'
   import { createLatestGuard } from '../lib/latest.js'
   import Modal from '../lib/Modal.svelte'
+  import SortableTh from '../lib/SortableTh.svelte'
 
   /** @type {import('../lib/types.js').Plan[]} */
   let items = $state([])
@@ -172,7 +173,7 @@
 
 <div class="panel">
   <div class="toolbar">
-    <input class="search" type="search" placeholder="Поиск по названию" bind:value={query} />
+    <input class="search" type="search" aria-label="Поиск по названию" placeholder="Поиск по названию" bind:value={query} />
     <span class="muted">{rows.length} из {items.length}</span>
   </div>
 
@@ -184,13 +185,13 @@
     <table>
       <thead>
         <tr>
-          <th class="sortable" onclick={() => sortBy('id')}>ID</th>
-          <th class="sortable" onclick={() => sortBy('name')}>Название</th>
+          <SortableTh key="id" label="ID" current={sortKey} asc={sortAsc} onsort={sortBy} />
+          <SortableTh key="name" label="Название" current={sortKey} asc={sortAsc} onsort={sortBy} />
           <th>Статус</th>
-          <th class="sortable num" onclick={() => sortBy('traffic_limit')}>Трафик</th>
-          <th class="sortable num" onclick={() => sortBy('devices_limit')}>Устройств</th>
-          <th class="sortable num" onclick={() => sortBy('products_count')}>Продукты</th>
-          <th class="sortable num" onclick={() => sortBy('subscriptions_count')}>Подписки</th>
+          <SortableTh key="traffic_limit" label="Трафик" num current={sortKey} asc={sortAsc} onsort={sortBy} />
+          <SortableTh key="devices_limit" label="Устройств" num current={sortKey} asc={sortAsc} onsort={sortBy} />
+          <SortableTh key="products_count" label="Продукты" num current={sortKey} asc={sortAsc} onsort={sortBy} />
+          <SortableTh key="subscriptions_count" label="Подписки" num current={sortKey} asc={sortAsc} onsort={sortBy} />
           <th></th>
         </tr>
       </thead>

@@ -272,7 +272,7 @@
 
 <div class="panel">
   <div class="toolbar">
-    <input class="search" type="search" placeholder="Поиск по названию" bind:value={query} />
+    <input class="search" type="search" aria-label="Поиск по названию" placeholder="Поиск по названию" bind:value={query} />
     <select bind:value={planFilter}>
       <option value="all">Все планы</option>
       {#each plans as plan (plan.id)}

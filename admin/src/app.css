@@ -61,6 +61,9 @@ select {
 }
 
 .sidebar {
+  /* Do not let the nav's own content widen the grid track past the viewport:
+     sidebar is a horizontal scroller on small screens. */
+  min-width: 0;
   border-right: 1px solid var(--border);
   background: var(--panel);
   padding: 20px 14px;
@@ -117,6 +120,9 @@ select {
 }
 
 .main {
+  /* min-width:0 stops a wide table from stretching the grid track and
+     pushing the whole page into a body-wide horizontal scroll. */
+  min-width: 0;
   padding: 28px 32px 64px;
   max-width: 1280px;
   width: 100%;
@@ -193,6 +199,12 @@ h1 {
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
 }
 
+/* Wide tables scroll inside their own panel on every width, never stretching
+   the page. Overview cards with no table keep their clip. */
+.panel:has(table) {
+  overflow-x: auto;
+}
+
 /* Smooth transitions on interactive elements: no motion for users who
    ask for reduced motion (the system setting is respected below). */
 .btn,
@@ -258,12 +270,35 @@ thead th {
 }
 
 thead th.sortable {
+  padding: 0;
+}
+
+.th-sort {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  white-space: nowrap;
   cursor: pointer;
   user-select: none;
 }
 
-thead th.sortable:hover {
+thead th.sortable.num .th-sort {
+  justify-content: flex-end;
+}
+
+.th-sort:hover,
+.th-sort:focus-visible {
   color: var(--text);
+}
+
+.th-sort:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  outline-offset: -2px;
 }
 
 tbody td {

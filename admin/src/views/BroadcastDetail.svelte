@@ -66,6 +66,20 @@
     return !canCancel() && !canRetry() && !canDeactivate()
   }
 
+  // A cancelled/scheduled run has no delivery report; the "all delivered" line
+  // is only true for a run that actually finished without any failure records.
+  function hasDeliveryIssues(row) {
+    const report = /** @type {any} */ (row)
+    return (
+      (report.blocked?.length ?? 0) > 0 ||
+      (report.unreachable?.length ?? 0) > 0 ||
+      (report.errors?.length ?? 0) > 0 ||
+      row.blocked_count > 0 ||
+      row.unreachable_count > 0 ||
+      row.failed_count > 0
+    )
+  }
+
   async function cancelBroadcast() {
     const ok = confirm(`Отменить рассылку #${row.id} «${row.name}»?`)
     if (!ok) return
@@ -211,9 +225,7 @@
 
   <section class="panel errors">
     <h2>Не доставлено</h2>
-    {#if report.blocked?.length === 0 && report.unreachable?.length === 0 && (report.errors?.length ?? 0) === 0}
-      <p class="muted">Все получатели доставлены, проблем нет</p>
-    {:else}
+    {#if hasDeliveryIssues(row)}
       <p class="muted undelivered-count">Доставлено: {report.delivered_count ?? row.sent_count}</p>
       {#if report.blocked?.length}
         <h3>Заблокировали бота ({report.blocked.length})</h3>
@@ -250,6 +262,14 @@
           </tbody>
         </table>
       {/if}
+    {:else if row.status === 'canceled'}
+      <p class="muted">Рассылка отменена — отчёта о доставке нет</p>
+    {:else if row.status === 'scheduled'}
+      <p class="muted">Рассылка ещё не отправлялась — данных о доставке нет</p>
+    {:else if row.status === 'running'}
+      <p class="muted">Рассылка идёт — проблем с доставкой пока нет</p>
+    {:else}
+      <p class="muted">Все получатели доставлены, проблем нет</p>
     {/if}
   </section>
 {/if}
