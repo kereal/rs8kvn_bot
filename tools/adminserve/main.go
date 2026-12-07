@@ -102,6 +102,12 @@ func main() {
 		Commit:    "local",
 		BuildTime: time.Now().UTC().Format(time.RFC3339),
 	})
+	// The «Платежи» card reads the integrator's snapshot; the harness has no
+	// config, so state the mode the demo products are priced for.
+	server.SetPaymentConfig(admin.PaymentConfig{
+		Provider: database.PaymentProviderPlatega,
+		Enabled:  true,
+	})
 
 	err = server.Start()
 	if err != nil {

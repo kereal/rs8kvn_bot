@@ -725,7 +725,7 @@
     width: 120px;
     height: 6px;
     border-radius: 3px;
-    background: color-mix(in srgb, var(--border) 60%, transparent);
+    background: var(--border-2);
     overflow: hidden;
     margin-bottom: 4px;
   }

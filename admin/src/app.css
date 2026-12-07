@@ -120,6 +120,12 @@ body {
   margin-bottom: var(--space-md);
 }
 
+/* "Обновлено в 16:48" split into two lines wherever the intro is long
+   (Products, Broadcasts); it is one meta string, not a wrap point. */
+.page-head .muted {
+  white-space: nowrap;
+}
+
 h1 {
   margin: 0;
   font-size: 22px;
@@ -378,6 +384,9 @@ td.num {
   font-size: var(--text-xs);
   font-weight: var(--display-weight);
   line-height: 1;
+  /* A chip is one token: "3x-ui" broke after the hyphen and "не задан" onto
+     two lines inside a narrow column. */
+  white-space: nowrap;
 }
 
 .badge-ok {
@@ -624,6 +633,10 @@ input[type='radio'] {
 @media (max-width: 768px) {
   .layout {
     grid-template-columns: 1fr;
+    /* Without explicit rows the two implicit auto rows share the page's free
+       height: on a short screen the nav band stretched to 190-240px and its
+       links floated in the middle of an empty strip. */
+    grid-template-rows: auto 1fr;
   }
 
   .sidebar {
@@ -678,6 +691,13 @@ input[type='radio'] {
 
   .toolbar {
     flex-wrap: wrap;
+  }
+
+  /* Beside the filter selects the search field shrank to 60-110px and showed
+     only "По"/"tele"; at phone widths it takes a row of its own. Direct child
+     only: GlobalSearch's input sits inside its own .search-row. */
+  .toolbar > .search {
+    flex: 1 0 100%;
   }
 
   .search {

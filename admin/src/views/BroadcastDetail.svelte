@@ -316,8 +316,16 @@
 
   .cards {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    /* Two meta cards and a full-width text card: auto-fit made four 281px
+       tracks at 1440 and left the last one empty. */
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
+  }
+
+  @media (max-width: 760px) {
+    .cards {
+      grid-template-columns: 1fr;
+    }
   }
 
   .card {
@@ -353,7 +361,7 @@
     width: 100%;
     height: 8px;
     border-radius: 4px;
-    background: color-mix(in srgb, var(--border) 60%, transparent);
+    background: var(--border-2);
     overflow: hidden;
   }
 

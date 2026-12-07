@@ -422,12 +422,12 @@
           {:else if traffic.unlimited}
             <span class="muted">Без лимита</span>
             {#if traffic.reset_info}
-              <div class="muted small">{traffic.reset_info}</div>
+              <div class="muted small">Сброс трафика: {traffic.reset_info}</div>
             {/if}
           {:else if !traffic.available}
             <span class="muted">Недоступен: нода не ответила</span>
             {#if traffic.reset_info}
-              <div class="muted small">{traffic.reset_info}</div>
+              <div class="muted small">Сброс трафика: {traffic.reset_info}</div>
             {/if}
           {:else}
             <div class="traffic-bar {trafficClass()}">
@@ -438,7 +438,7 @@
               <span class="badge {pctClass()}">{traffic.percentage}%</span>
             </div>
             {#if traffic.reset_info}
-              <div class="muted small">{traffic.reset_info}</div>
+              <div class="muted small">Сброс трафика: {traffic.reset_info}</div>
             {/if}
           {/if}
         </dd>

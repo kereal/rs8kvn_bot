@@ -242,8 +242,8 @@ func seedRichDemoMisc(db *gorm.DB) {
 		 SELECT 'order', '1', 'payment_confirmed', 'payment_provider', 'yookassa', '{"amount_cents":29900}', datetime('now','-1 days')
 		 WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE event='payment_confirmed')`,
 		`INSERT INTO audit_log (entity_type, entity_id, event, actor_type, actor_id, old_state, new_state, details, created_at)
-		 SELECT 'subscription', '117', 'subscription_revoked_by_admin', 'admin', '100', '{"status":"active"}', '{"status":"revoked"}', '{}', datetime('now','-10 days')
-		 WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE event='subscription_revoked_by_admin')`,
+		 SELECT 'subscription', '117', 'subscription_revoked', 'admin', '100', '{"status":"active"}', '{"status":"revoked"}', '{}', datetime('now','-10 days')
+		 WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE event='subscription_revoked')`,
 		`INSERT INTO audit_log (entity_type, entity_id, event, actor_type, actor_id, details, created_at)
 		 SELECT 'broadcast', '1', 'broadcast_completed', 'system', NULL, '{"sent":7,"blocked":2}', datetime('now','-3 days')
 		 WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE event='broadcast_completed')`,

@@ -45,6 +45,17 @@
   let searchNonce = $state(0)
   let view = $derived(route.name)
   let ActiveView = $derived(resolveView(route))
+  let sidebar = $state(null)
+
+  // On a phone the nav is a horizontal scroller: the active item sat off-screen
+  // to the right (e.g. "Подписки"), so the reader could not see where they were.
+  $effect(() => {
+    const current = view
+    if (!current || !sidebar) return
+    sidebar
+      .querySelector('[aria-current="page"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  })
 
   function resolveView(current) {
     const entry = routes[current.name] ?? routes.overview
@@ -105,7 +116,7 @@
   <Login onauthed={() => (authed = true)} />
 {:else}
   <div class="layout">
-    <aside class="sidebar">
+    <aside class="sidebar" bind:this={sidebar}>
       <div class="brand">
         rs8kvn
         <small>админка</small>

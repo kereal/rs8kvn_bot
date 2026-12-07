@@ -185,7 +185,7 @@
             <td><span class="badge {statusMeta(row).cls}">{statusMeta(row).label}</span></td>
             <td class="num mono">{row.retry_count}</td>
             <td>{formatDate(row.retry_at)}</td>
-            <td title={formatDate(row.updated_at)}>{formatAge(row.updated_at)}</td>
+            <td class="age" title={formatDate(row.updated_at)}>{formatAge(row.updated_at)}</td>
             <td class="error-cell" title={row.last_error || ''}>
               {row.last_error || '—'}
             </td>
@@ -224,6 +224,12 @@
 
   .small-id {
     font-size: 11px;
+  }
+
+  /* "2 дня 12 минут назад" broke into four two-word lines in the narrow
+     column; the full timestamp stays on the title. */
+  .age {
+    white-space: nowrap;
   }
 
   .error-cell {

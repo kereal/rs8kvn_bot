@@ -250,8 +250,10 @@
     <h1>Состояние</h1>
     <p class="subtitle">Ключевые показатели и очереди</p>
   </div>
-  <button class="btn" onclick={load} disabled={loading}>Обновить</button>
-  {#if updatedAt}<span class="muted refreshed">Обновлено в {formatTime(updatedAt)}</span>{/if}
+  <div class="head-actions">
+    {#if updatedAt}<span class="muted refreshed">Обновлено в {formatTime(updatedAt)}</span>{/if}
+    <button class="btn" onclick={load} disabled={loading}>Обновить</button>
+  </div>
 </div>
 
 {#if error}
@@ -512,6 +514,16 @@
 <GlobalSearch />
 
 <style>
+  /* Timestamp and refresh button travel together on the right edge; as three
+     direct children of the space-between head the button used to float in the
+     middle of the page. */
+  .head-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    flex-wrap: wrap;
+  }
+
   /* Freshness next to the refresh button; the button is pinned right by page-head. */
   .refreshed {
     font-size: 12px;
