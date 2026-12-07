@@ -499,9 +499,9 @@
       <table>
         <thead>
           <tr>
-            <th>УЗЕЛ</th>
-            <th>СТАТУС</th>
-            <th>ОШИБКА</th>
+            <th>Узел</th>
+            <th>Статус</th>
+            <th>Ошибка</th>
           </tr>
         </thead>
         <tbody>

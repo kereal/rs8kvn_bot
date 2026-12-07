@@ -239,13 +239,13 @@
       <thead>
         <tr>
           <SortableTh key="id" label="ID" current={sort} asc={order === 'asc'} onsort={sortBy} />
-          <th>ПОЛЬЗОВАТЕЛЬ</th>
-          <th>ПРОДУКТ</th>
-          <th>ПЛАН</th>
-          <th>СТАТУС</th>
+          <th>Пользователь</th>
+          <th>Продукт</th>
+          <th>План</th>
+          <th>Статус</th>
           <SortableTh key="amount_cents" label="Сумма" num current={sort} asc={order === 'asc'} onsort={sortBy} />
-          <th class="num">СПИСАНО</th>
-          <th>ПРОВАЙДЕР</th>
+          <th class="num">Списано</th>
+          <th>Провайдер</th>
           <SortableTh key="created_at" label="Создан" current={sort} asc={order === 'asc'} onsort={sortBy} />
           <SortableTh key="paid_at" label="Оплачен" current={sort} asc={order === 'asc'} onsort={sortBy} />
         </tr>

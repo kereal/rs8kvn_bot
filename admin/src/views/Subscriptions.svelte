@@ -248,13 +248,13 @@
       <thead>
         <tr>
           <SortableTh key="id" label="ID" current={sort} asc={order === 'asc'} onsort={sortBy} />
-          <th>ПОЛЬЗОВАТЕЛЬ</th>
-          <th>ПЛАН</th>
-          <th>СТАТУС</th>
+          <th>Пользователь</th>
+          <th>План</th>
+          <th>Статус</th>
           <SortableTh key="expires_at" label="Истекает" current={sort} asc={order === 'asc'} onsort={sortBy} />
           <SortableTh key="last_request" label="Последний запрос" current={sort} asc={order === 'asc'} onsort={sortBy} />
-          <th class="num">УЗЛЫ</th>
-          <th>ДЕЙСТВИЯ</th>
+          <th class="num">Узлы</th>
+          <th>Действия</th>
         </tr>
       </thead>
       <tbody>

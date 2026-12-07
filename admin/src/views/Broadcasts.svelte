@@ -456,13 +456,13 @@
       <thead>
         <tr>
           <th>ID</th>
-          <th>НАЗВАНИЕ</th>
-          <th>СТАТУС</th>
-          <th>ПРОГРЕСС</th>
-          <th>ПЛАН</th>
-          <th>НАЧАЛО</th>
-          <th class="num">ОШИБКИ</th>
-          <th class="actions">ДЕЙСТВИЯ</th>
+          <th>Название</th>
+          <th>Статус</th>
+          <th>Прогресс</th>
+          <th>План</th>
+          <th>Начало</th>
+          <th class="num">Ошибки</th>
+          <th class="actions">Действия</th>
         </tr>
       </thead>
       <tbody>

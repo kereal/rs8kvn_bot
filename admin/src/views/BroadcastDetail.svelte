@@ -248,8 +248,8 @@
         <table>
           <thead>
             <tr>
-              <th>TELEGRAM ID</th>
-              <th>ПРИЧИНА</th>
+              <th>Telegram ID</th>
+              <th>Причина</th>
             </tr>
           </thead>
           <tbody>
