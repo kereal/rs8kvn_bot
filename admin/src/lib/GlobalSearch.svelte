@@ -99,7 +99,7 @@
 <style>
   .global-search {
     position: relative;
-    padding: 10px 0 0;
+    padding: 12px 0 0;
     border-bottom: 0;
   }
 
@@ -108,7 +108,7 @@
          flex item and without flex:1 shrinks to the input width. */
     flex: 1;
     display: flex;
-    gap: 10px;
+    gap: 8px;
     align-items: center;
   }
 
@@ -126,22 +126,31 @@
     z-index: 5;
     display: flex;
     flex-direction: column;
-    margin-top: 6px;
-    padding: 6px;
+    margin-top: var(--space-xs);
+    padding: var(--space-2xs);
+    background: var(--panel);
+    border: var(--rule-hair) solid var(--border-2);
+    border-radius: var(--radius-pill);
   }
 
   .menu button {
-    padding: 7px 12px;
+    padding: var(--space-xs) var(--space-sm);
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--radius-pill);
     background: transparent;
     font: inherit;
     color: inherit;
     text-align: left;
     cursor: pointer;
+    transition: background-color var(--dur-micro) var(--ease-out);
   }
 
   .menu button:hover {
     background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+
+  .menu button:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
   }
 </style>

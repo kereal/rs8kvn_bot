@@ -58,25 +58,40 @@ make check                         # gofmt + go vet + npm run check + go test ./
 make admin-serve                   # panel alone on a throwaway DB copy, demo rows
 ```
 
-## Theme (light + dark)
+## Theme (light + dark, Console)
 
-The panel follows the OS: `prefers-color-scheme: dark` swaps the variables in
-`src/app.css`. Colors in components come only from those variables:
+The panel follows the OS: `prefers-color-scheme: dark` swaps the token block in
+`src/tokens.css` (light "paper" band, dark "graphite" band). Theme Console, its
+two meanings: amber is the operator (the one primary control), cool is the
+instrument (the current screen, readings). Colors in components come only from
+these variables:
 
-| Variable | Light | Dark | Use |
+| Token | Light (paper) | Dark (graphite) | Use |
 |---|---|---|---|
-| `--bg` | `#f6f7f9` | `#12141a` | page background, inputs, code blocks |
-| `--panel` | `#ffffff` | `#191c23` | cards, dialogs, buttons |
-| `--border` | `#e2e5ea` | `#2a2f3a` | borders |
-| `--text` | `#171a1f` | `#e7e9ee` | text |
-| `--muted` | `#6b7280` | `#9aa3b2` | secondary text |
-| `--accent` / `--danger` / `--ok` / `--warn` | … | … | accents, with `*-soft` backgrounds |
+| `--bg` | `oklch(0.98 0.006 85)` | `oklch(0.17 0.008 250)` | page ground |
+| `--bg-deep` | `oklch(0.912 0.008 85)` | `oklch(0.135 0.007 250)` | inputs, code, JSON wells |
+| `--panel` | `oklch(0.945 0.008 85)` | `oklch(0.21 0.009 250)` | cards, sidebar, dialogs |
+| `--border` / `--border-2` | rule / rule-2 | rule / rule-2 | hairlines; `-2` for field edges, the selected row |
+| `--text` / `--muted` | ink / muted | ink / muted | text, secondary text |
+| `--accent` | amber | amber | the one primary control, focus |
+| `--cool` / `--cool-soft` | cool blue | cool blue | the current screen in the nav, instrument data |
+| `--ok` / `--danger` / `--warn` | … | … | statuses, with `*-soft` backgrounds |
+| `--field-line` | deep amber-grey | mid blue-grey | input borders, held at 3:1 against the panel |
+| `--focus` | amber | amber | focus rings |
+
+Faces: IBM Plex Sans (body and display) with IBM Plex Mono as the outlier for
+the "measured" voice, ids, timestamps, amounts and kpi values. Both are
+self-hosted in `src/fonts/` with Latin, Latin-Extended and Cyrillic subsets;
+the Console theme's stock faces (Host Grotesk, Atkinson Hyperlegible Mono)
+carry no Cyrillic and are not used.
 
 There is **no** `--surface` or `--surface-alt`: a `var(--surface, #fff)` silently
 falls back to white and produces light text on a white block in dark mode (the
-audit log JSON had exactly this bug). Use `--bg` for inset blocks and
+audit log JSON had exactly this bug). Use `--bg`/`--bg-deep` for inset blocks and
 `color-mix(in srgb, var(--border) 35%, transparent)` for a tinted row. Never
-hardcode a light background or a dark text color.
+hardcode a light background or a dark text color. Every raw length between
+blocks comes from the 4px scale in `tokens.css` (`--space-*`); no off-scale
+paddings or gaps.
 
 ## Type checking (`jsconfig.json` + `svelte-check`)
 

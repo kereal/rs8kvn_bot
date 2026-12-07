@@ -4,6 +4,7 @@
   import { formatDate, formatTime, humanError } from '../lib/format.js'
   import { createLatestGuard } from '../lib/latest.js'
   import SortableTh from '../lib/SortableTh.svelte'
+  import Chevron from '../lib/Chevron.svelte'
 
   // Status labels — a local view constant (see 00-common.md).
   const STATUS = {
@@ -171,7 +172,7 @@
   // Nodes: "2/2", but with stuck removals — "2/2 · −1" with a hint.
   function nodesLabel(row) {
     const pendingRemove = row.nodes_total - row.nodes_active
-    return pendingRemove > 0 ? `${row.nodes_active}/${row.nodes_total} · −${pendingRemove}` : `${row.nodes_active}/${row.nodes_total}`
+    return pendingRemove > 0 ? `${row.nodes_active}/${row.nodes_total}, −${pendingRemove}` : `${row.nodes_active}/${row.nodes_total}`
   }
 </script>
 
@@ -179,8 +180,8 @@
   <div>
     <h1>Подписки</h1>
     <p class="subtitle">
-      Состояние доступа пользователей. Мутации — только через сервисный слой:
-      продление, сброс трафика, отзыв и удаление — в карточке подписки.
+      Состояние доступа пользователей. Мутации проходят только через сервисный слой:
+      продление, сброс трафика, отзыв и удаление выполняются в карточке подписки.
     </p>
   </div>
   <div class="head-actions">
@@ -274,7 +275,7 @@
             <td><span class="badge {statusMeta(row).cls}">{statusMeta(row).label}</span></td>
             <td>
               {#if row.status === 'expired' || !row.expires_at}
-                —
+                {''}
               {:else}
                 <span class:danger={expiringSoon(row)}>{formatDate(row.expires_at)}</span>
               {/if}
@@ -291,9 +292,9 @@
       </tbody>
     </table>
     <div class="pager">
-      <span class="muted">{pageFirst()}–{pageLast()} из {total}</span>
-      <button class="btn btn-ghost" onclick={() => { offset -= limit; load() }} disabled={offset === 0 || loading}>‹</button>
-      <button class="btn btn-ghost" onclick={() => { offset += limit; load() }} disabled={offset + limit >= total || loading}>›</button>
+      <span class="muted">{pageFirst()}-{pageLast()} из {total}</span>
+      <button class="btn btn-ghost" aria-label="Предыдущая страница" onclick={() => { offset -= limit; load() }} disabled={offset === 0 || loading}><Chevron dir="prev" /></button>
+      <button class="btn btn-ghost" aria-label="Следующая страница" onclick={() => { offset += limit; load() }} disabled={offset + limit >= total || loading}><Chevron /></button>
       <select bind:value={limit} onchange={resetAndLoad}>
         <option value={50}>50</option>
         <option value={100}>100</option>
@@ -307,18 +308,18 @@
   .head-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
 
   .check {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     white-space: nowrap;
   }
 
   .expiring-note {
-    padding: 8px 14px 0;
+    padding: 8px 16px 0;
   }
 
   .danger {
@@ -334,6 +335,7 @@
   .row-link {
     color: inherit;
     text-decoration: none;
+    white-space: nowrap;
   }
 
   .row-link:hover {

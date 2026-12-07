@@ -3,6 +3,7 @@
   import { api } from '../lib/api.js'
   import { formatDate, formatTime, humanError } from '../lib/format.js'
   import { createLatestGuard } from '../lib/latest.js'
+  import Chevron from '../lib/Chevron.svelte'
 
   const STATUS = {
     pending_add: { label: 'Ожидает добавления', cls: 'badge-warn' },
@@ -151,7 +152,7 @@
   {#if loading}
     <div class="empty">Загрузка…</div>
   {:else if items.length === 0}
-    <div class="empty">Очередь пуста — все привязки синхронизированы</div>
+    <div class="empty">Очередь пуста: все привязки синхронизированы</div>
   {:else}
     <table>
       <thead>
@@ -202,9 +203,9 @@
       </tbody>
     </table>
     <div class="pager">
-      <span class="muted">{pageFirst()}–{pageLast()} из {total}</span>
-      <button class="btn btn-ghost" onclick={() => { offset -= limit; load() }} disabled={offset === 0 || loading}>‹</button>
-      <button class="btn btn-ghost" onclick={() => { offset += limit; load() }} disabled={offset + limit >= total || loading}>›</button>
+      <span class="muted">{pageFirst()}-{pageLast()} из {total}</span>
+      <button class="btn btn-ghost" aria-label="Предыдущая страница" onclick={() => { offset -= limit; load() }} disabled={offset === 0 || loading}><Chevron dir="prev" /></button>
+      <button class="btn btn-ghost" aria-label="Следующая страница" onclick={() => { offset += limit; load() }} disabled={offset + limit >= total || loading}><Chevron /></button>
       <select bind:value={limit} onchange={resetAndLoad}>
         <option value={50}>50</option>
         <option value={100}>100</option>
@@ -218,7 +219,7 @@
   .head-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
 
   .small-id {
@@ -241,6 +242,7 @@
   .row-link {
     color: inherit;
     text-decoration: none;
+    white-space: nowrap;
   }
 
   .row-link:hover {

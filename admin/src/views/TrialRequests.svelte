@@ -3,6 +3,7 @@
   import { api } from '../lib/api.js'
   import { formatDate, formatTime, humanError } from '../lib/format.js'
   import { createLatestGuard } from '../lib/latest.js'
+  import Chevron from '../lib/Chevron.svelte'
 
   // Types will land in types.js on the integrator's side (typedef TrialRequestsResponse);
   // the local form keeps svelte-check from failing until the branches merge.
@@ -108,9 +109,9 @@
   <section class="panel card">
     <h2>Топ IP</h2>
     {#if statsError || !stats}
-      <div class="kv"><span>—</span><span class="muted">не удалось загрузить</span></div>
+      <div class="kv"><span class="muted">ошибка</span><span class="muted">не удалось загрузить</span></div>
     {:else if stats.top_ips.length === 0}
-      <div class="kv"><span>—</span><span class="muted">Запросов за 24 ч нет</span></div>
+      <div class="kv"><span class="muted">0</span><span class="muted">Запросов за 24 ч нет</span></div>
     {:else}
       {#each stats.top_ips as t (t.ip)}
         <div class="kv">
@@ -146,26 +147,28 @@
     </table>
 
     <div class="pager">
-      <span class="muted">{offset + 1}–{offset + items.length} из {total}</span>
+      <span class="muted">{offset + 1}-{offset + items.length} из {total}</span>
       <button
         class="btn btn-ghost"
+        aria-label="Предыдущая страница"
         disabled={offset === 0 || loading}
         onclick={() => {
           offset = Math.max(0, offset - limit)
           load()
         }}
       >
-        ‹
+        <Chevron dir="prev" />
       </button>
       <button
         class="btn btn-ghost"
+        aria-label="Следующая страница"
         disabled={offset + items.length >= total || loading}
         onclick={() => {
           offset = offset + limit
           load()
         }}
       >
-        ›
+        <Chevron />
       </button>
       <select bind:value={limit} onchange={() => { offset = 0; load() }} aria-label="Строк на странице">
         <option value={50}>50</option>
@@ -180,12 +183,12 @@
   .head-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
 
   .badge-ro {
     align-self: center;
-    padding: 2px 10px;
+    padding: 2px 12px;
     border: 1px solid var(--border);
     border-radius: 999px;
     font-size: 12px;
@@ -202,7 +205,7 @@
   }
 
   .card {
-    padding: 14px 16px;
+    padding: 16px 16px;
   }
 
   /* The record list is distanced from the KPI blocks: without the gap the KPI row
@@ -212,12 +215,12 @@
   }
 
   .card h2 {
-    margin: 0 0 12px;
+    margin: 0 0 var(--space-sm);
     font-size: 13px;
-    font-weight: 600;
+    font-weight: var(--display-weight);
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0;
+    text-transform: none;
   }
 
   .kv {

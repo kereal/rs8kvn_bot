@@ -3,6 +3,7 @@
   import { api } from '../lib/api.js'
   import { formatDate, formatTime, humanError } from '../lib/format.js'
   import { createLatestGuard } from '../lib/latest.js'
+  import Chevron from '../lib/Chevron.svelte'
 
   // Russian labels are the screen's local dictionary (spec 07 §7): select
   // options come from the server (/admin/api/audit/events) while the labels
@@ -118,8 +119,8 @@
 
   // null in old/new_state is interpreted by the semantics of migration 039.
   function stateMeaning(event) {
-    if (event.endsWith('_deleted')) return 'Сущность удалена — полей не осталось'
-    if (event.endsWith('_created')) return 'Сущность создана — полей до этого не было'
+    if (event.endsWith('_deleted')) return 'Сущность удалена, полей не осталось'
+    if (event.endsWith('_created')) return 'Сущность создана, полей до этого не было'
     return 'Поля не менялись'
   }
 
@@ -367,9 +368,7 @@
                 <span class="details-compact" title={detailsText(row.details)}>
                   {detailsText(row.details)}
                 </span>
-              {:else}
-                —
-              {/if}
+              {:else}{''}{/if}
             </td>
           </tr>
           {#if expandedId === row.id}
@@ -427,8 +426,8 @@
                     </div>
                   </div>
                   <p class="expand-meta">
-                    Исполнитель: <span class="mono">{detail.actor_id ?? '—'}</span>
-                    · Сущность: <span class="mono">{detail.entity_id ?? '—'}</span>
+                    Исполнитель: <span class="mono">{detail.actor_id ?? '—'}</span>,
+                    Сущность: <span class="mono">{detail.entity_id ?? '—'}</span>
                   </p>
                 {/if}
               </td>
@@ -439,26 +438,28 @@
     </table>
 
     <div class="pager">
-      <span class="muted">{offset + 1}–{offset + items.length} из {total}</span>
+      <span class="muted">{offset + 1}-{offset + items.length} из {total}</span>
       <button
         class="btn btn-ghost"
+        aria-label="Предыдущая страница"
         disabled={offset === 0 || loading}
         onclick={() => {
           offset = Math.max(0, offset - limit)
           load()
         }}
       >
-        ‹
+        <Chevron dir="prev" />
       </button>
       <button
         class="btn btn-ghost"
+        aria-label="Следующая страница"
         disabled={offset + items.length >= total || loading}
         onclick={() => {
           offset = offset + limit
           load()
         }}
       >
-        ›
+        <Chevron />
       </button>
       <select bind:value={limit} onchange={applyFilters} aria-label="Строк на странице">
         <option value={50}>50</option>
@@ -472,7 +473,7 @@
 <style>
   .badge-ro {
     align-self: center;
-    padding: 2px 10px;
+    padding: 2px 12px;
     border: 1px solid var(--border);
     border-radius: 999px;
     font-size: 12px;
@@ -612,7 +613,7 @@
   }
 
   .expand-meta {
-    margin: 10px 0 0;
+    margin: 8px 0 0;
     color: var(--muted);
     font-size: 13px;
   }

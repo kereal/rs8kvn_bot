@@ -323,7 +323,7 @@
         // removed: the row stays, access is closed, deletion is retried after the background cleanup.
       confirmError =
         err?.details?.reason === 'deprovision_incomplete'
-          ? 'Доступ закрыт, но снятие профилей с узлов ещё идёт — повторите удаление позже'
+          ? 'Доступ закрыт, но снятие профилей с узлов ещё идёт, повторите удаление позже'
           : humanError(err)
     } finally {
       confirmBusy = false
@@ -418,7 +418,7 @@
         <dt>Трафик</dt>
         <dd>
           {#if trafficFailed || (!traffic && !trafficFailed)}
-            <span class="muted">—</span>
+            <span class="muted">нет</span>
           {:else if traffic.unlimited}
             <span class="muted">Без лимита</span>
             {#if traffic.reset_info}
@@ -472,7 +472,7 @@
           <span
             class="rem-chip"
             class:on={chip.sent}
-            title={chip.sent ? 'Отправлено воркером' : 'Порог ещё не достигнут — воркер отправит сам'}
+            title={chip.sent ? 'Отправлено воркером' : 'Порог ещё не достигнут, воркер отправит сам'}
           >{chip.label}</span>
         {/each}
       {:else}
@@ -481,7 +481,7 @@
     </div>
     {#if nextExpiryReminder()}
       <p class="rem-next">
-        Предстоит: {nextExpiryReminder().label} — {formatDate(new Date(nextExpiryReminder().due).toISOString())}
+        Предстоит: {nextExpiryReminder().label}, {formatDate(new Date(nextExpiryReminder().due).toISOString())}
       </p>
     {/if}
   </section>
@@ -609,20 +609,21 @@
   .cards {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 14px;
-    margin-bottom: 14px;
+    gap: 16px;
+    margin-bottom: 16px;
   }
 
   .card {
-    padding: 14px 16px;
+    padding: 16px 16px;
   }
 
   .card h2,
   section > h2 {
-    margin: 0 0 10px;
+    margin: 0 0 var(--space-xs);
     font-size: 13px;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
+    font-weight: var(--display-weight);
+    letter-spacing: 0;
+    text-transform: none;
     color: var(--muted);
   }
 
@@ -630,7 +631,7 @@
     margin: 0;
     display: grid;
     grid-template-columns: max-content 1fr;
-    gap: 6px 16px;
+    gap: 8px 16px;
   }
 
   dt {
@@ -642,23 +643,23 @@
   }
 
   section.panel {
-    margin-bottom: 14px;
+    margin-bottom: 16px;
   }
 
   /* Sections without a card: the heading and the content are indented from the edge.
      The node table stays full panel width — like on other screens, so the heading,
      not the section, gets the indent. */
   .nodes-panel > h2 {
-    padding: 14px 14px 0;
+    padding: 16px 16px 0;
   }
 
   .actions-panel {
-    padding: 14px 16px;
+    padding: 16px 16px;
   }
 
   /* Reminders are a full-width section with inner paddings, like "Действия". */
   .reminders-panel {
-    padding: 14px 16px;
+    padding: 16px 16px;
   }
 
   .reminders-panel > h2 {
@@ -668,13 +669,13 @@
   .action-row {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
-    margin-bottom: 10px;
+    gap: 8px;
+    margin-bottom: 8px;
   }
 
   .field {
     display: block;
-    margin-bottom: 10px;
+    margin-bottom: 8px;
     color: var(--muted);
   }
 
@@ -695,7 +696,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    margin-bottom: 10px;
+    margin-bottom: 8px;
   }
 
   .rem-title {

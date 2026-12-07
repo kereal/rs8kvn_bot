@@ -116,7 +116,7 @@
           aria-current={view === name ? 'page' : undefined}
           onclick={() => go(name)}
         >
-          {entry.label}
+          <span class="nav-label">{entry.label}</span>
         </button>
       {/each}
       <div class="sidebar-footer">

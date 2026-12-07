@@ -103,7 +103,7 @@
           {#if row.payment_url}
             <a class="btn btn-ghost" href={row.payment_url} target="_blank" rel="noopener noreferrer">Открыть</a>
           {:else}
-            —
+            нет
           {/if}
         </dd>
         <dt>Ссылка действует до</dt>
@@ -153,8 +153,8 @@
                 <span class="refund-amount">{formatMoney(r.amount_cents, r.currency)}</span>
               </div>
               <div class="refund-meta">
-                {formatDate(r.created_at)} · {r.actor_type}
-                {#if r.downgraded}· подписка понижена до free{/if}
+                {formatDate(r.created_at)}, {r.actor_type}
+                {#if r.downgraded}, подписка понижена до free{/if}
               </div>
             </div>
           {/each}
@@ -169,7 +169,7 @@
         <h2>Ручная сверка</h2>
         <dl>
           <dt>Причина</dt>
-          <dd>Исход создания платежа у провайдера неизвестен — деньги могли списаться</dd>
+          <dd>Исход создания платежа у провайдера неизвестен, деньги могли списаться</dd>
           <dt>ID платежа</dt>
           <dd class="mono">{row.provider_payment_id || '—'}</dd>
           <dt>Валюта</dt>
@@ -181,7 +181,7 @@
             {#if row.payment_url}
               <a class="btn btn-ghost" href={row.payment_url} target="_blank" rel="noopener noreferrer">Открыть</a>
             {:else}
-              —
+              нет
             {/if}
           </dd>
         </dl>
@@ -191,6 +191,11 @@
 {/if}
 
 <style>
+  h1 {
+    overflow-wrap: break-word;
+    min-width: 0;
+  }
+
   .back {
     display: inline-block;
     margin-bottom: 12px;
@@ -205,18 +210,19 @@
   .cards {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 14px;
+    gap: 16px;
   }
 
   .card {
-    padding: 14px 16px;
+    padding: 16px 16px;
   }
 
   .card h2 {
-    margin: 0 0 10px;
+    margin: 0 0 var(--space-xs);
     font-size: 13px;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
+    font-weight: var(--display-weight);
+    letter-spacing: 0;
+    text-transform: none;
     color: var(--muted);
   }
 
@@ -224,7 +230,7 @@
     margin: 0;
     display: grid;
     grid-template-columns: max-content 1fr;
-    gap: 6px 16px;
+    gap: 8px 16px;
   }
 
   dt {
@@ -255,7 +261,7 @@
 
   .refund-list {
     display: grid;
-    gap: 10px;
+    gap: 8px;
   }
 
   .refund-head {

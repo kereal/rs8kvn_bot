@@ -111,7 +111,7 @@
         </button>
       </h2>
       {#if liveFailed || (!live && !liveFailed)}
-        <p class="muted">—</p>
+        <p class="muted">нет данных</p>
       {:else if !live.available}
         <p class="muted">Панель не ответила{live.ping_error ? `: ${live.ping_error}` : ''}</p>
       {:else}
@@ -138,29 +138,29 @@
   .cards {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-    gap: 14px;
+    gap: 16px;
     align-items: start;
-    margin-bottom: 14px;
+    margin-bottom: 16px;
   }
 
   .card {
-    padding: 14px 16px;
+    padding: 16px 16px;
   }
 
   .card h2 {
-    margin: 0 0 12px;
+    margin: 0 0 var(--space-sm);
     font-size: 13px;
-    font-weight: 600;
+    font-weight: var(--display-weight);
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0;
+    text-transform: none;
   }
 
   dl {
     margin: 0;
     display: grid;
     grid-template-columns: max-content 1fr;
-    gap: 6px 16px;
+    gap: 8px 16px;
   }
 
   dt {

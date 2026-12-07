@@ -104,7 +104,7 @@
         if (copiedCode === code) copiedCode = ''
       }, 2000)
     } catch {
-      notice = 'Не удалось скопировать — скопируйте вручную'
+      notice = 'Не удалось скопировать, скопируйте вручную'
     }
   }
 
@@ -281,7 +281,7 @@
   .head-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
 
   .refreshed {
@@ -289,8 +289,8 @@
   }
 
   .copy {
-    padding: 0 6px;
-    margin-left: 6px;
+    padding: 0 8px;
+    margin-left: 8px;
   }
 
   td,

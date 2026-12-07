@@ -154,7 +154,7 @@
   <div>
     <h1>Планы</h1>
     <p class="subtitle">
-      Лимиты действуют на выдачу подписок. Планы free и trial — базовые, их имя и активность
+      Лимиты действуют на выдачу подписок. Планы free и trial базовые, их имя и активность
       завязаны на логику бота.
     </p>
   </div>
@@ -245,7 +245,7 @@
       disabled={form.protectedPlan}
     />
     {#if form.protectedPlan}
-      <span class="hint">Имя базового плана менять нельзя — по нему ищет код бота.</span>
+      <span class="hint">Имя базового плана менять нельзя, по нему ищет код бота.</span>
     {/if}
   </div>
   <div class="field">
@@ -256,7 +256,7 @@
   <div class="field">
     <label for="plan-devices">Лимит устройств</label>
     <input id="plan-devices" type="number" min="0" step="1" bind:value={form.devices_limit} />
-    <span class="hint">Поле пока не ограничивается сервером — только отображается.</span>
+    <span class="hint">Поле пока не ограничивается сервером, только отображается.</span>
   </div>
   <label class="checkbox">
     <input type="checkbox" bind:checked={form.is_active} disabled={form.name === 'trial'} />
@@ -281,6 +281,6 @@
   .head-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
 </style>

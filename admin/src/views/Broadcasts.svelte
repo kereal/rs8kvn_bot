@@ -4,6 +4,7 @@
   import { formatDate, formatTime, humanError } from '../lib/format.js'
   import { createLatestGuard } from '../lib/latest.js'
   import Modal from '../lib/Modal.svelte'
+  import Chevron from '../lib/Chevron.svelte'
 
   // Status labels — a local view constant (see spec 00-common.md).
   const STATUS = {
@@ -270,7 +271,7 @@
     const runes = textRunes()
     if (!runes || runes > TEXT_LIMIT) return `Текст обязателен, не длиннее ${TEXT_LIMIT} символов`
     if (form.inactive_days !== '' && (Number(form.inactive_days) < 0 || Number.isNaN(Number(form.inactive_days)))) {
-      return '«Не заходили, дней» — целое число ≥ 0'
+      return '«Не заходили, дней»: целое число ≥ 0'
     }
     return ''
   }
@@ -334,7 +335,7 @@
         await api.post('/admin/api/broadcasts', formPayload(), { 'Idempotency-Key': idempotencyKey })
         notice = plannedISO()
           ? 'Рассылка запланирована'
-          : 'Рассылка создана — отправка начнётся при ближайшем тике воркера'
+          : 'Рассылка создана, отправка начнётся при ближайшем тике воркера'
       }
       previewOpen = false
       formOpen = false
@@ -481,7 +482,7 @@
                 <span class="muted">ждёт {plannedLabel(row)}</span>
               {:else}
                 <div class="progress" title={`${row.sent_count} из ${row.recipients_total}`}>
-                  <div class="progress-bar" style={`width:${progressPercent(row)}%`}></div>
+                  <div class="progress-bar" style={`transform:scaleX(${progressPercent(row) / 100})`}></div>
                 </div>
                 <span class="muted small">{row.sent_count} / {row.recipients_total}</span>
               {/if}
@@ -506,9 +507,9 @@
       </tbody>
     </table>
     <div class="pager">
-      <span class="muted">{pageFirst()}–{pageLast()} из {total}</span>
-      <button class="btn btn-ghost" onclick={prevPage} disabled={offset === 0 || loading}>‹</button>
-      <button class="btn btn-ghost" onclick={nextPage} disabled={pageLast() >= total || loading}>›</button>
+      <span class="muted">{pageFirst()}-{pageLast()} из {total}</span>
+      <button class="btn btn-ghost" aria-label="Предыдущая страница" onclick={prevPage} disabled={offset === 0 || loading}><Chevron dir="prev" /></button>
+      <button class="btn btn-ghost" aria-label="Следующая страница" onclick={nextPage} disabled={pageLast() >= total || loading}><Chevron /></button>
     </div>
   {/if}
 </div>
@@ -540,7 +541,7 @@
           </select>
         </div>
         <div class="field">
-          <label for="bc-inactive">Не заходили, дней (0 — ни разу)</label>
+          <label for="bc-inactive">Не заходили, дней (0, ни разу)</label>
           <input id="bc-inactive" type="number" min="0" step="1" bind:value={form.inactive_days} placeholder="не важно" />
         </div>
         <div class="field">
@@ -561,7 +562,7 @@
         </div>
       </div>
       <p class="hint">
-        Получатели — активные подписки с известным Telegram ID; триальные планы исключаются всегда.
+        Получатели: активные подписки с известным Telegram ID; триальные планы исключаются всегда.
       </p>
     </fieldset>
 
@@ -573,7 +574,7 @@
       {:else}
         Получателей: <strong>{audience}</strong>
         {#if audience === 0}
-          <span class="audience-err">— фильтр не выбрал никого, отправить нельзя</span>
+          <span class="audience-err">фильтр не выбрал никого, отправить нельзя</span>
         {/if}
       {/if}
     </div>
@@ -585,10 +586,10 @@
         rows="6"
         bind:value={form.text}
         placeholder="Текст рассылки (MarkdownV2)"></textarea>
-      <span class="hint">{textRunes()} / {TEXT_LIMIT} — длинный текст уйдёт несколькими сообщениями</span>
+      <span class="hint">{textRunes()} / {TEXT_LIMIT}, длинный текст уйдёт несколькими сообщениями</span>
       <span class="hint">
         Разметка Telegram: <b>*жирный*</b>, <i>_курсив_</i>, <s>~зачёркнутый~</s>,
-        <code>`код`</code>, <code>[текст](ссылка)</code>. Как это увидит получатель — покажет превью.
+        <code>`код`</code>, <code>[текст](ссылка)</code>. Как это увидит получатель, покажет превью.
       </span>
     </div>
 
@@ -641,7 +642,7 @@
 
       {#if preview.audience_count === 0}
         <div class="notice notice-error" style="margin:0">
-          Фильтр не выбрал ни одного получателя — отправить рассылку нельзя.
+          Фильтр не выбрал ни одного получателя, отправить рассылку нельзя.
         </div>
       {/if}
 
@@ -673,7 +674,7 @@
       <p class="hint">
         Так сообщение увидит получатель. Telegram показывает <b>*жирный*</b>,
         <i>_курсив_</i>, <s>~зачёркнутый~</s>, <code>`код`</code> и ссылки
-        <code>[текст](ссылка)</code>; остальное — обычный текст.
+        <code>[текст](ссылка)</code>; остальное обычный текст.
       </p>
     </div>
   {/if}
@@ -712,6 +713,7 @@
   .row-link {
     color: inherit;
     text-decoration: none;
+    white-space: nowrap;
   }
 
   .row-link:hover {
@@ -725,13 +727,14 @@
     border-radius: 3px;
     background: color-mix(in srgb, var(--border) 60%, transparent);
     overflow: hidden;
-    margin-bottom: 3px;
+    margin-bottom: 4px;
   }
 
   .progress-bar {
     height: 100%;
     background: var(--accent);
-    transition: width 0.3s ease;
+    transform-origin: left;
+    transition: transform var(--dur-short) var(--ease-out);
   }
 
   .small {
@@ -749,27 +752,27 @@
 
   .form-grid {
     display: grid;
-    gap: 14px;
+    gap: 16px;
   }
 
   .filters {
     border: 1px solid var(--border);
     border-radius: 8px;
-    padding: 10px 12px;
+    padding: 12px 12px;
     display: grid;
-    gap: 10px;
+    gap: 8px;
   }
 
   .filters legend {
     font-size: 12px;
     color: var(--muted);
-    padding: 0 6px;
+    padding: 0 8px;
   }
 
   .filter-row {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 10px;
+    gap: 8px;
   }
 
   .datetime {
@@ -797,7 +800,7 @@
 
   .preview {
     display: grid;
-    gap: 14px;
+    gap: 16px;
   }
 
   /* The three footer actions do not fit into 480px: they wrap, the primary
@@ -805,7 +808,7 @@
   .preview-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 8px;
     width: 100%;
     justify-content: flex-start;
   }
@@ -823,7 +826,7 @@
   .fact {
     display: grid;
     grid-template-columns: 110px 1fr;
-    gap: 10px;
+    gap: 8px;
     align-items: baseline;
   }
 
@@ -849,7 +852,7 @@
      the same way as in a chat. */
   .bubble {
     max-width: 460px;
-    padding: 10px 12px;
+    padding: 12px 12px;
     border: 1px solid var(--border);
     border-radius: 12px;
     background: var(--bg);
@@ -858,8 +861,8 @@
   }
 
   .md-pre {
-    margin: 6px 0;
-    padding: 8px 10px;
+    margin: 8px 0;
+    padding: 8px 12px;
     border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--panel);
@@ -886,7 +889,7 @@
   }
 
   .md-code {
-    padding: 0 3px;
+    padding: 0 4px;
     border-radius: 4px;
     background: color-mix(in srgb, var(--border) 45%, transparent);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

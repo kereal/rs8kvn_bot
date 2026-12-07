@@ -264,26 +264,28 @@
 {:else}
   <div class="kpis">
     <section class="panel kpi">
-      <span class="kpi-label">Выручка · {revenueDays} дней{revenue?.currency ? ` · ${revenue.currency}` : ''}</span>
+      <span class="kpi-label">Выручка, {revenueDays} дней{revenue?.currency ? `, ${revenue.currency}` : ''}</span>
       {#if revenueError}
-        <span class="kpi-value">—</span>
+        <span class="kpi-value"></span>
         <span class="kpi-sub">не удалось загрузить</span>
       {:else if !revenue}
-        <span class="kpi-value">—</span>
+        <span class="kpi-value"></span>
         <span class="kpi-sub">Загружаем…</span>
       {:else if revenue.totals.paid_orders === 0 && revenue.totals.refund_count === 0}
-        <span class="kpi-value">—</span>
+        <span class="kpi-value"></span>
         <span class="kpi-sub">Оплат за период нет</span>
       {:else}
         <!-- Net is the main number: gross minus the period's refunds. -->
         <span class="kpi-value">{money(revenue.totals.net_revenue_cents)}</span>
         <span class="kpi-sub">
-          gross {money(revenue.totals.gross_revenue_cents)} · возвраты {money(revenue.totals.refunded_cents)}
+          gross {money(revenue.totals.gross_revenue_cents)}
+          возвраты {money(revenue.totals.refunded_cents)}
         </span>
         <span class="kpi-sub">
-          {revenue.totals.paid_orders} оплат · ср. чек {money(revenue.totals.avg_check_cents)}
+          {revenue.totals.paid_orders} оплат
+          ср. чек {money(revenue.totals.avg_check_cents)}
           {#if revenue.totals.chargeback_count > 0}
-            · чарджбэков {revenue.totals.chargeback_count}
+            чарджбэков {revenue.totals.chargeback_count}
           {/if}
         </span>
       {/if}
@@ -321,10 +323,10 @@
     </section>
 
     <section class="panel kpi">
-      <span class="kpi-label">События аудита · 24 ч</span>
+      <span class="kpi-label">События аудита, 24 ч</span>
       <span class="kpi-value">{data.audit.events_24h}</span>
-      <span class="kpi-sub">последний /sub — {formatDate(data.last_sub_request)}</span>
-      <span class="kpi-hint">Последний запрос к субсерверу — по нему видно, идёт ли трафик вообще.</span>
+      <span class="kpi-sub">последний /sub, {formatDate(data.last_sub_request)}</span>
+      <span class="kpi-hint">Последний запрос к субсерверу, по нему видно, идёт ли трафик вообще.</span>
     </section>
   </div>
 
@@ -342,10 +344,8 @@
     <div class="col-charts">
 
     <section class="panel card">
-        <h2>
-          Выручка по дням{revenue?.currency ? ` · ${revenue.currency}` : ''}
-          <span class="chart-sum">{revenue ? money(revenue.totals.revenue_cents) : '—'}</span>
-        </h2>
+        <h2>Выручка по дням{revenue?.currency ? `, ${revenue.currency}` : ''}</h2>
+        <span class="chart-sum">{revenue ? money(revenue.totals.revenue_cents) : '—'}</span>
         {#if revenueError}
           <div class="empty">не удалось загрузить</div>
         {:else if !revenue}
@@ -359,7 +359,8 @@
           <div class="chart-foot">
             <span>Оплат за период нет</span>
             <span>
-              Возвраты {money(revenue.totals.refunded_cents)} · net {money(revenue.totals.net_revenue_cents)}
+              Возвраты {money(revenue.totals.refunded_cents)}
+              net {money(revenue.totals.net_revenue_cents)}
             </span>
           </div>
         {:else}
@@ -374,8 +375,14 @@
             {/each}
           </div>
           <div class="chart-foot">
-            <span>Оплачено {revenue.totals.paid_orders} · ср. чек {money(revenue.totals.avg_check_cents)}</span>
-            <span>Возвраты {money(revenue.totals.refunded_cents)} · net {money(revenue.totals.net_revenue_cents)}</span>
+            <span>
+              Оплачено {revenue.totals.paid_orders}
+              ср. чек {money(revenue.totals.avg_check_cents)}
+            </span>
+            <span>
+              Возвраты {money(revenue.totals.refunded_cents)}
+              net {money(revenue.totals.net_revenue_cents)}
+            </span>
           </div>
           <div class="chart-foot">
             <span>Отменено / истекло {revenue.totals.canceled} / {revenue.totals.expired}</span>
@@ -384,10 +391,8 @@
       </section>
 
     <section class="panel card">
-        <h2>
-          Истекают за 30 дней
-          <span class="chart-sum">{expiringView.total}</span>
-        </h2>
+        <h2>Истекают за 30 дней</h2>
+        <span class="chart-sum">{expiringView.total}</span>
         <div class="chart mid" role="img" aria-label="Истечения по дням">
           {#each expiringView.days as d (d.date)}
             <div
@@ -492,7 +497,7 @@
       <div class="kv"><span>Версия</span><span>{data.build.version || '—'} ({shortCommit(data.build.commit)})</span></div>
       <div class="kv"><span>Собрано</span><span>{formatDate(data.build.build_time)}</span></div>
       <div class="kv"><span>Аптайм</span><span>{formatUptime(data.build.uptime_seconds)}</span></div>
-      <div class="kv"><span>База</span><span class="mono path">{data.database.path || '—'} · {formatSize(data.database.size_bytes)}</span></div>
+      <div class="kv"><span>База</span><span class="mono path">{data.database.path || '—'}, {formatSize(data.database.size_bytes)}</span></div>
     </section>
     </div>
   </div>
@@ -526,22 +531,25 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 14px 16px;
+    padding: 16px 16px;
   }
 
   .kpi-label {
     font-size: 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: var(--display-weight);
     color: var(--muted);
   }
 
   .kpi-value {
+    font-family: var(--font-outlier);
     font-size: 30px;
-    font-weight: 700;
+    font-weight: 400;
     line-height: 1.15;
     letter-spacing: -0.02em;
-    font-variant-numeric: tabular-nums;
+    font-variant-numeric: tabular-nums slashed-zero;
+    min-height: 1.15em;
   }
 
   .kpi-sub {
@@ -564,7 +572,7 @@
     position: absolute;
     top: 12px;
     right: 12px;
-    min-height: 28px;
+    min-height: 32px;
     font-size: 12px;
     padding: 2px 24px 2px 8px;
     border-radius: 6px;
@@ -600,26 +608,33 @@
   }
 
   .card {
-    padding: 14px 16px;
+    padding: 16px 16px;
   }
 
   .card h2 {
-    margin: 0 0 12px;
+    margin: 0 0 var(--space-sm);
     font-size: 13px;
-    font-weight: 600;
+    font-weight: var(--display-weight);
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    text-transform: none;
+    letter-spacing: 0;
     display: flex;
     align-items: baseline;
     justify-content: space-between;
   }
 
   .chart-sum {
-    font-size: 14px;
-    text-transform: none;
-    letter-spacing: normal;
-    font-weight: 600;
+    display: block;
+    font-family: var(--font-outlier);
+    font-size: 24px;
+    line-height: 1.2;
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    margin: 0;
+    color: var(--text);
+    font-variant-numeric: tabular-nums slashed-zero;
+    overflow-wrap: break-word;
+    min-width: 0;
   }
 
   /* Histograms: a shared bar style for revenue and expirations. */
@@ -640,7 +655,7 @@
   .bar {
     flex: 1 1 0;
     min-width: 3px;
-    background: var(--accent);
+    background: var(--cool);
     border-radius: 2px 2px 0 0;
     opacity: 0.85;
   }
@@ -685,7 +700,7 @@
   .badges {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
     margin: 8px 0;
   }
 

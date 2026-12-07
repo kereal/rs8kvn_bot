@@ -395,7 +395,7 @@
               {#if health[node.id]}
                 {#if health[node.id].available}
                   <span class="badge badge-ok" style="margin-left:8px">
-                    доступна · {health[node.id].latency_ms} мс
+                    доступна, {health[node.id].latency_ms} мс
                   </span>
                 {:else if health[node.id].supported === false}
                   <span class="badge badge-muted" style="margin-left:8px" title={health[node.id].error}>
@@ -475,7 +475,7 @@
       {/each}
     </select>
     {#if form.id}
-      <span class="hint">Тип менять нельзя — он определяет клиента провижининга. Нужен другой тип: удалите ноду и создайте заново.</span>
+      <span class="hint">Тип менять нельзя: он определяет клиента провижининга. Нужен другой тип: удалите ноду и создайте заново.</span>
     {/if}
   </div>
   <div class="field">
@@ -531,7 +531,7 @@
     <div class="notice notice-error" style="margin:0">{bindingsError}</div>
   {/if}
   {#if plans.length === 0 && !bindingsError}
-    <div class="empty">Планов нет — сначала создайте план на экране «Планы».</div>
+    <div class="empty">Планов нет: сначала создайте план на экране «Планы».</div>
   {:else}
     <div class="bindings-list">
       {#each plans as plan (plan.id)}
@@ -558,11 +558,11 @@
   .head-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
 
   .badge-node-type {
-    font-family: var(--font-mono, monospace);
+    text-transform: none;
   }
 
   .toolbar select {
@@ -572,6 +572,7 @@
   .row-link {
     color: inherit;
     text-decoration: none;
+    white-space: nowrap;
   }
 
   .row-link:hover {

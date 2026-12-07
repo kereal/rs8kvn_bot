@@ -4,6 +4,7 @@
   import { formatDate, formatMoney, formatTime, humanError } from '../lib/format.js'
   import { createLatestGuard } from '../lib/latest.js'
   import SortableTh from '../lib/SortableTh.svelte'
+  import Chevron from '../lib/Chevron.svelte'
 
   // Status labels — a local view constant: entity formatting is not the job of
   // the shared format.js (see spec 07 §7).
@@ -183,7 +184,7 @@
       {#if idFilter}<span class="badge badge-warn">id: {idFilter}</span>{/if}
     </h1>
     <p class="subtitle">
-      Разбор платежей. Статусы меняются только платёжными транзакциями бота — вручную их
+      Разбор платежей. Статусы меняются только платёжными транзакциями бота: вручную их
       править нельзя, чтобы не разойтись с провайдером.
     </p>
   </div>
@@ -222,7 +223,6 @@
       <option value="false">Без неопределённых</option>
     </select>
     <input class="date" type="date" aria-label="Создан с" bind:value={from} onchange={resetAndLoad} />
-    <span class="muted">—</span>
     <input class="date" type="date" aria-label="Создан по" bind:value={to} onchange={resetAndLoad} />
     <span class="muted">найдено {total}</span>
   </div>
@@ -277,9 +277,9 @@
       </tbody>
     </table>
     <div class="pager">
-      <span class="muted">{pageFirst()}–{pageLast()} из {total}</span>
-      <button class="btn btn-ghost" onclick={prevPage} disabled={!hasPrev() || loading}>‹</button>
-      <button class="btn btn-ghost" onclick={nextPage} disabled={!hasNext() || loading}>›</button>
+      <span class="muted">{pageFirst()}-{pageLast()} из {total}</span>
+      <button class="btn btn-ghost" aria-label="Предыдущая страница" onclick={prevPage} disabled={!hasPrev() || loading}><Chevron dir="prev" /></button>
+      <button class="btn btn-ghost" aria-label="Следующая страница" onclick={nextPage} disabled={!hasNext() || loading}><Chevron /></button>
       <select bind:value={limit} onchange={resetAndLoad}>
         <option value={50}>50</option>
         <option value={100}>100</option>
@@ -293,7 +293,7 @@
   .head-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
 
   .refreshed {
@@ -301,7 +301,7 @@
   }
 
   .date {
-    padding: 7px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--bg);
@@ -320,6 +320,7 @@
   .row-link {
     color: inherit;
     text-decoration: none;
+    white-space: nowrap;
   }
 
   .row-link:hover {

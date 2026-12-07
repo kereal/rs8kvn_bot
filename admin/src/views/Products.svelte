@@ -181,12 +181,12 @@
     const price = Number(form.price)
 
     if (!Number.isFinite(price) || price < 0) {
-      formError = isStars ? 'Цена в Stars — неотрицательное целое число' : 'Цена должна быть неотрицательной'
+      formError = isStars ? 'Цена в Stars: неотрицательное целое число' : 'Цена должна быть неотрицательной'
       return
     }
 
     if (isStars && (!Number.isInteger(price) || price <= 0)) {
-      formError = 'Цена в Stars — целое положительное число'
+      formError = 'Цена в Stars: целое положительное число'
       return
     }
 
@@ -216,7 +216,7 @@
       // The refusal after the first order is explained more concretely than a generic "cannot edit".
       formError =
         err?.details?.reason === 'immutable_after_order'
-          ? 'После первого заказа менять название, срок и цену нельзя — только «в продаже»'
+          ? 'После первого заказа менять название, срок и цену нельзя, только «в продаже»'
           : humanError(err)
     } finally {
       saving = false
@@ -361,7 +361,7 @@
   <div class="field">
     <label for="product-plan">План</label>
     <select id="product-plan" bind:value={form.plan_id} disabled={form.id > 0}>
-      <option value={0}>— выберите план —</option>
+      <option value={0}>выберите план</option>
       {#each plans as plan (plan.id)}
         <option value={plan.id}>{plan.name}</option>
       {/each}
@@ -427,7 +427,7 @@
   .head-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
 
   .toolbar select {

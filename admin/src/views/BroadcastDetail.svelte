@@ -115,7 +115,7 @@
     try {
       const result = await api.post(`/admin/api/broadcasts/${row.id}/deactivate-blocked`)
       if (result.failed > 0 || result.error) {
-        warn = `Выключено ${result.revoked} из ${result.targets}; ошибок: ${result.failed}${result.error ? ' — ' + result.error : ''}`
+        warn = `Выключено ${result.revoked} из ${result.targets}; ошибок: ${result.failed}${result.error ? ', ' + result.error : ''}`
       } else {
         notice = `Выключено подписок: ${result.revoked} (статус revoked, снятие VPN-доступа поставлено в очередь)`
       }
@@ -164,14 +164,14 @@
 
   {#if readOnly()}
     <div class="notice notice-ok" style="margin-bottom:12px">
-      {row.status === 'canceled' ? 'Рассылка отменена' : 'Рассылка завершена'} — только чтение
+      {row.status === 'canceled' ? 'Рассылка отменена' : 'Рассылка завершена'} (только чтение)
     </div>
   {/if}
   {#if notice}
     <div class="notice notice-ok">{notice}</div>
   {/if}
   {#if warn}
-    <div class="notice notice-error">⚠️ {warn}</div>
+    <div class="notice notice-error">{warn}</div>
   {/if}
   {#if error}
     <div class="notice notice-error">{error}</div>
@@ -181,7 +181,7 @@
     <section class="panel card">
       <h2>Прогресс</h2>
       <div class="progress" title={`${row.sent_count} из ${row.recipients_total}`}>
-        <div class="progress-bar" style={`width:${progressPercent()}%`}></div>
+        <div class="progress-bar" style={`transform:scaleX(${progressPercent() / 100})`}></div>
       </div>
       <p class="muted progress-label">{row.sent_count} / {row.recipients_total} доставлено</p>
       <dl>
@@ -263,11 +263,11 @@
         </table>
       {/if}
     {:else if row.status === 'canceled'}
-      <p class="muted">Рассылка отменена — отчёта о доставке нет</p>
+      <p class="muted">Рассылка отменена, отчёта о доставке нет</p>
     {:else if row.status === 'scheduled'}
-      <p class="muted">Рассылка ещё не отправлялась — данных о доставке нет</p>
+      <p class="muted">Рассылка ещё не отправлялась, данных о доставке нет</p>
     {:else if row.status === 'running'}
-      <p class="muted">Рассылка идёт — проблем с доставкой пока нет</p>
+      <p class="muted">Рассылка идёт, проблем с доставкой пока нет</p>
     {:else}
       <p class="muted">Все получатели доставлены, проблем нет</p>
     {/if}
@@ -317,19 +317,20 @@
   .cards {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 14px;
+    gap: 16px;
   }
 
   .card {
-    padding: 14px 16px;
+    padding: 16px 16px;
   }
 
   .card h2,
   .errors h2 {
-    margin: 0 0 10px;
+    margin: 0 0 var(--space-xs);
     font-size: 13px;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
+    font-weight: var(--display-weight);
+    letter-spacing: 0;
+    text-transform: none;
     color: var(--muted);
   }
 
@@ -337,7 +338,7 @@
     margin: 0;
     display: grid;
     grid-template-columns: max-content 1fr;
-    gap: 6px 16px;
+    gap: 8px 16px;
   }
 
   dt {
@@ -359,16 +360,17 @@
   .progress-bar {
     height: 100%;
     background: var(--accent);
-    transition: width 0.3s ease;
+    transform-origin: left;
+    transition: transform var(--dur-short) var(--ease-out);
   }
 
   .progress-label {
-    margin: 6px 0 10px;
+    margin: 8px 0 8px;
     font-size: 12.5px;
   }
 
   .last-error {
-    margin: 10px 0 0;
+    margin: 8px 0 0;
     color: var(--danger);
     font-size: 12.5px;
   }
@@ -386,8 +388,8 @@
   }
 
   .errors {
-    margin-top: 14px;
-    padding: 14px 16px;
+    margin-top: 16px;
+    padding: 16px 16px;
   }
 
   .undelivered-count {
@@ -395,7 +397,7 @@
   }
 
   .errors h3 {
-    margin: 12px 0 6px;
+    margin: 12px 0 8px;
     font-size: 12.5px;
     color: var(--text);
   }
@@ -403,13 +405,13 @@
   .id-list {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
   }
 
   .id-chip {
     background: color-mix(in srgb, var(--border) 40%, transparent);
     border-radius: 4px;
-    padding: 2px 6px;
+    padding: 2px 8px;
   }
 
   .badge-fail,
@@ -419,10 +421,10 @@
   }
 
   .confirm-text {
-    margin: 0 0 10px;
+    margin: 0 0 8px;
   }
 
   .deactivate-counts {
-    margin: 0 0 10px;
+    margin: 0 0 8px;
   }
 </style>
