@@ -235,6 +235,17 @@
     goTo('#/subscriptions')
   }
 
+  // Sparse axis labels under the revenue bars: one per ~7 days at most, so
+  // narrow cards never run out of space. Empty for the rest of the strip.
+  const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
+
+  function dayLabel(i, len, iso) {
+    const step = len <= 7 ? 1 : len <= 31 ? 5 : 15
+    if (i % step !== 0 && i !== len - 1) return ''
+    const [, m, d] = iso.slice(0, 10).split('-').map(Number)
+    return `${d} ${MONTHS_SHORT[m - 1]}`
+  }
+
   // Manual reconciliation: orders with an uncertain outcome of payment creation.
   function openUncertainOrders() {
     sessionStorage.setItem(
@@ -310,13 +321,17 @@
     </section>
 
     <section class="panel kpi">
-      <span class="kpi-label">Активные подписки</span>
+      <div class="kpi-head">
+        <span class="kpi-label">Активные подписки</span>
+      </div>
       <span class="kpi-value">{data.subscriptions.by_status?.active ?? 0}</span>
       <span class="kpi-sub">всего {data.subscriptions.total}</span>
     </section>
 
     <section class="panel kpi" class:alert={data.bindings.pending_total > 0}>
-      <span class="kpi-label">Очередь узлов</span>
+      <div class="kpi-head">
+        <span class="kpi-label">Очередь узлов</span>
+      </div>
       <span class="kpi-value">{data.bindings.pending_total}</span>
       <span class="kpi-sub">
         {#if data.bindings.pending_total > 0}
@@ -329,7 +344,9 @@
     </section>
 
     <section class="panel kpi">
-      <span class="kpi-label">События аудита, 24 ч</span>
+      <div class="kpi-head">
+        <span class="kpi-label">События аудита, 24 ч</span>
+      </div>
       <span class="kpi-value">{data.audit.events_24h}</span>
       <span class="kpi-sub">последний /sub, {formatDate(data.last_sub_request)}</span>
       <span class="kpi-hint">Последний запрос к субсерверу, по нему видно, идёт ли трафик вообще.</span>
@@ -377,6 +394,12 @@
                 style={`height:${revBarPct(d.revenue_cents)}%`}
                 title={`${d.date}: ${d.orders} зак. — ${money(d.revenue_cents)}`}
               ></div>
+            {/each}
+          </div>
+          <!-- Sparse axis labels: aria-hidden, the bar titles carry the data. -->
+          <div class="chart-x" aria-hidden="true">
+            {#each revenue.days as d, i (d.date)}
+              <span class="day-label">{dayLabel(i, revenue.days.length, d.date)}</span>
             {/each}
           </div>
           <div class="chart-foot">
@@ -584,14 +607,15 @@
     opacity: 0.85;
   }
 
-  /* Revenue header: label and the two small selects share one row and wrap
-     instead of overlapping. */
+  /* KPI head: the revenue label and the period/currency selects each take a
+     whole line. A shared min-height keeps the big numbers on one baseline
+     across the row no matter what fills the head. */
   .kpi-head {
     display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--space-xs);
-    flex-wrap: wrap;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2xs);
+    min-height: 58px;
   }
 
   .periods {
@@ -714,6 +738,24 @@
     color: var(--muted);
   }
 
+  /* Sparse axis labels under the revenue bars: a row of cells with the same
+     flex rhythm as the bars, so a label lands under its own column. */
+  .chart-x {
+    display: flex;
+    gap: 2px;
+    margin-top: 6px;
+  }
+
+  .day-label {
+    flex: 1 1 0;
+    min-width: 3px;
+    font-size: 10px;
+    line-height: 1.3;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
   .kv {
     display: flex;
     justify-content: space-between;
@@ -751,9 +793,32 @@
     color: var(--warn);
   }
 
+  /* Dashboard card actions: ghost buttons read as buttons here, not as plain
+     gray text — the cards are where the operator picks where to go next. */
+  .kpi .btn-ghost,
+  .columns .card .btn-ghost,
+  .nav-warn .btn-ghost {
+    border: var(--rule-hair) solid var(--border-2);
+    background: transparent;
+    color: var(--text);
+  }
+
+  .kpi .btn-ghost:hover:not(:disabled),
+  .columns .card .btn-ghost:hover:not(:disabled),
+  .nav-warn .btn-ghost:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--border-2) 30%, transparent);
+    color: var(--accent);
+  }
+
   @media (max-width: 1100px) {
     .kpis {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    /* The revenue head wraps taller on narrow cards; match it so the row
+       numbers still sit on one baseline. */
+    .kpi-head {
+      min-height: 112px;
     }
 
     .columns {
