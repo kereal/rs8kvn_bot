@@ -2,11 +2,15 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kereal/rs8kvn_bot/admin"
 	"github.com/kereal/rs8kvn_bot/internal/bot"
 	"github.com/kereal/rs8kvn_bot/internal/config"
 	"github.com/kereal/rs8kvn_bot/internal/database"
@@ -237,248 +241,6 @@ func TestE2E_SetPlanCommand_Success(t *testing.T) {
 	assert.Equal(t, database.SyncStatusActive, nodes[0].Status)
 }
 
-// broadcastName is the fixed broadcast name used by runBroadcastFlow.
-const broadcastName = "E2E рассылка"
-
-// runBroadcastFlow drives the name -> draft -> preview -> confirm broadcast
-// flow end to end.
-func runBroadcastFlow(t *testing.T, env *e2eTestEnv, adminID int64, draftText string) {
-	t.Helper()
-
-	ctx := context.Background()
-
-	env.handler.HandleBroadcast(ctx, tgbotapi.Update{
-		Message: &tgbotapi.Message{
-			Chat:     &tgbotapi.Chat{ID: adminID},
-			From:     &tgbotapi.User{ID: adminID, UserName: "admin"},
-			Text:     "/broadcast",
-			Entities: []tgbotapi.MessageEntity{{Type: "bot_command", Offset: 0, Length: 10}},
-		},
-	})
-
-	env.handler.HandleBroadcastDraft(ctx, tgbotapi.Update{
-		Message: &tgbotapi.Message{
-			Chat: &tgbotapi.Chat{ID: adminID},
-			From: &tgbotapi.User{ID: adminID, UserName: "admin"},
-			Text: broadcastName,
-		},
-	})
-
-	env.handler.HandleBroadcastDraft(ctx, tgbotapi.Update{
-		Message: &tgbotapi.Message{
-			Chat: &tgbotapi.Chat{ID: adminID},
-			From: &tgbotapi.User{ID: adminID, UserName: "admin"},
-			Text: draftText,
-		},
-	})
-
-	// Шаг 1: показать количество получателей.
-	env.handler.HandleCallback(ctx, tgbotapi.Update{
-		CallbackQuery: &tgbotapi.CallbackQuery{
-			From: &tgbotapi.User{ID: adminID, UserName: "admin"},
-			Data: "broadcast_confirm",
-			Message: &tgbotapi.Message{
-				Chat:      &tgbotapi.Chat{ID: adminID},
-				MessageID: 1,
-			},
-		},
-	})
-
-	// Шаг 2: подтвердить и запустить рассылку.
-	env.handler.HandleCallback(ctx, tgbotapi.Update{
-		CallbackQuery: &tgbotapi.CallbackQuery{
-			From: &tgbotapi.User{ID: adminID, UserName: "admin"},
-			Data: "broadcast_final_confirm",
-			Message: &tgbotapi.Message{
-				Chat:      &tgbotapi.Chat{ID: adminID},
-				MessageID: 1,
-			},
-		},
-	})
-}
-
-func TestE2E_BroadcastCommand_Success(t *testing.T) {
-	t.Parallel()
-
-	env := setupE2EEnv(t)
-	defer func() {
-		err := env.db.Close()
-		if err != nil {
-			t.Logf("Warning: failed to close database: %v", err)
-		}
-	}()
-
-	ctx := context.Background()
-	adminID := env.cfg.TelegramAdminID
-
-	for i := range 3 {
-		chatID := int64(300000 + i)
-		_, err := env.subService.Create(ctx, chatID, fmt.Sprintf("user%d", i), "")
-		require.NoError(t, err)
-	}
-
-	resetBotAPI(env.botAPI)
-
-	runBroadcastFlow(t, env, adminID, "Hello everyone!")
-
-	b := waitForBroadcastFinished(t, env)
-	assert.True(t, env.botAPI.SendCalledSafe())
-	assert.GreaterOrEqual(t, env.botAPI.SendCountSafe(), 3, "Should send to at least 3 users")
-	assert.Contains(t, env.botAPI.LastSentTextSafe(), "Рассылка завершена")
-	assert.Contains(t, env.botAPI.LastSentTextSafe(), "Рассылка #1")
-
-	// Рассылка сохранена со счётчиками и JSON-отчётом.
-	assert.Equal(t, broadcastName, b.Name)
-	assert.Equal(t, string(database.BroadcastStatusCompleted), b.Status)
-	assert.Equal(t, int64(3), b.RecipientsTotal)
-	assert.Equal(t, int64(3), b.SentCount)
-	assert.Equal(t, int64(0), b.BlockedCount)
-	assert.Equal(t, int64(0), b.FailedCount)
-
-	report, err := b.ParseDeliveryReport()
-	require.NoError(t, err)
-	assert.Len(t, report.Delivered, 3)
-	assert.Empty(t, report.Blocked)
-	assert.Empty(t, report.Errors)
-}
-
-func TestE2E_BroadcastCommand_NoArgs(t *testing.T) {
-	t.Parallel()
-
-	env := setupE2EEnv(t)
-	defer func() {
-		err := env.db.Close()
-		if err != nil {
-			t.Logf("Warning: failed to close database: %v", err)
-		}
-	}()
-
-	ctx := context.Background()
-	adminID := env.cfg.TelegramAdminID
-	resetBotAPI(env.botAPI)
-
-	update := tgbotapi.Update{
-		Message: &tgbotapi.Message{
-			Chat: &tgbotapi.Chat{ID: adminID},
-			From: &tgbotapi.User{
-				ID:       adminID,
-				UserName: "admin",
-			},
-			Text:     "/broadcast",
-			Entities: []tgbotapi.MessageEntity{{Type: "bot_command", Offset: 0, Length: 10}},
-		},
-	}
-	env.handler.HandleBroadcast(ctx, update)
-
-	assert.True(t, env.botAPI.SendCalledSafe())
-	assert.Contains(t, env.botAPI.LastSentText, "название")
-}
-
-func TestE2E_BroadcastCommand_NoUsers(t *testing.T) {
-	t.Parallel()
-
-	env := setupE2EEnv(t)
-	defer func() {
-		err := env.db.Close()
-		if err != nil {
-			t.Logf("Warning: failed to close database: %v", err)
-		}
-	}()
-
-	adminID := env.cfg.TelegramAdminID
-	resetBotAPI(env.botAPI)
-
-	runBroadcastFlow(t, env, adminID, "Hello")
-
-	b := waitForBroadcastFinished(t, env)
-	assert.True(t, env.botAPI.SendCalledSafe())
-	assert.Equal(t, int64(0), b.RecipientsTotal)
-	assert.Contains(t, env.botAPI.LastSentTextSafe(), "Отправлено: 0")
-}
-
-func TestE2E_BroadcastCommand_SomeFailures(t *testing.T) {
-	t.Parallel()
-
-	env := setupE2EEnv(t)
-	defer func() {
-		err := env.db.Close()
-		if err != nil {
-			t.Logf("Warning: failed to close database: %v", err)
-		}
-	}()
-
-	ctx := context.Background()
-	adminID := env.cfg.TelegramAdminID
-
-	for i := range 3 {
-		chatID := int64(400000 + i)
-		_, err := env.subService.Create(ctx, chatID, fmt.Sprintf("user%d", i), "")
-		require.NoError(t, err)
-	}
-
-	resetBotAPI(env.botAPI)
-
-	// Drive the flow manually so the preview send (before confirm) succeeds,
-	// then make the actual user sends fail.
-	env.handler.HandleBroadcast(ctx, tgbotapi.Update{
-		Message: &tgbotapi.Message{
-			Chat:     &tgbotapi.Chat{ID: adminID},
-			From:     &tgbotapi.User{ID: adminID, UserName: "admin"},
-			Text:     "/broadcast",
-			Entities: []tgbotapi.MessageEntity{{Type: "bot_command", Offset: 0, Length: 10}},
-		},
-	})
-	env.handler.HandleBroadcastDraft(ctx, tgbotapi.Update{
-		Message: &tgbotapi.Message{
-			Chat: &tgbotapi.Chat{ID: adminID},
-			From: &tgbotapi.User{ID: adminID, UserName: "admin"},
-			Text: broadcastName,
-		},
-	})
-	env.handler.HandleBroadcastDraft(ctx, tgbotapi.Update{
-		Message: &tgbotapi.Message{
-			Chat: &tgbotapi.Chat{ID: adminID},
-			From: &tgbotapi.User{ID: adminID, UserName: "admin"},
-			Text: "Hello",
-		},
-	})
-	// Шаг 1: показать количество получателей (без ошибки).
-	env.handler.HandleCallback(ctx, tgbotapi.Update{
-		CallbackQuery: &tgbotapi.CallbackQuery{
-			From: &tgbotapi.User{ID: adminID, UserName: "admin"},
-			Data: "broadcast_confirm",
-			Message: &tgbotapi.Message{
-				Chat:      &tgbotapi.Chat{ID: adminID},
-				MessageID: 1,
-			},
-		},
-	})
-
-	// Fail recipient deliveries but allow the final admin report to be sent.
-	env.botAPI.SendFunc = func(c tgbotapi.Chattable) (tgbotapi.Message, error) {
-		msg, ok := c.(tgbotapi.MessageConfig)
-		if ok && msg.ChatID != adminID {
-			return tgbotapi.Message{}, fmt.Errorf("send failed")
-		}
-		return tgbotapi.Message{MessageID: 1}, nil
-	}
-	env.handler.HandleCallback(ctx, tgbotapi.Update{
-		CallbackQuery: &tgbotapi.CallbackQuery{
-			From: &tgbotapi.User{ID: adminID, UserName: "admin"},
-			Data: "broadcast_final_confirm",
-			Message: &tgbotapi.Message{
-				Chat:      &tgbotapi.Chat{ID: adminID},
-				MessageID: 1,
-			},
-		},
-	})
-
-	_ = waitForBroadcastFinished(t, env)
-	assert.True(t, env.botAPI.SendCalledSafe())
-	assert.Contains(t, env.botAPI.LastSentTextSafe(), "Рассылка завершена")
-	assert.Contains(t, env.botAPI.LastSentTextSafe(), "Ошибок: 3")
-}
-
 func TestE2E_SendCommand_ByTelegramID(t *testing.T) {
 	env := setupE2EEnv(t)
 	defer func() {
@@ -700,41 +462,6 @@ func TestE2E_SendCommand_RateLimit(t *testing.T) {
 		"Send should succeed again after clearing the rate limit")
 }
 
-func TestE2E_BroadcastCommand_PreservesFormatting(t *testing.T) {
-	env := setupE2EEnv(t)
-	defer func() {
-		err := env.db.Close()
-		if err != nil {
-			t.Logf("Warning: failed to close database: %v", err)
-		}
-	}()
-
-	ctx := context.Background()
-	adminID := env.cfg.TelegramAdminID
-
-	_, err := env.subService.Create(ctx, int64(950001), "testuser", "")
-	require.NoError(t, err)
-
-	resetBotAPI(env.botAPI)
-
-	const draft = "Test *bold* _italic_ [link](https://example.com)"
-	runBroadcastFlow(t, env, adminID, draft)
-
-	_ = waitForBroadcastFinished(t, env)
-	assert.Contains(t, env.botAPI.LastSentTextSafe(), "Рассылка завершена")
-
-	// Formatting must be delivered as-is (MarkdownV2, not escaped with backslashes).
-	var delivered bool
-
-	for _, m := range env.botAPI.GetAllSentMessages() {
-		if strings.Contains(m.Text, "*bold*") && !strings.Contains(m.Text, `\*bold\*`) {
-			delivered = true
-		}
-	}
-
-	assert.True(t, delivered, "delivered message should keep MarkdownV2 formatting unescaped")
-}
-
 func TestE2E_SendCommand_EscapesMarkdown(t *testing.T) {
 	env := setupE2EEnv(t)
 	defer func() {
@@ -792,20 +519,6 @@ func TestE2E_NonAdmin_AccessControl(t *testing.T) {
 						From:     &tgbotapi.User{ID: 999999, UserName: "notadmin"},
 						Text:     "/del 1",
 						Entities: []tgbotapi.MessageEntity{{Type: "bot_command", Offset: 0, Length: 4}},
-					},
-				})
-			},
-			wantNotSent: true,
-		},
-		{
-			name: "cannot_use_broadcast",
-			setupEnv: func(env *e2eTestEnv, ctx context.Context) {
-				env.handler.HandleBroadcast(ctx, tgbotapi.Update{
-					Message: &tgbotapi.Message{
-						Chat:     &tgbotapi.Chat{ID: 999999},
-						From:     &tgbotapi.User{ID: 999999, UserName: "notadmin"},
-						Text:     "/broadcast Hello",
-						Entities: []tgbotapi.MessageEntity{{Type: "bot_command", Offset: 0, Length: 10}},
 					},
 				})
 			},
@@ -1079,4 +792,151 @@ func TestE2E_BroadcastCrashMidChunksResumesAfterRestart(t *testing.T) {
 	assert.Equal(t, int64(1), cur.RecipientsTotal)
 	assert.Equal(t, int64(1), cur.SentCount)
 	assert.Equal(t, int64(0), cur.FailedCount)
+}
+
+// TestE2E_BroadcastDraftDeliveredAfterCreate закрывает автоматическую часть
+// критерия приёмки doc/specs/admin/06-broadcasts.md #2: черновик, сохранённый
+// панелью в статусе scheduled, подхватывается прод-воркером
+// (StartBroadcastWorker) и уходит получателю без ручных действий. Реальная
+// доставка в Telegram остаётся ручной проверкой на тестовом боте.
+//
+// Заодно фиксирует два свойства, которые панель читает из строки рассылки:
+// recipients_total публикуется снапшотом до завершения кампании, а событие
+// broadcast_started в аудите несёт реальный размер аудитории, а не 0.
+func TestE2E_BroadcastDraftDeliveredAfterCreate(t *testing.T) {
+	t.Parallel()
+
+	env := setupE2EEnv(t)
+	defer func() {
+		err := env.db.Close()
+		if err != nil {
+			t.Logf("Warning: failed to close database: %v", err)
+		}
+	}()
+
+	ctx := context.Background()
+	userChatID := int64(500101)
+	_, err := env.subService.Create(ctx, userChatID, "broadcastuser", "")
+	require.NoError(t, err)
+
+	b := &database.Broadcast{
+		Name:        "draft from panel",
+		MessageText: "Привет из панели",
+		Filters:     "{}",
+		Status:      string(database.BroadcastStatusScheduled),
+	}
+	require.NoError(t, env.db.CreateBroadcast(ctx, b))
+
+	runCtx, cancel := context.WithCancel(ctx)
+	env.handler.StartBroadcastWorker(runCtx)
+	t.Cleanup(func() {
+		cancel()
+		env.handler.WaitForBackgroundGoroutines()
+	})
+
+	require.Eventually(t, func() bool {
+		cur, err := env.db.GetBroadcast(ctx, b.ID)
+		return err == nil && cur.Status == string(database.BroadcastStatusCompleted)
+	}, 5*time.Second, 10*time.Millisecond)
+
+	var delivered []string
+	for _, msg := range env.botAPI.GetAllSentMessages() {
+		if msg.ChatID == userChatID {
+			delivered = append(delivered, msg.Text)
+		}
+	}
+	require.Len(t, delivered, 1, "draft must reach the recipient exactly once")
+	assert.Equal(t, "Привет из панели", delivered[0])
+
+	cur, err := env.db.GetBroadcast(ctx, b.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), cur.RecipientsTotal)
+	assert.Equal(t, int64(1), cur.SentCount)
+	assert.Zero(t, cur.FailedCount)
+
+	started, err := env.db.GetAuditLogByEvent(ctx, database.AuditEventBroadcastStarted, 10)
+	require.NoError(t, err)
+	require.Len(t, started, 1)
+	assert.Contains(t, started[0].Details, `"recipients_total":1`,
+		"broadcast_started must carry the audience size resolved by the snapshot")
+}
+
+// TestE2E_BroadcastCreatedViaAdminAPI_DeliveredByWorker \u2014 сквозной путь W10:
+// рассылка создаётся HTTP-запросом к реальному Handler() панели (не строкой в
+// БД), а доставляет её прод-воркер бота.
+//
+// planned_at = now, а не now+2s: воркер выбирает due-кампании на старте, а
+// следующий тик — через 15 c; расписание в +2 c проверяется юнит-тестами
+// GetRunnableBroadcasts и стоило бы 17 секунд на прогон без новой информации.
+func TestE2E_BroadcastCreatedViaAdminAPI_DeliveredByWorker(t *testing.T) {
+	t.Parallel()
+
+	env := setupE2EEnv(t)
+	defer func() {
+		err := env.db.Close()
+		if err != nil {
+			t.Logf("Warning: failed to close database: %v", err)
+		}
+	}()
+
+	ctx := context.Background()
+	userChatID := int64(500202)
+	_, err := env.subService.Create(ctx, userChatID, "apiuser", "")
+	require.NoError(t, err)
+
+	const token = "e2e-admin-token"
+
+	srv := admin.NewServer("127.0.0.1:0", token, env.db)
+
+	plannedAt := time.Now().UTC()
+	body := fmt.Sprintf(
+		`{"name":"via api","message_text":"Привет из HTTP панели","filters":{},"planned_at":%q}`,
+		scheduledAt(plannedAt),
+	)
+
+	req := httptest.NewRequest(http.MethodPost, "/admin/api/broadcasts", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "e2e-broadcast-via-api")
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusCreated, rec.Code, "create: %s", rec.Body.String())
+
+	var created struct {
+		ID     uint   `json:"id"`
+		Status string `json:"status"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
+	require.NotZero(t, created.ID)
+	require.NotEqual(t, string(database.BroadcastStatusCompleted), created.Status,
+		"panel must only queue the campaign")
+
+	runCtx, cancel := context.WithCancel(ctx)
+	env.handler.StartBroadcastWorker(runCtx)
+	t.Cleanup(func() {
+		cancel()
+		env.handler.WaitForBackgroundGoroutines()
+	})
+
+	require.Eventually(t, func() bool {
+		cur, err := env.db.GetBroadcast(ctx, created.ID)
+		return err == nil && cur.Status == string(database.BroadcastStatusCompleted)
+	}, 5*time.Second, 10*time.Millisecond)
+
+	var delivered []string
+	for _, msg := range env.botAPI.GetAllSentMessages() {
+		if msg.ChatID == userChatID {
+			delivered = append(delivered, msg.Text)
+		}
+	}
+	require.Len(t, delivered, 1, "HTTP-created campaign must reach the recipient exactly once")
+	assert.Equal(t, "Привет из HTTP панели", delivered[0])
+}
+
+// scheduledAt \u2014 RFC3339 с секундной точностью: панель сериализует planned_at
+// из input[type=datetime-local] так же, без дробной части.
+func scheduledAt(ts time.Time) string {
+	return ts.Truncate(time.Second).Format(time.RFC3339)
 }

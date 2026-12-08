@@ -7,7 +7,7 @@
 1. [Quick Reference](#1-quick-reference)
 2. [Upgrade](#2-upgrade)
 3. [Backup & Restore](#3-backup--restore)
-4. [Monitoring](#4-monitoring)
+4. [Monitoring](#4-monitoring) (включая [админку](#431-admin-panel) и [фоновые воркеры](#47-фоновые-воркеры-и-notifications_enabled))
 5. [Troubleshooting](#5-troubleshooting)
 6. [Scaling](#6-scaling)
 7. [Security Hardening](#7-security-hardening)
@@ -104,7 +104,31 @@ docker logs --since 10m rs8kvn_bot
 
 База SQLite хранит состояние. Перед релизом проверьте свежесть штатного backup в `data/`; если копии нет — остановите сервис и сделайте offline backup по разделу 3.2. Не копируйте только `rs8kvn.db` во время работы: committed data может находиться в WAL. Commit `4f14de5` не содержит schema migration; запуск включает WAL mode.
 
-**Откат:** верните сохранённый `docker-compose.yml` с предыдущим image tag и выполните `docker compose pull && docker compose up -d --no-deps rs8kvn_bot`. Не восстанавливайте старую БД без необходимости: этот релиз не меняет схему. Повторно проверьте health и readiness.
+**Откат:** верните сохранённый `docker-compose.yml` с предыдущим image tag и выполните `docker compose pull && docker compose up -d --no-deps rs8kvn_bot`. Повторно проверьте health и readiness.
+
+**Схема миграции 042 (`broadcasts.idempotency_key`).** В отличие от прежних релизов, этот релиз **меняет схему**: миграция 042 добавляет колонку `idempotency_key` и уникальный индекс `idx_broadcasts_idempotency_key` (backfill `legacy:<id>`). Старый бинарник на schema 42 не стартует (`runMigrations` отклоняет `version > maxEmbeddedVersion`), поэтому простой откат image без отката схемы невозможен. Точная процедура:
+
+```bash
+# 1. Бэкап (offline или WAL-safe, раздел 3.2) — обязателен
+#    ls -lt ./data/rs8kvn.db.backup.*     # штатный суточный
+# 2. Остановить сервис
+docker compose stop rs8kvn_bot
+# 3. Откатить схему только внутренним down миграции 042 (drop index + drop column).
+#    Отдельного CLI у мигратора нет: используйте сохранённый бинарник текущей
+#    версии и проверенное вспомогательное средство из §2.2 (или SQL выше:
+#    DROP INDEX IF EXISTS idx_broadcasts_idempotency_key;
+#    ALTER TABLE broadcasts DROP COLUMN idempotency_key;
+#    UPDATE schema_migrations SET version = 41, dirty = 0;)
+# 4. Убедитесь, что версия схемы = 41: SELECT version, dirty FROM schema_migrations;
+# 5. Запустить старый image тега, с которого шёл апгрейд
+docker compose up -d --no-deps rs8kvn_bot
+```
+
+Down-миграция 042 (drop index + drop column) покрыта тестом
+`TestMigration_042_BackfillsAndUniquesBroadcastIdempotencyKeys`: он делает
+`up 42 → down 41`, проверяет версию/`dirty=0` и отсутствие колонки. Если
+откат схемы не нужен (релиз принимается) — бэкап всё равно обязателен:
+колонка невосстановима без него.
 
 Это перезапуск одного экземпляра, не zero-downtime rollout. Не запускайте одновременно два процесса бота с одной SQLite БД или Telegram token.
 
@@ -330,6 +354,82 @@ The main application log records an error message when this access log cannot be
 
 **Троттлинг «Subscription not found».** Клиент, у которого остался конфиг удалённой подписки, продолжает опрашивать `/sub/{id}` — после массовых `/del` это штатное состояние, а не сбой. Каждый такой запрос считается в `subserver_not_found_total`, а в лог попадает только первая пара `sub_id + client_ip` за час (WARN), остальные — уровнем DEBUG (при `LOG_LEVEL=info` их нет вовсе). Реализация: `utils.IntervalGate` (`internal/utils/gate.go`), карта чистится при достижении 4096 записей. Раньше такие запросы писали WARN и ERROR на каждый вызов: одна мёртвая подписка давала ~719 строк в сутки.
 
+### 4.3.1 Admin panel
+
+Локальная админка (`package admin`) — отдельный слушатель, отдельный токен.
+Публичный веб-сервер (`WEB_SERVER_PORT`, по умолчанию 8880) маршрут `/admin`
+не обслуживает вообще.
+
+```
+ADMIN_LISTEN=127.0.0.1:8881   # host:port, по умолчанию loopback
+ADMIN_TOKEN=                  # пусто = панель выключена целиком
+```
+
+- Пустой `ADMIN_TOKEN` — панель не стартует: слушателя нет, атаковать нечего.
+- Токен передаётся заголовком `Authorization: Bearer <ADMIN_TOKEN>`; SPA хранит
+  его в `sessionStorage` вкладки и не пишет в cookie.
+- `ADMIN_LISTEN` обязан отличаться по порту от `WEB_SERVER_PORT`; при старте на
+  не-loopback адресе бот пишет WARN — панель не рассчитана на публичный доступ.
+- Удалённый доступ — только через SSH-туннель:
+  `ssh -L 8881:127.0.0.1:8881 <host>`, затем `http://127.0.0.1:8881/admin/`.
+- В Docker панель по умолчанию недостижима: compose публикует только 8880, а
+  `ADMIN_LISTEN=127.0.0.1:8881` — это loopback контейнера, куда DNAT
+  опубликованного порта не доходит. Проверено на живом Docker: при таком
+  бинде TCP-соединение через пользовательский прокси *открывается* (ошибки
+  `connection refused` не будет), но ни один байт до панели не доходит — в
+  браузере это пустой ответ. Нужны оба шага: раскомментировать
+  `127.0.0.1:8881:8881` и `ADMIN_LISTEN=0.0.0.0:8881` в `docker-compose.yml`.
+  WARN про не-loopback адрес в этом режиме ожидаем: публикация ограничена
+  loopback хоста, снаружи — тот же SSH-туннель.
+- Разработка без бота: `make admin-serve` поднимает только панель на копии
+  `data/rs8kvn.db` (цель = `go run ./tools/adminserve -seed`). Клиентов
+  узлов в этом режиме нет, внешние вызовы ничего не делают: боевые панели
+  харнесс не трогает. Гейты перед коммитом — `make check`; бандл `admin/dist`
+  коммитится, его свежесть проверяют CI-джоба `Admin Bundle Is Fresh` и
+  pre-commit-хук из `lefthook.yml`.
+
+  Ключи командной строки `tools/adminserve`:
+
+  | Ключ | По умолчанию | Что делает |
+  |---|---|---|
+  | `-addr` | `config.DefaultAdminListen` (`127.0.0.1:8881`) | адрес слушателя панели |
+  | `-token` | `admin` | bearer-токен панели (`Authorization: Bearer <token>`) |
+  | `-db` | `data/rs8kvn.db` | исходная база для копии; игнорируется с `-empty` |
+  | `-out` | `/tmp/rs8kvn-admin-dev.db` | одноразовая копия, которую читает и пишет панель |
+  | `-seed` | выкл. | минимальный сид (3 подписки, нода, товар, рассылка), только если подписок нет |
+  | `-empty` | выкл. | старт с пустой базы вместо копии; лежалый `-out`-файл стирается |
+  | `-demo` | выкл. | щедрый выдуманный датасет для UI-тестов (см. ниже); лучшая связка — `-empty -demo` |
+
+  Типичные прогоны:
+
+  ```bash
+  # как в make admin-serve: копия реальной базы + минимальный сид
+  go run ./tools/adminserve -addr 127.0.0.1:8885 -token admin -seed
+
+  # пустая база + щедрый датасет (tools/adminserve/demo.go): 3 ноды (одна
+  # выключенная), товары в двух валютах, 17 подписок со всеми статусами,
+  # разбросом сроков и масок напоминаний, 12 оплат за 45 дней, 4 рассылки
+  # с полным delivery_report, триал-запросы с выраженным топ-IP, инвайты, аудит
+  go run ./tools/adminserve -empty -demo -addr 127.0.0.1:8885 -token admin
+  ```
+
+  `-demo` идемпотентен: вставки деградируют мягко (`INSERT OR IGNORE`,
+  `WHERE NOT EXISTS`), конфликты с существующими строками — только Warn в лог,
+  поэтому датасет можно накатывать повторно и поверх копии реальной базы.
+  Событие готовности — строка `ADMIN_READY` в логе: по ней скрипты ждут старта.
+
+Права и правила зафиксированы в `doc/adr/0002-admin-panel-contract.md`:
+панель меняет конфигурацию (планы, продукты, ноды, привязки, инвайты, черновики
+рассылок), но не состояния — статусы подписок, заказов и синка двигает только
+бот. Подписки доступны в трёх операциях через сервисы, заказы, привязки узлов и
+журнал аудита — только чтение. Механика и конвенции кода: `admin/AGENTS.md`.
+
+Сборка фронтенда (`admin/dist` коммитится, встраивается через `go:embed`):
+
+```bash
+cd admin && npm install && npm run build   # dist/ -> go build
+```
+
 ### 4.4 Logs
 
 **Location:** `./data/bot.log` (rotated: max 10MB × 2 backups, 14-day age limit)
@@ -480,11 +580,12 @@ sum(rate(payment_amount_cents_total{operation="confirmed"}[24h]))
 | `http_request_duration_seconds` | Histogram | method, path | Application HTTP latency; `/metrics` and `/static/*` excluded |
 | `premium_subscriptions` | Gauge | — | Текущее количество активных оплаченных Premium-подписок |
 | `bot_updates_total` | Counter | command, result | Bot updates processed (success/error/rate_limited) |
-| `bot_update_duration_seconds` | Histogram | — | Bot update processing time |
-| `cache_hits_total` / `cache_misses_total` | Counter | cache | Cache hit/miss (subscription, referral, subserver) |
-| `xui_requests_total` | Counter | operation, result | Live 3x-ui request count |
-| `xui_request_duration_seconds` | Histogram | operation | Live 3x-ui request duration |
+| `bot_update_duration_seconds` | Histogram | command | Bot update processing time |
+| `cache_hits_total` / `cache_misses_total` | Counter | cache | Cache hit/miss (subscription, subserver) |
+| `xui_requests_total` | Counter | operation, result, node | Live 3x-ui request count |
+| `xui_request_duration_seconds` | Histogram | operation, node | Live 3x-ui request duration |
 | `bot_orphaned_clients_revoked_total` | Counter | — | Orphaned subscriptions revoked during reconciliation |
+| `subserver_requests_total` | Counter | format | Subscription responses delivered by format (`xray`, `singbox`, `clash`; нулевые серии публикуются в `init()`) |
 | `subserver_source_fetch_total` | Counter | result, format | Upstream source fetch results (success/error by format) |
 | `subserver_source_fetch_duration_seconds` | Histogram | result | Upstream source fetch duration |
 | `subserver_cache_invalidations_total` | Counter | reason | Cache invalidations by reason |
@@ -493,7 +594,7 @@ sum(rate(payment_amount_cents_total{operation="confirmed"}[24h]))
 | `payment_operation_duration_seconds` | Histogram | operation | Payment service operation latency |
 | `payment_amount_cents_total` | Counter | operation, currency | Monetary amounts in cents by outcome (`confirmed`, `chargeback`) — watch for chargeback totals vs confirmed |
 | `payment_issues_total` | Counter | event | Payment incidents requiring investigation or operator attention (`callback_unauthorized`, `unknown_provider_id`, …) |
-| `payment_reconcile_total` | Counter | result | Stale pending order sweep outcomes (`confirmed_activated`, `expired`, `provider_error`, `still_pending`, …) |
+| `payment_reconcile_total` | Counter | result | Stale pending order sweep outcomes (`confirmed_activated`, `confirmed_pending`, `expired`, `provider_error`, `confirm_error`, `expire_error`, `expire_race`, `skipped_no_provider_id`, `still_pending`, …) |
 | `node_up` | Gauge | node | Node panel availability from the sync health probe (1 = up) |
 | `subscription_nodes` | Gauge | status | Subscription node bindings by sync status |
 | `subscription_nodes_parked` | Gauge | — | Bindings parked after exhausted retries or a panel refusal |
@@ -521,6 +622,27 @@ scrape_configs:
 - XUI latency: только среднее — `sum(rate(xui_request_duration_seconds_sum[5m])) / sum(rate(xui_request_duration_seconds_count[5m]))`; `histogram_quantile` на хранилище Better Stack не работает
 - Active subscriptions: `active_subscriptions`
 - Устаревший деплой: проверить наличие `app_info{revision="<expected-commit-sha>"}` для ожидаемого коммита
+
+### 4.7 Фоновые воркеры и NOTIFICATIONS_ENABLED
+
+Воркеры запускаются в `startBackgroundWorkers` (`cmd/bot/main.go`), каждый — под `runSupervised` (паника → перезапуск, счётчик `worker_restarts_total{worker}`):
+
+| Воркер | Период | Что делает |
+|---|---|---|
+| DB pool metrics collector | 10 с | `db_pool_*`, `db_file_bytes`, `db_wal_bytes` |
+| Orphan reconciler | 1-й проход через 30 с, далее каждые 8 ч | Отзыв осиротевших клиентов (`bot_orphaned_clients_revoked_total`) |
+| Backup scheduler | ежедневно в 03:00, retention 30 | Бэкап БД + суточная обрезка audit_log (`AUDIT_LOG_RETENTION_DAYS`) |
+| Heartbeat scheduler | `HEARTBEAT_INTERVAL` (по умолчанию 300 с) | POST `{}` в `HEARTBEAT_URL` |
+| Trial cleanup scheduler | каждые 3 ч | Чистка истёкших trial-подписок |
+| Subscription sync worker | каждые 5 мин (+ hourly reconcile платежей) | Обработка `subscription_nodes` в pending-статусах |
+| Subscription expire worker | каждый час | Отключение истёкших подписок |
+| Subscription reminder worker | каждые 30 мин | Напоминания об истечении (3д/1д/3ч) |
+| Subscription traffic worker | каждые 60 мин | Проверка квот трафика, уведомления и восстановление доступа |
+
+`NOTIFICATIONS_ENABLED` (по умолчанию `true`) управляет пользовательскими уведомлениями:
+- `false` — reminder-воркер не стартует вовсе; traffic-воркер работает в режиме `RunRecovery` (восстанавливает доступ после сброса квоты панелью, но не шлёт сообщений пользователям); в лог пишется Warn.
+- Полезно при локальном запуске против копии продовой БД, чтобы реальные пользователи не получали сообщения.
+
 
 
 ## 5. Troubleshooting
@@ -703,16 +825,13 @@ WHERE subscription_id = (SELECT id FROM subscriptions WHERE subscription_id = 'y
 # Docker stats
 docker stats rs8kvn_bot
 
-# Go heap (if binary, send SIGUSR1 to get heap profile)
-kill -USR1 <pid>
-# profile in /tmp
-
-# Count goroutines
-curl http://localhost:8880/debug/pprof/goroutine?debug=1  # if enabled
+# Count goroutines — pprof endpoint в коде НЕ включён (нет ни net/http/pprof,
+# ни обработчика SIGUSR1; сигналы: SIGINT/SIGTERM/SIGQUIT, cmd/bot/main.go).
+# Горутины/heap профили доступны только через go test/локальный запуск с pprof-обвязкой.
 ```
 
 **Mitigation:**
-- Increase `GOGC` (default 100, lower = more frequent GC)
+- Increase `GOGC` (default 100, lower = more frequent GC; в compose уже заданы `GOMEMLIMIT=67108864` и `GOGC=40`)
 - Reduce `CacheMaxSize` (recompile)
 - Restart bot (graceful shutdown respects in-flight handlers)
 
@@ -772,7 +891,7 @@ sqlite3 ./data/rs8kvn.db "PRAGMA journal_mode=WAL;"
 # MaxSize: 10 MB, MaxBackups: 2, MaxAge: 14 days
 ```
 
-**Logrotate alternative:** See section 4.3.
+**Logrotate alternative:** See section 4.4.
 
 ---
 

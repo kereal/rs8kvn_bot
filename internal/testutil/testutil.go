@@ -224,8 +224,8 @@ func NewXUIClient() *XUIClient {
 // BotAPI is a mock implementation of the Telegram Bot API for testing.
 type BotAPI struct {
 	mu sync.RWMutex
-	// hookMu сериализует вызовы MakeRequestFunc, не удерживая mu: hook может
-	// безопасно вызывать другие методы этого же BotAPI (например, *Safe).
+	// hookMu serializes MakeRequestFunc calls without holding mu: the hook
+	// can safely call other methods of the same BotAPI (e.g. *Safe variants).
 	hookMu          sync.Mutex
 	sendCalled      bool
 	requestCalled   bool
@@ -518,6 +518,7 @@ type ServiceStoreFake struct {
 	GetBroadcastRecipientsStatsFunc             func(ctx context.Context, broadcastID uint) (total, sent, blocked, unreachable, failed int64, report database.BroadcastDeliveryReport, err error)
 	GetByIDFunc                                 func(ctx context.Context, id uint) (*database.Subscription, error)
 	GetBySubscriptionIDFunc                     func(ctx context.Context, subscriptionID uint) ([]database.SubscriptionNode, error)
+	GetActiveByNodeIDFunc                       func(ctx context.Context, nodeID uint) ([]database.SubscriptionNode, error)
 	GetByTelegramIDFunc                         func(ctx context.Context, telegramID int64) (*database.Subscription, error)
 	GetInviteByCodeFunc                         func(ctx context.Context, code string) (*database.Invite, error)
 	GetNodeByIDFunc                             func(ctx context.Context, id uint) (*database.Node, error)
@@ -531,6 +532,7 @@ type ServiceStoreFake struct {
 	GetPendingBySubscriptionIDFunc              func(ctx context.Context, subscriptionID uint) ([]database.SubscriptionNode, error)
 	GetPendingSyncFunc                          func(ctx context.Context) ([]database.SubscriptionNode, error)
 	GetNodesWithParkedSyncFunc                  func(ctx context.Context, parkedAfter time.Time) ([]uint, error)
+	ListActiveSubscriptionIDsByPlanFunc         func(ctx context.Context, planID uint) ([]uint, error)
 	GetPlanByIDFunc                             func(ctx context.Context, planID uint) (*database.Plan, error)
 	GetPlanByNameFunc                           func(ctx context.Context, name string) (*database.Plan, error)
 	GetProductByIDFunc                          func(ctx context.Context, id uint) (*database.Product, error)
@@ -538,6 +540,7 @@ type ServiceStoreFake struct {
 	InsertAuditLogFunc                          func(ctx context.Context, e *database.AuditLog) error
 	CountSubscriptionNodesByStatusFunc          func(ctx context.Context) (map[string]int64, error)
 	CountParkedSubscriptionNodesFunc            func(ctx context.Context, parkedAfter time.Time) (int64, error)
+	MarkAllSubscriptionNodesPendingRemoveFunc   func(ctx context.Context, subscriptionID uint) error
 	MarkActiveNodesPendingUpdateFunc            func(ctx context.Context, subID uint, targetNodeIDs []uint) error
 	MarkPaymentCreationUncertainFunc            func(ctx context.Context, orderID uint, uncertain bool) (bool, error)
 	ReleaseReminderFunc                         func(ctx context.Context, id uint, bit int, expiresAt time.Time) error
@@ -550,6 +553,8 @@ type ServiceStoreFake struct {
 	ExpirePendingOrderFunc                      func(ctx context.Context, orderID uint) (bool, error)
 	UpdateRetryFunc                             func(ctx context.Context, subID, nodeID uint, retryCount int, retryAt *time.Time, lastErr *string) error
 	UpdateSubscriptionFunc                      func(ctx context.Context, sub *database.Subscription) error
+	UpdateSubscriptionAdminPlanFunc             func(ctx context.Context, p database.UpdateSubscriptionAdminPlanParams) (*database.Subscription, error)
+	MarkSubscriptionRevokedCASFunc              func(ctx context.Context, id uint) (bool, error)
 	UpdateSubscriptionNodeStatusFunc            func(ctx context.Context, subID, nodeID uint, status database.SyncStatus) error
 	UpsertSubscriptionNodeFunc                  func(ctx context.Context, sn *database.SubscriptionNode) error
 }
@@ -950,6 +955,14 @@ func (m *ServiceStoreFake) GetBySubscriptionID(ctx context.Context, subscription
 	return nil, nil
 }
 
+func (m *ServiceStoreFake) GetActiveByNodeID(ctx context.Context, nodeID uint) ([]database.SubscriptionNode, error) {
+	if m.GetActiveByNodeIDFunc != nil {
+		return m.GetActiveByNodeIDFunc(ctx, nodeID)
+	}
+
+	return nil, nil
+}
+
 func (m *ServiceStoreFake) GetByTelegramID(ctx context.Context, telegramID int64) (*database.Subscription, error) {
 	if m.GetByTelegramIDFunc != nil {
 		return m.GetByTelegramIDFunc(ctx, telegramID)
@@ -987,6 +1000,14 @@ func (m *ServiceStoreFake) GetNodesByPlanID(ctx context.Context, planID uint) ([
 	}
 
 	return nil, gorm.ErrRecordNotFound
+}
+
+func (m *ServiceStoreFake) ListActiveSubscriptionIDsByPlan(ctx context.Context, planID uint) ([]uint, error) {
+	if m.ListActiveSubscriptionIDsByPlanFunc != nil {
+		return m.ListActiveSubscriptionIDsByPlanFunc(ctx, planID)
+	}
+
+	return nil, nil
 }
 
 func (m *ServiceStoreFake) GetNodesByPlanName(ctx context.Context, planName string) ([]database.Node, error) {
@@ -1242,10 +1263,37 @@ func (m *ServiceStoreFake) InsertAuditLog(ctx context.Context, e *database.Audit
 		return nil
 	}
 
-	// #nosec G115 -- в тестовом фейке ID всегда положительный
+	// #nosec G115 -- in the test fake, IDs are always positive
 	stored := *e
 	stored.ID = uint(len(m.AuditLogs) + 1)
 	m.AuditLogs = append(m.AuditLogs, stored)
+
+	return nil
+}
+
+func (m *ServiceStoreFake) MarkAllSubscriptionNodesPendingRemove(ctx context.Context, subscriptionID uint) error {
+	if m.MarkAllSubscriptionNodesPendingRemoveFunc != nil {
+		return m.MarkAllSubscriptionNodesPendingRemoveFunc(ctx, subscriptionID)
+	}
+
+	// The fake has no shared binding storage: drive the per-node hook the test
+	// already provided. Atomicity of the real bulk UPDATE is covered against
+	// SQLite in internal/database.
+	rows, err := m.GetBySubscriptionID(ctx, subscriptionID)
+	if err != nil {
+		return err
+	}
+
+	for _, row := range rows {
+		if m.UpdateSubscriptionNodeStatusFunc == nil {
+			continue
+		}
+
+		err := m.UpdateSubscriptionNodeStatusFunc(ctx, row.SubscriptionID, row.NodeID, database.SyncStatusPendingRemove)
+		if err != nil {
+			return err
+		}
+	}
 
 	return nil
 }
@@ -1372,6 +1420,90 @@ func (m *ServiceStoreFake) UpdateRetry(ctx context.Context, subID, nodeID uint, 
 	}
 
 	return nil
+}
+
+func (m *ServiceStoreFake) MarkSubscriptionRevokedCAS(ctx context.Context, id uint) (bool, error) {
+	if m.MarkSubscriptionRevokedCASFunc != nil {
+		return m.MarkSubscriptionRevokedCASFunc(ctx, id)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	sub, ok := m.SubscriptionsByID[id]
+	if !ok {
+		for _, candidate := range m.Subscriptions {
+			if candidate.ID == id {
+				sub, ok = candidate, true
+
+				break
+			}
+		}
+	}
+
+	if !ok {
+		// Tests often settle for a single GetByIDFunc: they treat the row as
+		// existing, while a CAS against a real DB would find it.
+		return true, nil
+	}
+
+	switch sub.Status {
+	case string(database.SubscriptionStatusRevoked), string(database.SubscriptionStatusCanceled):
+		return false, nil
+	}
+
+	sub.Status = string(database.SubscriptionStatusRevoked)
+
+	return true, nil
+}
+
+// UpdateSubscriptionAdminPlan emulates the row-locked write of AdminSetPlan: the
+// parameter fields are applied to the row (from the GetByID function when a test
+// overrides reads), money fields are untouched unless ClearPaidState is set.
+func (m *ServiceStoreFake) UpdateSubscriptionAdminPlan(ctx context.Context, p database.UpdateSubscriptionAdminPlanParams) (*database.Subscription, error) {
+	if m.UpdateSubscriptionAdminPlanFunc != nil {
+		return m.UpdateSubscriptionAdminPlanFunc(ctx, p)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	sub, ok := m.SubscriptionsByID[p.SubscriptionID]
+	if !ok {
+		for _, candidate := range m.Subscriptions {
+			if candidate.ID == p.SubscriptionID {
+				sub, ok = candidate, true
+
+				break
+			}
+		}
+	}
+	if !ok {
+		// Tests often settle for a single GetByIDFunc: they treat the row as
+		// existing, while a lock read against a real DB would find it.
+		loaded, loadErr := m.GetByID(ctx, p.SubscriptionID)
+		if loadErr != nil || loaded == nil {
+			return nil, gorm.ErrRecordNotFound
+		}
+
+		sub = loaded
+	}
+
+	sub.PlanID = p.PlanID
+	sub.Status = p.Status
+	sub.ExpiresAt = p.ExpiresAt
+	sub.StartedAt = p.StartedAt
+	sub.RemindersSent = 0
+
+	if p.ClearPaidState {
+		sub.ProductID = nil
+		sub.PricePaidCents = 0
+		sub.Currency = nil
+	}
+
+	stored := *sub
+
+	return &stored, nil
 }
 
 func (m *ServiceStoreFake) UpdateSubscription(ctx context.Context, sub *database.Subscription) error {
@@ -1805,6 +1937,7 @@ type BotStoreFake struct {
 	CreateBroadcastFunc                  func(ctx context.Context, b *database.Broadcast) error
 	FinishBroadcastRecipientFunc         func(ctx context.Context, broadcastID uint, id uint, expectedAttempts int, status database.BroadcastRecipientStatus, lastError string, now time.Time) error
 	GetAllReferralCountsFunc             func(ctx context.Context) (map[int64]int64, error)
+	GetAuditLogByEntityFunc              func(ctx context.Context, entityType database.EntityType, entityID string, limit int) ([]database.AuditLog, error)
 	GetBroadcastFunc                     func(ctx context.Context, id uint) (*database.Broadcast, error)
 	GetFilteredTelegramIDCountFunc       func(ctx context.Context, filter database.BroadcastFilter) (int64, error)
 	GetInviteByReferrerFunc              func(ctx context.Context, referrerTGID int64) (*database.Invite, error)
@@ -1844,8 +1977,8 @@ var (
 	_ interfaces.OrderStore        = (*BotStoreFake)(nil)
 )
 
-// GetStalePendingOrdersAfterID реализует interfaces.OrderStore для узкого
-// фейка бота: реконсиляция заказов в его сценариях не участвует.
+// GetStalePendingOrdersAfterID implements interfaces.OrderStore for a narrow
+// bot fake: order reconciliation does not participate in its scenarios.
 func (m *BotStoreFake) GetStalePendingOrdersAfterID(
 	context.Context, time.Time, uint, int,
 ) ([]database.Order, error) {
@@ -1853,13 +1986,22 @@ func (m *BotStoreFake) GetStalePendingOrdersAfterID(
 }
 
 func (m *BotStoreFake) ExpirePendingOrder(ctx context.Context, orderID uint) (bool, error) {
-	// Хук объявлен во встроенной ServiceStoreFake; без него метод возвращал
-	// всегда false и тесты не могли зафиксировать expire-исход.
+	// The hook is declared in the embedded ServiceStoreFake; without it the
+	// method always returned false and tests could not pin the expire outcome.
 	if m.ExpirePendingOrderFunc != nil {
 		return m.ExpirePendingOrderFunc(ctx, orderID)
 	}
 
 	return false, nil
+}
+
+// GetAuditLogByEntity implements audit reads for BotStore. By default it
+// records that the Func is unset so the worker's resume path does not fail silently.
+func (m *BotStoreFake) GetAuditLogByEntity(ctx context.Context, entityType database.EntityType, entityID string, limit int) ([]database.AuditLog, error) {
+	if m.GetAuditLogByEntityFunc != nil {
+		return m.GetAuditLogByEntityFunc(ctx, entityType, entityID, limit)
+	}
+	return nil, errBotStoreFakeFuncNotSet("GetAuditLogByEntityFunc")
 }
 
 func (m *BotStoreFake) CancelBroadcast(ctx context.Context, id uint, now time.Time) (bool, error) {

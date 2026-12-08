@@ -6,17 +6,20 @@ import (
 	cryptorand "crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/getsentry/sentry-go"
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
+	"github.com/kereal/rs8kvn_bot/admin"
 	"github.com/kereal/rs8kvn_bot/internal/bot"
 	"github.com/kereal/rs8kvn_bot/internal/config"
 	"github.com/kereal/rs8kvn_bot/internal/database"
@@ -117,16 +120,35 @@ func defaultOptions() *runOptions {
 // runtime access: a VPN provisioning client (every node type) and, for 3x-ui
 // nodes, a panel reader. Both slots live in the single NodeClients registry
 // indexed by node ID that SubscriptionService and SyncService share.
-func buildRuntimeNodeClients(nodes []database.Node, opts *runOptions) ([]database.Node, service.NodeClients, error) {
+// The third return value is the removal-only registry covering every node,
+// active or not (see buildRemovalNodeClients).
+func buildRuntimeNodeClients(nodes []database.Node, opts *runOptions) ([]database.Node, service.NodeClients, service.RemovalClients, error) {
+	runtimeNodes, clients, err := buildActiveNodeClients(nodes, opts)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	if len(runtimeNodes) == 0 {
+		return nil, nil, nil, fmt.Errorf("no active nodes configured")
+	}
+
+	removal, err := buildRemovalNodeClients(nodes, opts)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	return runtimeNodes, clients, removal, nil
+}
+
+// buildActiveNodeClients builds the runtime access for every active node. An
+// empty result is valid here (all nodes disabled from the panel): unlike
+// startup, a later admin mutation must not fail on that state.
+func buildActiveNodeClients(nodes []database.Node, opts *runOptions) ([]database.Node, service.NodeClients, error) {
 	runtimeNodes := make([]database.Node, 0, len(nodes))
 	for _, node := range nodes {
 		if node.IsActive {
 			runtimeNodes = append(runtimeNodes, node)
 		}
-	}
-
-	if len(runtimeNodes) == 0 {
-		return nil, nil, fmt.Errorf("no active nodes configured")
 	}
 
 	clients := make(service.NodeClients, len(runtimeNodes))
@@ -166,6 +188,101 @@ func buildRuntimeNodeClients(nodes []database.Node, opts *runOptions) ([]databas
 	}
 
 	return runtimeNodes, clients, nil
+}
+
+// buildRemovalNodeClients builds a VPN provisioning client for EVERY node,
+// active or not: removal is the only operation that must reach a disabled node,
+// because its server may still serve already-provisioned clients (revoke
+// contract: /sub 404 without a dangling working profile). Clients are
+// best-effort here — an inactive node that cannot build a client (unreachable,
+// misconfigured) only degrades that node's removal to drop-binding; failing the
+// whole registry refresh for one disabled node would block unrelated admin
+// mutations.
+func buildRemovalNodeClients(nodes []database.Node, opts *runOptions) (service.RemovalClients, error) {
+	removal := make(service.RemovalClients, len(nodes))
+
+	for _, node := range nodes {
+		var xuiClient interfaces.XUIClient
+
+		if node.Type == database.NodeType3xUI {
+			client, err := opts.xuiClientFn(node.Host, node.APIToken)
+			if err != nil {
+				logger.Warn("removal clients: 3x-ui client init failed; removal degrades to drop-binding for node",
+					zap.Uint("node_id", node.ID),
+					zap.String("node_name", node.Name),
+					zap.Bool("node_active", node.IsActive),
+					zap.Error(err))
+
+				continue
+			}
+
+			if nodeAware, ok := client.(interface{ SetNode(name string) }); ok {
+				nodeAware.SetNode(node.Name)
+			}
+
+			xuiClient = client
+		}
+
+		provision, err := opts.vpnClientFn(vpn.Config{
+			Host:       node.Host,
+			APIToken:   node.APIToken,
+			Type:       node.Type,
+			InboundIDs: node.ResolveInboundIDs(),
+			XUIClient:  xuiClient,
+		})
+		if err != nil {
+			logger.Warn("removal clients: vpn client init failed; removal degrades to drop-binding for node",
+				zap.Uint("node_id", node.ID),
+				zap.String("node_name", node.Name),
+				zap.Bool("node_active", node.IsActive),
+				zap.Error(err))
+
+			continue
+		}
+
+		removal[node.ID] = provision
+	}
+
+	return removal, nil
+}
+
+// nodeRuntimeSync rebuilds the runtime node registry from the database after a
+// successful admin mutation, so a new host/token/inbound set or an is_active
+// flip takes effect without restarting the bot.
+type nodeRuntimeSync struct {
+	db      *database.Service
+	runtime *service.NodeRuntime
+	opts    *runOptions
+}
+
+// SyncNodeRuntime reloads nodes and swaps the registry snapshot atomically.
+func (n nodeRuntimeSync) SyncNodeRuntime(ctx context.Context) error {
+	if n.runtime == nil {
+		return fmt.Errorf("node runtime is not initialized")
+	}
+
+	nodes, err := n.db.ListNodes(ctx)
+	if err != nil {
+		return fmt.Errorf("reload nodes: %w", err)
+	}
+
+	runtimeNodes, clients, err := buildActiveNodeClients(nodes, n.opts)
+	if err != nil {
+		return err
+	}
+
+	removal, err := buildRemovalNodeClients(nodes, n.opts)
+	if err != nil {
+		return err
+	}
+
+	n.runtime.Store(runtimeNodes, clients, removal)
+
+	logger.Info("Runtime node registry refreshed",
+		zap.Int("active_nodes", len(runtimeNodes)),
+		zap.Int("removal_clients", len(removal)))
+
+	return nil
 }
 
 // getVersion returns the service version string prefixed with "rs8kvn_bot@".
@@ -371,6 +488,56 @@ func nodeHealthComponent(source nodeHealthSource) web.ComponentHealth {
 	default:
 		return web.ComponentHealth{Status: web.StatusDegraded, Message: fmt.Sprintf("%d/%d nodes unavailable", down, total)}
 	}
+}
+
+// startAdminServer поднимает локальную админку, если задан ADMIN_TOKEN.
+// Пустой токен выключает панель целиком: слушателя нет, атаковать нечего.
+func startAdminServer(cfg *config.Config, dbService *database.Service, deps *runtimeDeps, subService *service.SubscriptionService, syncSvc *service.SyncService) (*admin.Server, error) {
+	if strings.TrimSpace(cfg.AdminToken) == "" {
+		logger.Info("Admin panel disabled (ADMIN_TOKEN is empty)")
+
+		return nil, nil
+	}
+
+	server := admin.NewServer(cfg.AdminListen, cfg.AdminToken, dbService)
+	// Экран «Состояние» показывает ту же версию, что вшита в бинарник.
+	server.SetBuildInfo(admin.BuildInfo{Version: version, Commit: commit, BuildTime: buildTime})
+	// Активный платёжный режим — тот же config, которым продаёт бот; панель
+	// показывает провайдера и валюты, но не переключает его и не видит секретов.
+	server.SetPaymentConfig(admin.PaymentConfig{Provider: cfg.PaymentProvider, Enabled: cfg.PaymentEnabled})
+	// Экран «Подписки»: чтение — из БД, мутации (продление/отзыв/удаление и
+	// сброс трафика) — только через сервисный слой.
+	server.SetSubscriptionServices(dbService, subService, syncSvc)
+	// Живой трафик на карточке подписки: тот же SubscriptionService, что и у бота.
+	server.SetTrafficSource(subService)
+	server.SetNodeLiveSource(subService)
+	// CRUD нод применяется в runtime сразу после коммита: панель пересобирает
+	// реестр клиентов, а не ждёт рестарта.
+	if deps != nil {
+		server.SetNodeRuntimeSync(nodeRuntimeSync{db: dbService, runtime: deps.runtime, opts: defaultOptions()})
+	}
+
+	// PUT /plans/{id}/nodes переносит активные подписки плана на новый набор.
+	if syncSvc != nil {
+		server.SetPlanNodeReconciler(syncSvc)
+	}
+
+	// Deactivate-blocked на экране рассылок вызывает сервис отзыва подписок:
+	// панель только принимает решение, депровижининг идёт через сервис бота.
+	server.SetBroadcastDeactivator(subService)
+
+	err := server.Start()
+	if err != nil {
+		return nil, err
+	}
+
+	// ADMIN_LISTEN — это адрес привязки; в лог отдаём ссылку, по которой
+	// панель открывается в браузере (wildcard-адрес там недостижим).
+	logger.Info("Admin panel started",
+		zap.String("url", cfg.AdminURL()),
+		zap.String("listen", cfg.AdminListen))
+
+	return server, nil
 }
 
 // startWebServer создаёт и запускает HTTP-сервер (подписки, инвайт/trial-страницы).
@@ -598,6 +765,31 @@ func startBackgroundWorkers(ctx context.Context, handler *bot.Handler, subServic
 	return &wg
 }
 
+// printVersionIfRequested prints the build stamp and reports whether the caller
+// must stop instead of starting the bot.
+//
+// doc/operations.md documents `./rs8kvn_bot --version`. Until this existed the
+// flag was ignored: the command started a second bot polling the same Telegram
+// token, which is the worst possible outcome for "just print the version".
+func printVersionIfRequested(args []string, out io.Writer) bool {
+	requested := false
+	for _, arg := range args {
+		if arg == "--version" || arg == "-version" {
+			requested = true
+
+			break
+		}
+	}
+
+	if !requested {
+		return false
+	}
+
+	_, _ = fmt.Fprintf(out, "%s commit=%s built=%s\n", getVersion(), commit, buildTime)
+
+	return true
+}
+
 // main — точка входа: инициализирует конфигурацию и сервисы, запускает фоновые
 // воркеры и веб-сервер, обрабатывает обновления Telegram с ограниченным
 // параллелизмом и выполняет корректное завершение при получении сигнала.
@@ -605,6 +797,10 @@ func startBackgroundWorkers(ctx context.Context, handler *bot.Handler, subServic
 // по принципу best-effort, чтобы сервис стартовал даже при недоступности части
 // зависимостей.
 func main() {
+	if printVersionIfRequested(os.Args[1:], os.Stdout) {
+		return
+	}
+
 	// 1. Load configuration
 	cfg, err := config.Load()
 	if err != nil {
@@ -702,6 +898,29 @@ func main() {
 			logger.Error("Failed to stop web server", zap.Error(err))
 		}
 	}()
+
+	// 6b. Start the local admin panel. It is a separate loopback listener with
+	// its own bearer token; the public web server never mounts /admin.
+	adminServer, err := startAdminServer(cfg, dbService, deps, svc.subService, svc.syncService)
+	if err != nil {
+		// Панель — secondary (ADR-0002): занятый порт или плохой listen-адрес
+		// не должны ронять основной бот и его /healthz. Оператор видит ошибку
+		// в логе, бот продолжает обслуживать пользователей.
+		logger.Error("Failed to start admin panel; bot keeps running without it", zap.Error(err))
+		adminServer = nil
+	}
+
+	if adminServer != nil {
+		defer func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			stopErr := adminServer.Stop(shutdownCtx)
+			if stopErr != nil {
+				logger.Error("Failed to stop admin panel", zap.Error(stopErr))
+			}
+		}()
+	}
 
 	// 7. Initialize Telegram bot (initBot retries internally and calls Fatal on total failure).
 	logger.Info("Initializing Telegram bot...")

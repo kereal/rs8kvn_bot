@@ -12,13 +12,23 @@ import (
 // Callers should use errors.Is to distinguish "not found" from infrastructure/DB errors.
 var (
 	ErrInviteNotFound             = errors.New("invite not found")
+	ErrInviteInvalid              = errors.New("invalid invite")
+	ErrInviteNameTaken            = errors.New("invite already exists")
+	ErrInviteInUse                = errors.New("invite is used by subscriptions")
 	ErrSubscriptionNotFound       = errors.New("subscription not found")
 	ErrPlanNotFound               = errors.New("plan not found")
+	ErrPlanInvalid                = errors.New("invalid plan")
+	ErrPlanNameTaken              = errors.New("plan name already exists")
+	ErrPlanProtected              = errors.New("default plan cannot be renamed, deactivated or deleted")
+	ErrPlanInUse                  = errors.New("plan is referenced by products or subscriptions")
 	ErrOrderNotFound              = errors.New("order not found")
 	ErrProductNotFound            = errors.New("product not found")
 	ErrProductImmutable           = errors.New("product immutable after order")
 	ErrSubscriptionNodeNotFound   = errors.New("subscription node not found")
 	ErrNodeNotFound               = errors.New("node not found")
+	ErrNodeInvalid                = errors.New("invalid node")
+	ErrNodeTypeProtected          = errors.New("node type is immutable")
+	ErrNodeInUse                  = errors.New("node is referenced by plans or subscriptions")
 	ErrTrialAlreadyActivated      = errors.New("trial already activated")
 	ErrBroadcastNotFound          = errors.New("broadcast not found")
 	ErrBroadcastRecipientStale    = errors.New("broadcast recipient claim is stale")
@@ -238,6 +248,27 @@ type Invite struct {
 	Subscriptions []Subscription `gorm:"foreignKey:InviteCode"`
 }
 
+// InviteNameTakenError — занятый код или уникальный referrer_tg_id (миграция 004).
+// Details["field"] равно "code" или "referrer_tg_id": панель показывает,
+// какое именно поле конфликтует. errors.Is(err, ErrInviteNameTaken) работает.
+type InviteNameTakenError struct {
+	Details map[string]string
+}
+
+func (e *InviteNameTakenError) Error() string { return ErrInviteNameTaken.Error() }
+
+func (e *InviteNameTakenError) Is(target error) bool { return target == ErrInviteNameTaken }
+
+// InviteInUseError — есть подписки, привязанные к коду (subscriptions.invite_code).
+// Details["subscriptions"] — их число: панель показывает его в тексте отказа.
+type InviteInUseError struct {
+	Details map[string]int64
+}
+
+func (e *InviteInUseError) Error() string { return ErrInviteInUse.Error() }
+
+func (e *InviteInUseError) Is(target error) bool { return target == ErrInviteInUse }
+
 // BroadcastStatus represents the lifecycle state of a broadcast.
 //
 // Это единственный допустимый набор значений: колонка broadcasts.status
@@ -288,6 +319,10 @@ type Broadcast struct {
 	LastError        string     `gorm:"type:text;not null;default:''"`
 	RetryAt          *time.Time `gorm:"index"`
 	RetryCount       int        `gorm:"not null;default:0"`
+	// IdempotencyKey — ключ идемпотентного создания из панели (миграция 042,
+	// уникальный индекс idx_broadcasts_idempotency_key). NULL для рассылок
+	// без ключа: в SQLite уникальный индекс допускает несколько NULL.
+	IdempotencyKey *string `gorm:"index:idx_broadcasts_idempotency_key,unique"`
 	// RecipientsState stores the immutable audience snapshot and per-recipient
 	// delivery state as JSON. It keeps broadcast recovery durable without a
 	// separate recipient table.

@@ -3,7 +3,9 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +40,14 @@ type Config struct {
 	// AuditLogRetentionDays — сколько дней хранится журнал аудита. По умолчанию
 	// полгода (180); дневное обслуживание удаляет более старые записи.
 	AuditLogRetentionDays int
+
+	// AdminListen — адрес локальной админки (host:port). По умолчанию
+	// 127.0.0.1:8881: панель не должна попадать в публичный интерфейс.
+	AdminListen string
+
+	// AdminToken — bearer-токен админки. Пустое значение полностью отключает
+	// панель: сервер не биндится, эндпоинтов нет.
+	AdminToken string
 
 	// MetricsToken — shared secret для /metrics. Пустое значение оставляет
 	// эндпоинт открытым (обратная совместимость и scrape с localhost), но
@@ -125,6 +135,8 @@ type configFlags struct {
 	paymentEnabled         *flag.BoolValue
 	notificationsEnabled   *flag.BoolValue
 	metricsToken           *flag.StringValue
+	adminListen            *flag.StringValue
+	adminToken             *flag.StringValue
 	auditRetentionDays     *flag.IntValue
 	paymentProvider        *flag.StringValue
 	plategaMerchantID      *flag.StringValue
@@ -151,6 +163,7 @@ func registerFlags() (*flag.Registry, *configFlags) {
 		paymentEnabled: flag.NewBool(false), paymentProvider: flag.NewString("platega"), plategaMerchantID: flag.NewString(""), plategaSecret: flag.NewString(""),
 		plategaCallbackEnabled: flag.NewBool(false), starsInvoiceTTL: flag.NewString(starsInvoiceTTLDefaultRaw),
 		notificationsEnabled: flag.NewBool(DefaultNotificationsEnabled), metricsToken: flag.NewString(""),
+		adminListen: flag.NewString(DefaultAdminListen), adminToken: flag.NewString(""),
 		auditRetentionDays: flag.NewInt(DefaultAuditLogRetentionDays),
 	}
 	r.Register("TELEGRAM_BOT_TOKEN", f.telegramBotToken)
@@ -179,6 +192,8 @@ func registerFlags() (*flag.Registry, *configFlags) {
 	r.Register("PLATEGA_CALLBACK_ENABLED", f.plategaCallbackEnabled)
 	r.Register("STARS_INVOICE_TTL", f.starsInvoiceTTL)
 	r.Register("METRICS_TOKEN", f.metricsToken)
+	r.Register("ADMIN_LISTEN", f.adminListen)
+	r.Register("ADMIN_TOKEN", f.adminToken)
 	r.Register("AUDIT_LOG_RETENTION_DAYS", f.auditRetentionDays)
 
 	return r, f
@@ -200,6 +215,7 @@ func Load() (*Config, error) {
 		DatabasePath: f.databasePath.Get(), LogFilePath: f.logFilePath.Get(), LogLevel: f.logLevel.Get(),
 		HeartbeatURL: f.heartbeatURL.Get(), HeartbeatInterval: f.heartbeatInterval.Get(), SentryDSN: f.sentryDSN.Get(),
 		WebServerPort: f.webServerPort.Get(), MetricsToken: f.metricsToken.Get(),
+		AdminListen: f.adminListen.Get(), AdminToken: f.adminToken.Get(),
 		AuditLogRetentionDays: f.auditRetentionDays.Get(), SiteURL: f.siteURL.Get(),
 		TrialDurationHours: f.trialDurationHours.Get(), TrialRateLimit: f.trialRateLimit.Get(),
 		ContactUsername: f.contactUsername.Get(), DonateCardNumber: f.donateCardNumber.Get(), DonateURL: f.donateURL.Get(),
@@ -331,6 +347,30 @@ func (c *Config) validate() error {
 		return fmt.Errorf("TRIAL_RATE_LIMIT must be between 1 and 100")
 	}
 
+	// Admin panel validation. The token is optional (empty disables the panel),
+	// but a configured token must come with a bindable host:port address.
+	// Whitespace-only tokens are treated the same as empty ones by the runtime
+	// (TrimSpace in startAdminServer), so validation must agree.
+	if strings.TrimSpace(c.AdminToken) != "" {
+		host, port, splitErr := net.SplitHostPort(c.AdminListen)
+		if splitErr != nil {
+			return fmt.Errorf("ADMIN_LISTEN must be host:port: %w", splitErr)
+		}
+
+		if host == "" {
+			return fmt.Errorf("ADMIN_LISTEN must include a host (use 127.0.0.1 for the default)")
+		}
+
+		portNum, convErr := strconv.Atoi(port)
+		if convErr != nil || portNum < 1 || portNum > 65535 {
+			return fmt.Errorf("ADMIN_LISTEN port must be between 1 and 65535")
+		}
+
+		if portNum == c.WebServerPort {
+			return fmt.Errorf("ADMIN_LISTEN must differ from WEB_SERVER_PORT")
+		}
+	}
+
 	// Audit retention validation. Ноль означает «взять значение по умолчанию»
 	// (полгода) — так пустая настройка не удаляет всю историю. Отрицательные
 	// значения запрещены, верхняя граница — 10 лет.
@@ -366,6 +406,11 @@ func (c *Config) validateURL(name, value string) error {
 
 // String returns a safe string representation of the config (without sensitive data).
 func (c *Config) String() string {
+	adminURL := c.AdminURL()
+	if adminURL == "" {
+		adminURL = "(disabled)"
+	}
+
 	return fmt.Sprintf("Config{"+
 		"TelegramBotToken=***, "+
 		"TelegramAdminID=%d, "+
@@ -375,6 +420,8 @@ func (c *Config) String() string {
 		"HeartbeatURL=%s, "+
 		"HeartbeatInterval=%d, "+
 		"GlobalSubURL=%s, "+
+		"AdminURL=%s, "+
+		"AdminToken=%s, "+
 		"SentryDSN=***, "+
 		"PaymentEnabled=%v, "+
 		"PaymentProvider=%s, "+
@@ -388,11 +435,36 @@ func (c *Config) String() string {
 		maskURL(c.HeartbeatURL),
 		c.HeartbeatInterval,
 		maskURL(c.GlobalSubURL),
+		adminURL,
+		maskedPresence(c.AdminToken),
 		c.PaymentEnabled,
 		c.PaymentProvider,
 		c.PlategaCallbackEnabled,
 		c.StarsInvoiceTTL,
 	)
+}
+
+// AdminURL returns the address of the admin panel as a clickable URL, or an
+// empty string when the panel is disabled (empty ADMIN_TOKEN means no listener
+// at all). A wildcard bind address (0.0.0.0, :: or a bare port) becomes
+// 127.0.0.1: the browser needs an address it can actually reach, while the
+// panel's own bind address stays visible in the startup log.
+func (c *Config) AdminURL() string {
+	if strings.TrimSpace(c.AdminToken) == "" {
+		return ""
+	}
+
+	host, port, err := net.SplitHostPort(c.AdminListen)
+	if err != nil {
+		return ""
+	}
+
+	switch host {
+	case "", "0.0.0.0", "::":
+		host = "127.0.0.1"
+	}
+
+	return "http://" + net.JoinHostPort(host, port) + "/admin/"
 }
 
 // plategaInUse — Platega реально используется: активный провайдер platega
@@ -415,6 +487,15 @@ func (c *Config) SubURL(subID string) string {
 	}
 
 	return u
+}
+
+// maskedPresence reports whether a secret is configured without printing it.
+func maskedPresence(secret string) string {
+	if strings.TrimSpace(secret) == "" {
+		return "(disabled)"
+	}
+
+	return "***"
 }
 
 // maskURL returns a masked version of a URL for logging purposes.

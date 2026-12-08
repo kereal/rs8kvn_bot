@@ -86,10 +86,10 @@ func TestDeactivateBlockedBroadcastRecipients_RevokesAndDeprovisions(t *testing.
 
 		return nil, database.ErrSubscriptionNotFound
 	}
-	m.UpdateSubscriptionFunc = func(ctx context.Context, s *database.Subscription) error {
-		sub.Status = s.Status
+	m.MarkSubscriptionRevokedCASFunc = func(context.Context, uint) (bool, error) {
+		sub.Status = string(database.SubscriptionStatusRevoked)
 
-		return nil
+		return true, nil
 	}
 	m.GetNodeByIDFunc = func(ctx context.Context, id uint) (*database.Node, error) {
 		return &node, nil
@@ -175,14 +175,18 @@ func TestDeactivateBlockedBroadcastRecipients_ReportsPartialFailure(t *testing.T
 
 		return nil, database.ErrSubscriptionNotFound
 	}
-	m.UpdateSubscriptionFunc = func(ctx context.Context, s *database.Subscription) error {
-		if s.ID == brokenSub.ID {
-			return errors.New("database is locked")
+	m.MarkSubscriptionRevokedCASFunc = func(_ context.Context, id uint) (bool, error) {
+		if id == brokenSub.ID {
+			return false, errors.New("database is locked")
 		}
 
-		subs[s.TelegramID].Status = s.Status
+		for _, s := range subs {
+			if s.ID == id {
+				s.Status = string(database.SubscriptionStatusRevoked)
+			}
+		}
 
-		return nil
+		return true, nil
 	}
 
 	svc := NewSubscriptionService(m, nil, nil, &config.Config{})
@@ -223,9 +227,15 @@ func TestDeactivateBlockedBroadcastRecipients_RetriesFailedDeprovision(t *testin
 			}
 			m.GetAnyByTelegramIDFunc = func(context.Context, int64) (*database.Subscription, error) { return sub, nil }
 			statusWrites := 0
-			m.UpdateSubscriptionFunc = func(context.Context, *database.Subscription) error {
+			m.MarkSubscriptionRevokedCASFunc = func(context.Context, uint) (bool, error) {
 				statusWrites++
-				return nil
+				if sub.Status == string(database.SubscriptionStatusRevoked) {
+					return false, nil
+				}
+
+				sub.Status = string(database.SubscriptionStatusRevoked)
+
+				return true, nil
 			}
 			m.GetBySubscriptionIDFunc = func(context.Context, uint) ([]database.SubscriptionNode, error) {
 				if failQueue && failOnRead {
@@ -402,10 +412,10 @@ func TestDeactivateBlockedBroadcastRecipients_UnreachableAdressees(t *testing.T)
 
 		return nil, database.ErrSubscriptionNotFound
 	}
-	m.UpdateSubscriptionFunc = func(ctx context.Context, s *database.Subscription) error {
-		sub.Status = s.Status
+	m.MarkSubscriptionRevokedCASFunc = func(context.Context, uint) (bool, error) {
+		sub.Status = string(database.SubscriptionStatusRevoked)
 
-		return nil
+		return true, nil
 	}
 
 	svc := NewSubscriptionService(m, nil, nil, &config.Config{})
@@ -470,10 +480,12 @@ func TestDeactivateBlockedBroadcastRecipients_ImmediateSyncCapped(t *testing.T) 
 
 		return nil, database.ErrSubscriptionNotFound
 	}
-	m.UpdateSubscriptionFunc = func(ctx context.Context, s *database.Subscription) error {
-		subsByID[s.ID].Status = s.Status
+	m.MarkSubscriptionRevokedCASFunc = func(_ context.Context, id uint) (bool, error) {
+		if s, ok := subsByID[id]; ok {
+			s.Status = string(database.SubscriptionStatusRevoked)
+		}
 
-		return nil
+		return true, nil
 	}
 	m.GetBySubscriptionIDFunc = func(ctx context.Context, subscriptionID uint) ([]database.SubscriptionNode, error) {
 		return []database.SubscriptionNode{{SubscriptionID: subscriptionID, NodeID: node.ID, Status: database.SyncStatusActive}}, nil
@@ -542,10 +554,10 @@ func TestDeactivateBlockedBroadcastRecipients_InvalidatesSubscriberCache(t *test
 
 		return nil, database.ErrSubscriptionNotFound
 	}
-	m.UpdateSubscriptionFunc = func(ctx context.Context, s *database.Subscription) error {
-		sub.Status = s.Status
+	m.MarkSubscriptionRevokedCASFunc = func(context.Context, uint) (bool, error) {
+		sub.Status = string(database.SubscriptionStatusRevoked)
 
-		return nil
+		return true, nil
 	}
 
 	svc := NewSubscriptionService(m, nil, nil, &config.Config{})
@@ -584,10 +596,10 @@ func TestDeactivateBlockedBroadcastRecipients_RefreshesMetrics(t *testing.T) {
 
 		return nil, database.ErrSubscriptionNotFound
 	}
-	m.UpdateSubscriptionFunc = func(ctx context.Context, s *database.Subscription) error {
-		sub.Status = s.Status
+	m.MarkSubscriptionRevokedCASFunc = func(context.Context, uint) (bool, error) {
+		sub.Status = string(database.SubscriptionStatusRevoked)
 
-		return nil
+		return true, nil
 	}
 
 	var countCalls uint

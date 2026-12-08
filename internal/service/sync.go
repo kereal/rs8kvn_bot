@@ -28,6 +28,12 @@ type SyncService struct {
 	db      interfaces.SyncStore
 	clients NodeClients
 	nodes   []database.Node
+	// removalClients — клиенты удаления для ВСЕХ нод, включая отключённые.
+	// Используется, когда runtime не привязан (тесты, сервис без панели).
+	removalClients RemovalClients
+	// runtime, when set, overrides clients/nodes with the live snapshot the
+	// admin panel refreshes after a node mutation (no restart needed).
+	runtime *NodeRuntime
 	// nodeHealth — снимок доступности нод по последнему проходу синка.
 	// Заменяется целиком одним писателем, поэтому читателей не нужно
 	// сериализовать: /readyz читает карту без блокировок.
@@ -57,6 +63,57 @@ func NewSyncService(db interfaces.SyncStore, clients NodeClients, nodes []databa
 		locks:       make(map[uint]*subscriptionSyncLock),
 		lockTimeout: 2 * time.Minute,
 	}
+}
+
+// SetNodeRuntime attaches the live node registry shared with the subscription
+// service and the admin panel.
+func (s *SyncService) SetNodeRuntime(runtime *NodeRuntime) {
+	s.runtime = runtime
+}
+
+// nodeSnapshot resolves the node configuration for one operation (see
+// SubscriptionService.nodeSnapshot).
+func (s *SyncService) nodeSnapshot() ([]database.Node, NodeClients) {
+	if s.runtime != nil {
+		return s.runtime.Snapshot()
+	}
+
+	return s.nodes, s.clients
+}
+
+// nodeClients is the shorthand used on the per-node paths.
+func (s *SyncService) nodeClients() NodeClients {
+	_, clients := s.nodeSnapshot()
+
+	return clients
+}
+
+// SetRemovalClients attaches the removal-only registry for services wired
+// without a NodeRuntime (tests, internal composition). Prefer the runtime.
+func (s *SyncService) SetRemovalClients(removal RemovalClients) {
+	s.removalClients = removal
+}
+
+// removalClient returns the removal-only provisioning client for a node. A
+// missing client means the node is unreachable for removal and the caller
+// falls back to dropping the binding (best-effort, no infinite retries).
+func (s *SyncService) removalClient(nodeID uint) (vpn.Client, bool) {
+	if s.runtime != nil {
+		client, ok := s.runtime.SnapshotRemoval()[nodeID]
+
+		return client, ok
+	}
+
+	client, ok := s.removalClients[nodeID]
+
+	return client, ok
+}
+
+// runtimeNodes is the shorthand used by the node-list loops.
+func (s *SyncService) runtimeNodes() []database.Node {
+	nodes, _ := s.nodeSnapshot()
+
+	return nodes
 }
 
 // lockSubscription acquires a per-subscription lock and returns an unlock
@@ -199,25 +256,15 @@ func (s *SyncService) markAllForRemovalLocked(ctx context.Context, subscriptionI
 	logger.Debug("mark all nodes for removal",
 		zap.Uint("subscription_id", subscriptionID))
 
-	nodes, err := s.db.GetBySubscriptionID(ctx, subscriptionID)
+	// Один bulk UPDATE: сбой откатывает все статусы разом, а не оставляет
+	// половину привязок active (раньше обход по одной писал частичное состояние).
+	err := s.db.MarkAllSubscriptionNodesPendingRemove(ctx, subscriptionID)
 	if err != nil {
-		return fmt.Errorf("mark all for removal: load nodes: %w", err)
-	}
-
-	for _, sn := range nodes {
-		err := s.db.UpdateSubscriptionNodeStatus(ctx, sn.SubscriptionID, sn.NodeID, database.SyncStatusPendingRemove)
-		if err != nil {
-			return fmt.Errorf("mark all for removal: set pending_remove node %d: %w", sn.NodeID, err)
-		}
-
-		logger.Debug("marked node for removal",
-			zap.Uint("subscription_id", subscriptionID),
-			zap.Uint("node_id", sn.NodeID))
+		return fmt.Errorf("mark all for removal: %w", err)
 	}
 
 	logger.Debug("mark all for removal completed",
-		zap.Uint("subscription_id", subscriptionID),
-		zap.Int("nodes_processed", len(nodes)))
+		zap.Uint("subscription_id", subscriptionID))
 
 	return nil
 }
@@ -279,8 +326,9 @@ func (s *SyncService) syncNodes(ctx context.Context, sub *database.Subscription,
 		return fmt.Errorf("sync subscription: nil subscription")
 	}
 
-	nodeTypes := make(map[uint]database.NodeType, len(s.nodes))
-	for _, n := range s.nodes {
+	runtimeNodes := s.runtimeNodes()
+	nodeTypes := make(map[uint]database.NodeType, len(runtimeNodes))
+	for _, n := range runtimeNodes {
 		nodeTypes[n.ID] = n.Type
 	}
 
@@ -488,7 +536,7 @@ func (s *SyncService) fallbackUpdateToCreate(ctx context.Context, sn *database.S
 // The auto-renew profile is preserved from the panel (read-modify-write):
 // manual admin edits must not be overwritten by product defaults.
 func (s *SyncService) processPendingUpdate(ctx context.Context, sn *database.SubscriptionNode, sub *database.Subscription) error {
-	client, ok := s.clients.Provision(sn.NodeID)
+	client, ok := s.nodeClients().Provision(sn.NodeID)
 	if !ok {
 		return s.retryUnavailableNode(ctx, sn, sub, "pending_update")
 	}
@@ -606,7 +654,7 @@ func (s *SyncService) buildNodeProvision(ctx context.Context, sub *database.Subs
 			case profileDefault:
 				defaultRenewProfile(&provision)
 			case profilePreserve:
-				reader, hasReader := s.clients.Reader(nodeID)
+				reader, hasReader := s.nodeClients().Reader(nodeID)
 				if !hasReader {
 					defaultRenewProfile(&provision)
 
@@ -671,7 +719,7 @@ func panelRenewProfile(ctx context.Context, reader interfaces.XUIClientReader, e
 // The auto-renew profile is the product default written explicitly (monthly/1,
 // reset=config.SubscriptionResetDay, resetMax=0), not the panel-side profile.
 func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.SubscriptionNode, sub *database.Subscription) error {
-	client, ok := s.clients.Provision(sn.NodeID)
+	client, ok := s.nodeClients().Provision(sn.NodeID)
 	if !ok {
 		return s.retryUnavailableNode(ctx, sn, sub, "pending_add")
 	}
@@ -748,15 +796,16 @@ func (s *SyncService) processPendingRemove(ctx context.Context, sn *database.Sub
 	}
 
 	if !node.IsActive {
-		err := s.db.DeleteSubscriptionNode(ctx, sn.SubscriptionID, sn.NodeID)
-		if err != nil {
-			return fmt.Errorf("drop binding for inactive node %d: %w", sn.NodeID, err)
-		}
-
-		return nil
+		// Отключённая нода исключена из провижининга (add/update её не
+		// касаются), но её сервер может продолжать раздавать уже выданных
+		// клиентов: revoke обязан дойти до внешнего удаления, иначе /sub
+		// отдаёт 404, а импортированный профиль работает. Нет клиента
+		// удаления или панель недоступна — привязка всё равно снимается
+		// (best-effort): строка не должна висеть в ретраях вечно.
+		return s.dropBindingForInactiveNode(ctx, sn, sub)
 	}
 
-	client, ok := s.clients.Provision(sn.NodeID)
+	client, ok := s.nodeClients().Provision(sn.NodeID)
 	if !ok {
 		return s.retryUnavailableNode(ctx, sn, sub, "pending_remove")
 	}
@@ -798,6 +847,40 @@ func (s *SyncService) processPendingRemove(ctx context.Context, sn *database.Sub
 	err = s.db.DeleteSubscriptionNode(ctx, sn.SubscriptionID, sn.NodeID)
 	if err != nil {
 		return fmt.Errorf("delete subscription node: %w", err)
+	}
+
+	return nil
+}
+
+// dropBindingForInactiveNode closes a pending_remove binding on a node that is
+// out of provisioning. The VPN client is deleted first through the
+// removal-only registry: an inactive node's server may still serve
+// already-provisioned clients, and silently dropping the binding would leave
+// the profile working while /sub answers 404 (AGENTS.md revoke contract). A
+// missing removal client, a panel error or an already-gone client only degrades
+// to dropping the binding — best-effort removal must never park the row in
+// endless retries the operator cannot resolve.
+func (s *SyncService) dropBindingForInactiveNode(ctx context.Context, sn *database.SubscriptionNode, sub *database.Subscription) error {
+	client, ok := s.removalClient(sn.NodeID)
+	if ok {
+		provision := vpn.SubscriptionProvision{
+			ClientID: sub.ClientID,
+			Username: syncIdentifier(sub),
+			SubID:    sub.SubscriptionID,
+		}
+
+		err := client.DeleteSubscription(ctx, provision)
+		if err != nil && !errors.Is(err, vpn.ErrSubscriptionNotFound) {
+			logger.Warn("remove VPN client on inactive node failed; binding dropped anyway (best-effort removal)",
+				zap.Uint("subscription_id", sub.ID),
+				zap.Uint("node_id", sn.NodeID),
+				zap.Error(err))
+		}
+	}
+
+	err := s.db.DeleteSubscriptionNode(ctx, sn.SubscriptionID, sn.NodeID)
+	if err != nil {
+		return fmt.Errorf("drop binding for inactive node %d: %w", sn.NodeID, err)
 	}
 
 	return nil
@@ -1136,7 +1219,7 @@ func (s *SyncService) releaseRecoveredNodes(ctx context.Context) {
 			return
 		}
 
-		reader, ok := s.clients.Reader(nodeID)
+		reader, ok := s.nodeClients().Reader(nodeID)
 		if !ok {
 			continue
 		}
@@ -1171,14 +1254,15 @@ func (s *SyncService) releaseRecoveredNodes(ctx context.Context) {
 // снимок доступности. /readyz и алерты видят результат без живого запроса к
 // панели: проверка готовности не должна ходить по сети.
 func (s *SyncService) refreshNodeHealth(ctx context.Context) {
-	health := make(map[uint]bool, len(s.nodes))
+	runtimeNodes := s.runtimeNodes()
+	health := make(map[uint]bool, len(runtimeNodes))
 
-	for _, node := range s.nodes {
+	for _, node := range runtimeNodes {
 		if !node.IsActive || ctx.Err() != nil {
 			continue
 		}
 
-		reader, ok := s.clients.Reader(node.ID)
+		reader, ok := s.nodeClients().Reader(node.ID)
 		if !ok {
 			continue
 		}
@@ -1373,7 +1457,7 @@ func (s *SubscriptionService) activeReaders(activeNodeIDs map[uint]struct{}, ema
 			}
 		}
 
-		reader, ok := s.clients.Reader(node.ID)
+		reader, ok := s.nodeClients().Reader(node.ID)
 		if !ok {
 			continue
 		}
@@ -1387,6 +1471,72 @@ func (s *SubscriptionService) activeReaders(activeNodeIDs map[uint]struct{}, ema
 	}
 
 	return targets
+}
+
+// TrafficResetResult is the typed outcome of a per-node traffic counter reset:
+// the panel reports "reset on Reset nodes, Failed failed" without parsing the
+// aggregated error text (a node error may itself contain newlines).
+type TrafficResetResult struct {
+	Reset  int
+	Failed int
+}
+
+// ResetSubscriptionTraffic zeroes the traffic counters of a subscription's VPN
+// clients on every actively bound node. Best-effort per node: failures are
+// aggregated into the returned error while the typed result still counts both
+// sides, so the panel can report "reset on N nodes, M failed" instead of an
+// all-or-nothing answer. Rows are not touched: this is a panel-side counter
+// reset, not a plan or status change.
+func (s *SyncService) ResetSubscriptionTraffic(ctx context.Context, subscriptionID uint) (TrafficResetResult, error) {
+	sub, err := s.db.GetByID(ctx, subscriptionID)
+	if err != nil {
+		return TrafficResetResult{}, fmt.Errorf("reset traffic: load subscription: %w", err)
+	}
+
+	bindings, err := s.db.GetBySubscriptionID(ctx, subscriptionID)
+	if err != nil {
+		return TrafficResetResult{}, fmt.Errorf("reset traffic: load node bindings: %w", err)
+	}
+
+	var result TrafficResetResult
+	var errs []error
+
+	for i := range bindings {
+		sn := &bindings[i]
+		if sn.Status != database.SyncStatusActive {
+			continue
+		}
+
+		client, ok := s.nodeClients().Provision(sn.NodeID)
+		if !ok {
+			errs = append(errs, fmt.Errorf("node %d: client is not configured", sn.NodeID))
+			result.Failed++
+
+			continue
+		}
+
+		// profileDefault: сброс счётчика не должен зависеть от чтения профиля с
+		// панели — важен только идентификатор клиента.
+		provision, provErr := s.buildNodeProvision(ctx, sub, sn.NodeID, profileDefault)
+		if provErr != nil {
+			errs = append(errs, fmt.Errorf("node %d: %w", sn.NodeID, provErr))
+			result.Failed++
+
+			continue
+		}
+
+		resetErr := client.ResetTraffic(ctx, provision)
+		if resetErr != nil {
+			errs = append(errs, fmt.Errorf("node %d: reset traffic: %w", sn.NodeID, resetErr))
+			result.Failed++
+
+			continue
+		}
+
+		result.Reset++
+	}
+
+	return result, errors.Join(errs...)
 }
 
 // activeBindingNodeIDs builds the set of node IDs a subscription is actively
