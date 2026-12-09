@@ -61,6 +61,7 @@ Instead, contact us privately:
 - **HTTP rate limits в приложении:** только trial-эндпоинт `/i/{code}` (3 запроса/час на IP, DB-таблица `trial_requests`); `/sub/{subID}` и `/metrics` на уровне приложения не лимитируются (митигируется nginx-лимитами и кешем TTL 240 с).
 - **Security headers** (`SecurityHeadersMiddleware`, `internal/web/middleware.go`): все ответы публичного сервера получают `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`; HSTS намеренно не ставится (сервер может работать за plain-HTTP в локальных деплоях).
 - **Bearer-токены:** `/metrics` (`METRICS_TOKEN`, иначе 401) и админ-панель (`ADMIN_TOKEN`, пустой токен = панель не стартует) закрыты `BearerAuthMiddleware`/`metricsAuth` с `subtle.ConstantTimeCompare`.
+- **Панель администратора:** слушает только `ADMIN_LISTEN` (по умолчанию `127.0.0.1:8881`; не-loopback бинд логируется WARN), в Docker порт 8881 не публикуется — удалённый доступ только через SSH-туннель; неудачные входы лимитируются 10/мин на IP (`429 rate_limited` + `Retry-After: 60`), ответы `/admin/api/*` отдаются с `Cache-Control: no-store`, секреты нод (api-токен) в ответах API не возвращаются.
 
 ### 4. Data Protection
 

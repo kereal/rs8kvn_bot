@@ -155,11 +155,13 @@ Returns the embedded 512×512 PNG logo. Also responds to `HEAD`.
 ## 7. Admin Panel API
 
 The admin panel is served from the same process: `GET /admin/` returns the built Svelte SPA
-(`admin/dist`), and the JSON API lives under `/admin/api/*` (`admin/server.go`) — 29 paths
-covering `session`, `overview`, `plans` (+ `plans/{id}/nodes`), `products`, `nodes`
-(+ `nodes/{id}/health`), `orders`, `broadcasts` (+ `audience`, `cancel`, `retry`,
-`deactivate-blocked`), `invites`, `audit` (+ `events`, `{id}`), and `subscriptions`
-(+ `plan`, `revoke`, `reset-traffic`, `sync`).
+(`admin/dist`, 11 screens), and the JSON API lives under `/admin/api/*` (`admin/server.go`) —
+51 paths covering `session`, `overview`, `plans` (+ `plans/{id}/nodes`), `products`, `nodes`
+(+ `health`, `{id}/live`), `orders` (+ `revenue`, `payment/config`), `broadcasts` (+ `preview`,
+`audience`, `cancel`, `retry`, `deactivate-blocked`), `invites`, `audit` (+ `events`, `{id}`),
+`trials` (+ `stats`), `sync-queue`, and `subscriptions` (+ `traffic`, `plan`, `revoke`,
+`reset-traffic`, `sync`, delete). Per-screen contracts live in
+[doc/specs/admin/00-common.md](specs/admin/00-common.md) … `11-trials.md`.
 
 All `/admin/api/*` requests require `Authorization: Bearer <ADMIN_TOKEN>`
 (`crypto/subtle` comparison); failed logins are rate-limited to 10/min per IP (`429 rate_limited`
