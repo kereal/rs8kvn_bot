@@ -57,7 +57,7 @@
 Спецификации (`*.json`) лежат рядом с HTML. Основной проверяемый путь:
 
 ```bash
-node /home/kereal/.agents/skills/archify/bin/archify.mjs finalize \
+node /home/kereal/.agents/skills/archify/bin/archify.mjs deliver \
   <type> <spec.json> <output.html> \
   --repo-root /home/kereal/rs8kvn_bot \
   --quality showcase \
@@ -65,7 +65,7 @@ node /home/kereal/.agents/skills/archify/bin/archify.mjs finalize \
 ```
 
 `<type>` — `architecture` / `workflow` / `sequence` / `dataflow` / `lifecycle` /
-`erd` / `tree` / `class`. `finalize` проверяет схему, source-evidence, доставляет
+`erd` / `tree` / `class`. `deliver` проверяет схему, source-evidence, доставляет
 HTML и прогоняет browser-check. При повторной доставке существующего HTML укажите
-отдельный `--out-dir .archify/finalize/<slug>/review-N`, чтобы не перезаписать
+отдельный `--out-dir .archify/finalize/<slug>/review-N` у `finalize`, чтобы не перезаписать
 привязанные к предыдущей версии evidence-файлы.

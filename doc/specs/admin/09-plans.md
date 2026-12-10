@@ -101,7 +101,7 @@ DELETE плана отдают `{"ok":true}`, а UI перечитывает с�
 Тело декодируется `DisallowUnknownFields` + проверкой хвоста: опечатка в имени
 поля (`device_limit`) даёт 400, а не «сохранилось как было». `{id}` парсится
 как `uint` и `0` отвергается (400 `bad_request`). Неверный метод на существующем
-пути отдаёт 405 от `http.ServeMux` (шаблоны с методом, `admin/server.go:147`).
+пути отдаёт 405 от `http.ServeMux` (шаблоны с методом, `admin/server.go:199-204`).
 
 ## 5. Сервер
 
@@ -170,7 +170,7 @@ ID/названию/трафику/устройствам/продуктам/п�
 - [x] Список отдаёт счётчики использования и порядок по `id` — `TestAPI_PlansListReturnsUsageCounts`.
 - [x] Создание возвращает 201 с `id`, правка — 200 `{"ok":true}`, изменения видны в следующем списке — `TestAPI_PlanCreateUpdateRoundTrip`.
 - [x] Валидация и конфликты отдают 400/409 с кодом (`bad_request`, `name_taken`), неизвестное поле тела отвергается — `TestAPI_PlanValidationFailuresAreLoud`, `admin/plans.go:188`.
-- [x] Удаление невозможно при зависимостях и для защищённых имён; сообщение содержит число зависимостей — `TestAPI_PlanDeleteGuardsAndSuccess`, `internal/database/plans_admin.go:172`.
+- [x] Удаление невозможно при зависимостях и для защищённых имён; сообщение содержит число зависимостей — `TestAPI_PlanDeleteGuardsAndSuccess`, `internal/database/plans_admin.go:183`.
 - [x] Каждая успешная мутация пишет событие `plan_created`/`plan_updated`/`plan_deleted` с `actor_type=admin`, `actor_id="0"`; при отказе события нет; удалённый план остаётся в журнале — `TestPlanAuditEvents`.
 - [x] События планов попадают в реестр `/admin/api/audit/events` — `AuditEventNames` (`internal/database/audit_log_admin.go:188`), `TestAuditRegistriesMatchConstants`.
 - [x] UI блокирует правку имени защищённых планов, показывает причину недоступности удаления и не предлагает удалить используемый план — `admin/src/views/Plans.svelte:26,135,210,232`.

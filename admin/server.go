@@ -296,7 +296,7 @@ func (s *Server) Start() error {
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		// Deactivation of users who blocked the bot runs synchronously: up to 25
-		// nodes × 10 s (~250 s) per recipient. With a 30 s WriteTimeout the
+		// nodes × 10 s (~250 s) per recipient. With a short WriteTimeout the
 		// response was cut off while the work had already been done ("done on the
 		// server, 500 to the operator"). The budget is aligned with the maximum
 		// duration of deep service calls; fast screens do not suffer from it.

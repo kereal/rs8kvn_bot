@@ -1,68 +1,68 @@
-# Installation and Setup of rs8kvn_bot
+# Установка и настройка rs8kvn_bot
 
-## Requirements
+## Требования
 
-- **Docker & Docker Compose** (recommended) OR **Go 1.27+**
-- **3x-ui panel** (https://github.com/MHSanaei/3x-ui) — up and running
-- **Telegram Bot Token** from @BotFather
-- **Minimum resources:** 1 CPU core, 128MB RAM, 1GB disk (for up to 10k users)
+- **Docker и Docker Compose** (рекомендуется) либо **Go 1.27+**
+- **Панель 3x-ui** (https://github.com/MHSanaei/3x-ui) — запущенная и работающая
+- **Токен Telegram-бота** от @BotFather
+- **Минимальные ресурсы:** 1 ядро CPU, 128 МБ RAM, 1 ГБ диска (до ~10 тыс. пользователей)
 
-## Get your Telegram Admin ID
+## Как получить Telegram ID администратора
 
-Send a message to [@userinfobot](https://t.me/userinfobot) on Telegram to get your ID.
+Напишите сообщение боту [@userinfobot](https://t.me/userinfobot) — он пришлёт ваш ID.
 
-## Configure 3x-ui Panel
+## Настройка панели 3x-ui
 
-1. Create a **VLESS+Reality+Vision** inbound in your 3x-ui panel
-2. Note the **inbound ID** (shown in the inbounds list, usually `1`)
-3. Make sure the panel API is accessible from the bot host:
+1. Создайте inbound **VLESS+Reality+Vision** в панели 3x-ui
+2. Запомните **inbound ID** (виден в списке inbounds, обычно `1`)
+3. Убедитесь, что API панели доступен с хоста бота:
    ```bash
    curl -H "Authorization: Bearer <api_token>" http://your-panel-ip:2053/panel/api/server/status
    ```
-   Should return JSON with `success: true`. The `<api_token>` is the panel API token generated in 3x-ui Security settings; in production it is stored in the `nodes` table (`nodes.api_token`).
+   В ответе должен прийти JSON с `success: true`. `<api_token>` — токен API панели, созданный в настройках безопасности 3x-ui; в production он хранится в таблице `nodes` (`nodes.api_token`).
 
-## Installation
+## Установка
 
-### Option 1: Docker with GitHub Container Registry (Recommended)
+### Вариант 1: Docker с GitHub Container Registry (рекомендуется)
 
-#### 1. Create directory structure
+#### 1. Создайте структуру каталогов
 
 ```bash
 mkdir -p rs8kvn_bot
 cd rs8kvn_bot
 ```
 
-#### 2. Configure environment
+#### 2. Настройте окружение
 
 ```bash
 cp .env.example .env
-# Edit .env with your values — see Configuration table below
-nano .env  # or use your editor
+# Отредактируйте .env своими значениями — см. таблицу конфигурации ниже
+nano .env  # или другой редактор
 ```
 
-**Important:** Set at minimum:
+**Важно:** задайте как минимум:
 ```env
 TELEGRAM_BOT_TOKEN=your_bot_token_here
 TELEGRAM_ADMIN_ID=123456789
 GLOBAL_SUB_URL=https://vpn.example.com/sub/
 ```
 
-Node configuration (panel host, API token, inbound IDs) is stored in the `nodes` DB table — see [Adding Nodes via SQL](#adding-nodes-via-sql) below.
+Настройки нод (адрес панели, API-токен, inbound ID) хранятся в таблице `nodes` — см. ниже раздел [Добавление нод через SQL](#добавление-нод-через-sql).
 
-#### 3. Create data directory
+#### 3. Создайте каталог данных
 
 ```bash
 mkdir -p data
 chmod 755 data
 ```
 
-#### 4. Run with Docker
+#### 4. Запустите в Docker
 
 ```bash
-# Pull from GitHub Container Registry
+# Загрузите образ из GitHub Container Registry
 docker pull ghcr.io/kereal/rs8kvn_bot:latest
 
-# Run container
+# Запустите контейнер
 docker run -d \
   --name rs8kvn_bot \
   --restart unless-stopped \
@@ -73,28 +73,28 @@ docker run -d \
   ghcr.io/kereal/rs8kvn_bot:latest
 ```
 
-#### 5. View logs
+#### 5. Посмотрите логи
 
 ```bash
 docker logs -f rs8kvn_bot
 ```
 
-Look for: `Bot started successfully`
+Ищите строку: `Bot started successfully`
 
-#### 6. Test bot
+#### 6. Проверьте бота
 
-Open Telegram, start the bot: `/start`
+Откройте Telegram и запустите бота: `/start`
 
-#### 7. Stop/Start
+#### 7. Остановка и запуск
 
 ```bash
 docker stop rs8kvn_bot
 docker start rs8kvn_bot
 ```
 
-### Option 2: Docker Compose (with full example)
+### Вариант 2: Docker Compose (полный пример)
 
-Create `docker-compose.yml`:
+Создайте `docker-compose.yml`:
 
 ```yaml
 version: '3.8'
@@ -158,234 +158,232 @@ services:
     stop_signal: SIGTERM
 ```
 
-Run:
+Запуск:
 ```bash
 docker-compose up -d
 docker-compose logs -f
 ```
 
-### Option 3: Build from Source
+### Вариант 3: Сборка из исходников
 
 ```bash
-# Clone repository
 git clone https://github.com/kereal/rs8kvn_bot.git
 cd rs8kvn_bot
 
-# Install dependencies
 go mod download
 
-# Copy and configure environment
+# Скопируйте и настройте окружение
 cp .env.example .env
-nano .env  # set required vars
+nano .env  # задайте нужные переменные
 
-# Build
+# Сборка
 go build -ldflags="-s -w -X main.version=$(git describe --tags --abbrev=0 2>/dev/null || echo dev) -X main.commit=$(git rev-parse --short HEAD) -X main.buildTime=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" -o rs8kvn_bot ./cmd/bot
 
-# Run
+# Запуск
 ./rs8kvn_bot
 ```
 
-**Or run directly without building:**
+**Или запуск без сборки:**
 ```bash
 go run ./cmd/bot
 ```
 
-### Option 4: Development with Air (Hot Reload)
+### Вариант 4: Разработка с Air (горячая перезагрузка)
 
 ```bash
 go install github.com/air-verse/air@latest
 air
 ```
 
-Air will automatically rebuild and restart the bot when you save changes to Go files.
+Air автоматически пересобирает и перезапускает бота при сохранении Go-файлов.
 
 ---
 
-## Configuration
+## Конфигурация
 
-### Full Configuration Table
+### Полная таблица конфигурации
 
-| Variable | Description | Default | Required | Notes |
+| Переменная | Описание | По умолчанию | Обязательна | Примечания |
 |----------|-------------|---------|----------|-------|
 | **Telegram** |
-| `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather | — | ✅ | Format: `123456:ABC-def...` |
-| `TELEGRAM_ADMIN_ID` | Admin Telegram ID for notifications | `0` | ✅ | Must be positive; get from @userinfobot |
-| `CONTACT_USERNAME` | Support Telegram username | *(empty)* | ❌ | Without `@` |
-| **Subscription Server** |
-| `GLOBAL_SUB_URL` | Base URL for subscription links | — | ✅ | Constructed as `GLOBAL_SUB_URL + <sub_id>` (e.g. `https://vpn.example.com/sub/abc123`); must be valid http/https URL, HTTPS in production |
-| `SUBSERVER_ACCESS_LOG` | `/sub/{id}` access log file path | *(empty)* | ❌ | Set empty to disable; space-separated line with quote-wrapped values; startup continues if the file cannot be opened |
-| **Database** |
-| `DATABASE_PATH` | SQLite database file path | `./data/rs8kvn.db` | ❌ | Directory must exist |
-| **Logging** |
-| `LOG_FILE_PATH` | Log file path | `./data/bot.log` | ❌ | Rotated automatically |
-| `LOG_LEVEL` | Log level | `info` | ❌ | `debug`, `info`, `warn`, `error` |
-| **Monitoring** |
-| `HEARTBEAT_URL` | URL for heartbeat POST (optional) | — | ❌ | Receives `{}` every 5 min; must be valid http/https URL if set |
-| `HEARTBEAT_INTERVAL` | Heartbeat interval (seconds) | `300` | ❌ | Min 10s |
-| `SENTRY_DSN` | Sentry DSN for error tracking | — | ❌ | https://sentry.io/...; must be valid http/https URL if set |
-| `WEB_SERVER_PORT` | HTTP (web) server port | `8880` | ❌ | 1–65535 |
-| `METRICS_TOKEN` | Bearer token for `/metrics` | *(empty)* | ❌ | Empty = endpoint open; при публичном порту токен обязателен — метрики раскрывают имена нод и объёмы |
-| **Admin Panel** |
-| `ADMIN_LISTEN` | Listen address of the admin panel | `127.0.0.1:8881` | ❌ | Обязателен host (не пустой) и порт 1–65535; порт должен отличаться от `WEB_SERVER_PORT`; не-loopback бинд логируется WARN (`admin/server.go`) |
-| `ADMIN_TOKEN` | Admin panel Bearer token | *(empty)* | ❌ | Пусто = панель не стартует; отдалённый доступ — только SSH-туннель |
-| `AUDIT_LOG_RETENTION_DAYS` | Audit log retention (days) | `180` | ❌ | 0 = default; допустимо 0–3650; обрезка пачками по 1000 после ежедневного бэкапа |
-| **Trial & Referral** |
-| `SITE_URL` | Base URL for landing pages | `https://vpn.site` | ❌ | Must be valid http/https URL; used in Telegram links |
-| `TRIAL_DURATION_HOURS` | Trial subscription duration | `3` | ❌ | 1–168 hours (7 days max) |
-| `TRIAL_RATE_LIMIT` | Max trial requests per IP per hour | `3` | ❌ | 1–100 |
-| **Payments** | | | | |
-| `PAYMENT_ENABLED` | Enable in-bot payment buttons (Platega or Telegram Stars) | `false` | ❌ | Requires Platega merchant ID and secret when Platega is in use |
-| `PAYMENT_PROVIDER` | Active payment provider | `platega` | ❌ | `platega` or `telegram_stars`; checked only when `PAYMENT_ENABLED=true` |
-| `PLATEGA_MERCHANT_ID` | Platega merchant ID | *(empty)* | Required when Platega is in use | Sent as `X-MerchantId`; required when `PAYMENT_ENABLED=true` with `PAYMENT_PROVIDER=platega`, or `PLATEGA_CALLBACK_ENABLED=true` |
-| `PLATEGA_SECRET` | Platega webhook/API secret | *(empty)* | Required when Platega is in use | Sent as `X-Secret`; keep private; same conditions as `PLATEGA_MERCHANT_ID` |
-| `PLATEGA_CALLBACK_ENABLED` | Keep the legacy Platega HTTP callback enabled | `false` | ❌ | Settles old Platega orders after switching to `telegram_stars`, without new Platega sales; requires Platega credentials |
-| `STARS_INVOICE_TTL` | Local lifetime of a Telegram Stars invoice (Go duration) | `15m` | ❌ | e.g. `15m`, `30m`, `1h`; must be a positive duration |
-| **User Notifications** |
-| `NOTIFICATIONS_ENABLED` | Start expiry-reminder and traffic-notification workers | `true` | ❌ | Set `false` for local runs against a copy of the production DB so real users receive no messages |
-| **Donation** |
-| `DONATE_CARD_NUMBER` | Donation card (T-Bank) | *(empty)* | ❌ | Shown in donate menu |
-| `DONATE_URL` | Donation collection link | *(empty)* | ❌ | T-Bank or other |
-| `DONATE_ENABLED` | Show "☕ Донат" button in main menu | `true` | ❌ | `true` / `false`; when false the "💎 Premium" button is lifted directly under "📋 Подписка" |
+| `TELEGRAM_BOT_TOKEN` | Токен бота от @BotFather | — | ✅ | Формат: `123456:ABC-def...` |
+| `TELEGRAM_ADMIN_ID` | Telegram ID администратора для уведомлений | `0` | ✅ | Должен быть положительным; взять у @userinfobot |
+| `CONTACT_USERNAME` | Telegram-юзернейм поддержки | *(пусто)* | ❌ | Без `@` |
+| **Сервер подписок** |
+| `GLOBAL_SUB_URL` | Базовый URL ссылок подписок | — | ✅ | Строится как `GLOBAL_SUB_URL + <sub_id>` (например `https://vpn.example.com/sub/abc123`); корректный http/https URL, в production — HTTPS |
+| `SUBSERVER_ACCESS_LOG` | Путь к логу доступа `/sub/{id}` | *(пусто)* | ❌ | Пусто — лог отключён; строка через пробел, значения в кавычках; при невозможности открыть файл запуск продолжается |
+| **База данных** |
+| `DATABASE_PATH` | Путь к файлу базы SQLite | `./data/rs8kvn.db` | ❌ | Каталог должен существовать |
+| **Логирование** |
+| `LOG_FILE_PATH` | Путь к файлу логов | `./data/bot.log` | ❌ | Ротация автоматически |
+| `LOG_LEVEL` | Уровень логирования | `info` | ❌ | `debug`, `info`, `warn`, `error` |
+| **Мониторинг** |
+| `HEARTBEAT_URL` | URL для heartbeat POST (опционально) | — | ❌ | Каждые 5 минут отправляется `{}`; если задан — корректный http/https URL |
+| `HEARTBEAT_INTERVAL` | Интервал heartbeat (секунды) | `300` | ❌ | Минимум 10 с |
+| `SENTRY_DSN` | Sentry DSN для сбора ошибок | — | ❌ | https://sentry.io/...; если задан — корректный http/https URL |
+| `WEB_SERVER_PORT` | Порт HTTP (web) сервера | `8880` | ❌ | 1–65535 |
+| `METRICS_TOKEN` | Bearer-токен для `/metrics` | *(пусто)* | ❌ | Пусто = эндпоинт открыт; при публичном порту токен обязателен — метрики раскрывают имена нод и объёмы |
+| **Админ-панель** |
+| `ADMIN_LISTEN` | Адрес прослушивания админ-панели | `127.0.0.1:8881` | ❌ | Обязателен host (не пустой) и порт 1–65535; порт должен отличаться от `WEB_SERVER_PORT`; не-loopback бинд логируется WARN (`admin/server.go`) |
+| `ADMIN_TOKEN` | Bearer-токен админ-панели | *(пусто)* | ❌ | Пусто = панель не стартует; отдалённый доступ — только SSH-туннель |
+| `AUDIT_LOG_RETENTION_DAYS` | Срок хранения журнала аудита (дни) | `180` | ❌ | 0 = значение по умолчанию; допустимо 0–3650; обрезка пачками по 1000 после ежедневного бэкапа |
+| **Триалы и рефералы** |
+| `SITE_URL` | Базовый URL лендингов | `https://vpn.site` | ❌ | Корректный http/https URL; используется в Telegram-ссылках |
+| `TRIAL_DURATION_HOURS` | Длительность триал-подписки | `3` | ❌ | 1–168 часов (максимум 7 дней) |
+| `TRIAL_RATE_LIMIT` | Максимум trial-запросов с одного IP в час | `3` | ❌ | 1–100 |
+| **Оплата** | | | | |
+| `PAYMENT_ENABLED` | Включает платёжные кнопки в боте (Platega или Telegram Stars) | `false` | ❌ | При использовании Platega нужны её merchant ID и секрет |
+| `PAYMENT_PROVIDER` | Активный платёжный провайдер | `platega` | ❌ | `platega` или `telegram_stars`; проверяется только при `PAYMENT_ENABLED=true` |
+| `PLATEGA_MERCHANT_ID` | Merchant ID Platega | *(пусто)* | Обязательна при использовании Platega | Передаётся как `X-MerchantId`; обязательна при `PAYMENT_ENABLED=true` с `PAYMENT_PROVIDER=platega` либо `PLATEGA_CALLBACK_ENABLED=true` |
+| `PLATEGA_SECRET` | Секрет webhook/API Platega | *(пусто)* | Обязательна при использовании Platega | Передаётся как `X-Secret`; держите в секрете; условия те же, что у `PLATEGA_MERCHANT_ID` |
+| `PLATEGA_CALLBACK_ENABLED` | Оставить legacy HTTP-callback Platega включённым | `false` | ❌ | Досчитывает старые заказы Platega после перехода на `telegram_stars`, без новых продаж через Platega; нужны креды Platega |
+| `STARS_INVOICE_TTL` | Локальный срок жизни счёта Telegram Stars (Go duration) | `15m` | ❌ | Например `15m`, `30m`, `1h`; должна быть положительной |
+| **Уведомления пользователя** |
+| `NOTIFICATIONS_ENABLED` | Запускает воркеры напоминаний об окончании и уведомлений о трафике | `true` | ❌ | Поставьте `false` для локального запуска на копии продовой базы, чтобы реальным пользователям не уходили сообщения |
+| **Донаты** |
+| `DONATE_CARD_NUMBER` | Карта для донатов (Т-Банк) | *(пусто)* | ❌ | Показывается в меню донатов |
+| `DONATE_URL` | Ссылка на сбор донатов | *(пусто)* | ❌ | Т-Банк или другая |
+| `DONATE_ENABLED` | Показывать кнопку «☕ Донат» в главном меню | `true` | ❌ | `true` / `false`; при false кнопка «💎 Premium» поднимается сразу под «📋 Подписка» |
 
 
-### 3x-ui v3.7.0 free-subscription settings
+### Настройки бесплатных подписок для 3x-ui v3.7.0
 
-For free clients, the bot sends and preserves the following panel fields:
+Для бесплатных клиентов бот отправляет и сохраняет следующие поля панели:
 
 ```json
 {"reset":30,"resetDay":0,"resetMax":0,"trafficReset":"monthly","trafficResetDay":1}
 ```
 
-This keeps renewal rolling every 30 days (`resetDay=0`), allows unlimited renewals (`resetMax=0`), and resets traffic on the first day of each month. Trials are sent with `reset=0` and are not renewed. Existing clients do not need to be recreated; update their settings once in the panel. The bot retains a fallback that repairs an expired free-client expiry during synchronization.
+Продление остаётся циклическим каждые 30 дней (`resetDay=0`), количество продлений не ограничено (`resetMax=0`), трафик сбрасывается первого числа каждого месяца. Триалам отправляется `reset=0`, они не продлеваются. Существующих клиентов пересоздавать не нужно — обновите их настройки один раз в панели. В боте есть фолбэк, который при синхронизации восстанавливает истёкший срок бесплатного клиента.
 
-### Adding Nodes via SQL
+### Добавление нод через SQL
 
-Nodes are managed through the `nodes` table. To add a new node, insert a row and link it to a plan:
+Нодами управляют через таблицу `nodes`. Чтобы добавить ноду, вставьте строку и свяжите её с планом:
 
 ```sql
--- Add a 3x-ui node
+-- Добавьте ноду 3x-ui
 INSERT INTO nodes (name, is_active, host, api_token, inbound_ids, subscription_url, type)
 VALUES ('main', 1, 'http://panel:2053', 'your-token', '[1]', 'http://panel:2053/sub/', '3x-ui');
 
--- Add a proxman node
+-- Добавьте ноду proxman
 INSERT INTO nodes (name, is_active, host, api_token, inbound_ids, subscription_url, type)
 VALUES ('proxman1', 1, 'http://proxman:8080', 'your-token', '[]', 'http://proxman:8080/sub/', 'proxman');
 
--- Add a fetch node (read-only HTTP source, no API token needed)
+-- Добавьте fetch-ноду (read-only HTTP-источник, API-токен не нужен)
 INSERT INTO nodes (name, is_active, host, api_token, inbound_ids, subscription_url, type)
 VALUES ('external', 1, '', '', '[]', 'https://external-source.com/raw-proxy', 'fetch');
 
--- Link node to a plan (replace IDs as needed)
+-- Свяжите ноду с планом (подставьте свои ID)
 INSERT INTO plan_nodes (plan_id, node_id) VALUES (1, <node_id>);
 ```
 
-**Node types:**
-|Type|Host|API Token|Subscription URL|Description|
+**Типы нод:**
+|Тип|Host|API-токен|Subscription URL|Описание|
 |---|---|---|---|---|
-|`3x-ui`|Required|Required|`http://panel/sub/`|Full CRUD via 3x-ui API|
-|`proxman`|Required|Required|`http://proxman/sub/`|Webhook create/delete|
-|`fetch`|Empty|Empty|`https://source/raw`|Read-only HTTP fetch, URL used as-is|
+|`3x-ui`|обязателен|обязателен|`http://panel/sub/`|Полный CRUD через API 3x-ui|
+|`proxman`|обязателен|обязателен|`http://proxman/sub/`|Создание/удаление через webhook|
+|`fetch`|пусто|пусто|`https://source/raw`|Read-only HTTP-источник, URL используется как есть|
 
-### Security Notes
+### Замечания по безопасности
 
-- **`GLOBAL_SUB_URL`** must use **HTTPS** in production — subscription links are distributed to users and must not leak over plain HTTP. The URL is validated to be a well-formed `http` or `https` URL.
-- `.env` file should have permissions `600` (readable only by owner)
-- Never commit `.env` to version control
+- **`GLOBAL_SUB_URL`** в production должен использовать **HTTPS** — ссылки подписок раздаются пользователям и не должны уходить по открытому HTTP. URL проверяется на корректность схемы `http`/`https`.
+- Файлу `.env` нужны права `600` (чтение только владельцем)
+- Никогда не коммитьте `.env` в репозиторий
 
 ---
 
-## Post-Installation
+## После установки
 
-### 1. Verify installation
+### 1. Проверьте установку
 
 ```bash
-# Health check
+# Проверка состояния
 curl http://localhost:8880/healthz
 
-# Expected: JSON with status "ok" and a components.database object with status "ok"
+# Ожидается: JSON со status "ok" и объектом components.database со status "ok"
 
-# Bot logs
+# Логи бота
 docker logs rs8kvn_bot | tail -20
 ```
 
-### 2. Test subscription flow
+### 2. Проверьте выдачу подписки
 
-1. Open Telegram
-2. Start bot: `/start`
-3. Click "📥 Получить подписку"
-4. Should receive subscription link + QR code
+1. Откройте Telegram
+2. Запустите бота: `/start`
+3. Нажмите «📥 Получить подписку»
+4. Должны прийти ссылка подписки и QR-код
 
-### 3. Admin commands
+### 3. Команды администратора
 
-Set `TELEGRAM_ADMIN_ID` in `.env` to your Telegram user ID.
+Укажите ваш Telegram ID в `TELEGRAM_ADMIN_ID` в `.env`.
 
-Admin-only commands:
-- `/lastreg` — last 10 subscribers
-- `/del <id>` — delete subscription by DB ID
-- `/setplan <subscription_id> <plan_id> [days]` — change subscription plan (reconciles VPN nodes; if `days` omitted, keeps a future expiry or applies a 30-day default)
-- `/send <id|@username> <msg>` — private message (rate limit: 1 per minute per admin)
-- `/refstats` — referral statistics
-- `/v` — version info
+Команды, доступные только администратору:
+- `/lastreg` — последние 10 подписчиков
+- `/del <id>` — удалить подписку по ID из базы
+- `/setplan <subscription_id> <plan_id> [days]` — сменить план подписки (с синхронизацией VPN-нод; если `days` не указан, сохраняется будущая дата окончания либо применяются стандартные 30 дней)
+- `/send <id|@username> <msg>` — личное сообщение (лимит: 1 в минуту на админа)
+- `/refstats` — статистика рефералов
+- `/v` — версия бота
 
-Broadcast campaigns are managed in the admin panel (`/admin/`, see `doc/broadcast.md`), not via Telegram commands.
-
----
-
-## Upgrade from Older Version
-
-### From v2.x → v2.3.0
-
-1. Backup database: `cp data/rs8kvn.db data/rs8kvn.db.backup`
-2. Pull new image or rebuild from source — embedded migrations run automatically
-3. Update `.env`:
-   - **New required:** `GLOBAL_SUB_URL` (base URL for subscription links)
-   - **New optional:** `SUBSERVER_ACCESS_LOG` (subscription access log)
-   - **Removed:** `SUB_EXTRA_SERVERS_ENABLED`, `SUB_EXTRA_SERVERS_FILE` (no longer used)
-4. Restart bot. Node configuration lives in the `nodes` table — add nodes via SQL (see [Adding Nodes via SQL](#adding-nodes-via-sql)).
-
-**Breaking changes:**
-- `GLOBAL_SUB_URL` is now **required**. Without it the bot will not start.
-- Extra servers config file (`SUB_EXTRA_SERVERS_FILE`) feature has been removed.
-
-### From v1.x → v2.x
-
-1. Backup database: `cp data/rs8kvn.db data/rs8kvn.db.backup`
-2. Pull new image — migrations run automatically
-3. Update `.env`:
-   - New optional: `TRIAL_DURATION_HOURS`
-4. Restart bot
+Рассылками управляют в веб-панели администратора (`/admin/`, см. `doc/broadcast.md`), а не командами в Telegram.
 
 ---
 
-## Uninstall
+## Обновление с предыдущих версий
+
+### С v2.x → v2.3.0
+
+1. Сделайте резервную копию базы: `cp data/rs8kvn.db data/rs8kvn.db.backup`
+2. Загрузите новый образ или пересоберите из исходников — встроенные миграции применяются автоматически
+3. Обновите `.env`:
+   - **Новая обязательная:** `GLOBAL_SUB_URL` (базовый URL ссылок подписок)
+   - **Новая опциональная:** `SUBSERVER_ACCESS_LOG` (лог доступа к подпискам)
+   - **Удалены:** `SUB_EXTRA_SERVERS_ENABLED`, `SUB_EXTRA_SERVERS_FILE` (больше не используются)
+4. Перезапустите бота. Настройки нод живут в таблице `nodes` — добавляйте ноды через SQL (см. [Добавление нод через SQL](#добавление-нод-через-sql)).
+
+**Несовместимые изменения:**
+- `GLOBAL_SUB_URL` теперь **обязательна**. Без неё бот не стартует.
+- Функция файла конфигурации дополнительных серверов (`SUB_EXTRA_SERVERS_FILE`) удалена.
+
+### С v1.x → v2.x
+
+1. Сделайте резервную копию базы: `cp data/rs8kvn.db data/rs8kvn.db.backup`
+2. Загрузите новый образ — миграции применяются автоматически
+3. Обновите `.env`:
+   - Новая опциональная: `TRIAL_DURATION_HOURS`
+4. Перезапустите бота
+
+---
+
+## Удаление
 
 ```bash
-# Stop and remove container
+# Остановите и удалите контейнер
 docker stop rs8kvn_bot && docker rm rs8kvn_bot
 
-# Remove image
+# Удалите образ
 docker rmi ghcr.io/kereal/rs8kvn_bot:latest
 
-# Remove data (⚠️  THIS DELETES ALL SUBSCRIPTIONS)
+# Удалите данные (⚠️  ЭТО УДАЛИТ ВСЕ ПОДПИСКИ)
 rm -rf ./data
 
-# Remove .env
+# Удалите .env
 rm .env
 ```
 
 ---
 
-## Support
+## Поддержка
 
 **Issues:** https://github.com/kereal/rs8kvn_bot/issues  
-**Documentation:** `doc/handover.md`, `doc/operations.md`
+**Документация:** `doc/architecture.md`, `doc/operations.md`
 
-**Before reporting:**
-1. Check logs: `docker logs rs8kvn_bot`
-2. Verify `.env` settings (especially `GLOBAL_SUB_URL`)
-3. Test 3x-ui connectivity: `curl -H "Authorization: Bearer <api_token>" http://your-panel-ip:2053/panel/api/server/status`
-4. Include the bot version shown in the startup logs
+**Перед обращением:**
+1. Посмотрите логи: `docker logs rs8kvn_bot`
+2. Проверьте настройки `.env` (особенно `GLOBAL_SUB_URL`)
+3. Проверьте доступность 3x-ui: `curl -H "Authorization: Bearer <api_token>" http://your-panel-ip:2053/panel/api/server/status`
+4. Приложите версию бота из стартовых логов
 
 ---
 
-*For architecture details, see [handover.md](handover.md).*
+*Подробности архитектуры — в [architecture.md](architecture.md).*

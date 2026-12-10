@@ -49,10 +49,12 @@ CREATE TABLE audit_log (
 
 ### Ключевые решения
 
-- **Append-only.** Только INSERT и SELECT. Никто и никогда не обновляет и
-  не удаляет записи — enforced только дисциплиной кода (запрещающих
-  триггеров нет), поэтому при ревью PR-ов, трогающих эту таблицу, это
-  надо проверять вручную.
+- **Append-only.** Для бизнес-кода — только INSERT и SELECT: никто никогда
+  не обновляет и не изменяет записи. Единственное исключение — суточная
+  ротация по сроку хранения (`DailyMaintenance`, раздел «Рост таблицы»):
+  удаляются только старые записи, кроме платёжных событий. Enforced только
+  дисциплиной кода (запрещающих триггеров нет), поэтому при ревью PR-ов,
+  трогающих эту таблицу, это надо проверять вручную.
 - **Нет FK.** `entity_id` — просто строка. История подписки остаётся
   доступной после её физического удаления (`admin /del` — единственный
   путь физического удаления в системе).
@@ -89,7 +91,7 @@ CREATE TABLE audit_log (
 | `plan_changed` | admin | `/setplan` (old/new: plan_id, expires_at, status) |
 | `subscription_expired` | worker | Истёк срок (expire-воркер) |
 | `downgraded_to_free` | worker | Понижение до free (причина в details: `expiry` / `chargeback`) |
-| `subscription_revoked` | worker | Orphan-ревокия: нет живых node-биндингов |
+| `subscription_revoked` | worker / admin | Отзыв доступа: orphan-ревокия воркером (нет живых node-биндингов) — `actor=worker`; отзыв из панели (`POST /admin/api/subscriptions/{id}/revoke`, кнопка «Отключить заблокировавших» в рассылках) — `actor=admin` |
 | `subscription_deleted` | admin | Физическое удаление `/del` (снапшот строки в old_state) |
 | `trial_deleted` | worker | Удаление истёкшей анонимной trial |
 
@@ -110,6 +112,8 @@ CREATE TABLE audit_log (
 | `order_expired` | worker | Неоплаченный заказ истёк |
 | `order_canceled` | payment_provider | Заказ отменён (user-cancel или провайдер) |
 | `chargeback_received` | payment_provider | Чарджбэк; details.downgraded = была ли подписка понижена |
+| `payment_refunded` | payment_provider | Возврат средств выполнен ботом; details.downgraded — понизилась ли подписка. Факт возврата панель читает только отсюда (gross/refund/net) |
+| `payment_auto_refunded` | payment_provider | Автовозврат дубля оплаты Stars (reason в details); без заказа событие адресуется system |
 | `payment_creation_uncertain` | system | Неопределённый исход запроса к провайдеру, нужна ручная сверка |
 
 ### Рассылки (entity_type = broadcast)
@@ -334,11 +338,24 @@ ORDER BY created_at DESC;
 напоминания и трафик-уведомления, но они ограничены битмасками
 (`reminders_sent`, `traffic_reminders_sent`) — каждое срабатывает не
 более одного раза за цикл. Опасных «пишем на каждый запрос» источников
-в журнале нет. Если объём всё же станет проблемой, порядок действий:
+в журнале нет.
+
+Ротация уже реализована, а не остаётся гипотезой. Суточный планировщик
+(после бэкапа) вызывает `DailyMaintenance` (`internal/database/maintenance.go`),
+которая удаляет события старше `AUDIT_LOG_RETENTION_DAYS` (по умолчанию 180 дней;
+`0` означает «взять дефолт», верхняя граница — 3650). Удаление идёт пачками
+по 1000 записей, чтобы DELETE не держал write-lock на всю таблицу. Четыре
+платёжных события не удаляются никогда — `payment_confirmed`,
+`payment_auto_refunded`, `payment_refunded`, `chargeback_received`
+(`auditRetentionExemptEvents`): для автовозврата и выручки панели журнал —
+рабочее состояние, а не история. Файл БД после удалений не уменьшается
+(SQLite переиспользует страницы); сжатие — ручной VACUUM (см. `operations.md`).
+
+Если объём всё же станет проблемой, порядок действий:
 
 1. Считать строки по типам: `SELECT event, COUNT(*) FROM audit_log GROUP BY event;`
-2. Самые объёмные типы вынести в ротацию (например архивировать события
-   старше N месяцев в отдельную таблицу/файл) — SELECT-путь журнала это
-   позволяет, так как старые события почти никогда не нужны горячо.
+2. Пересмотреть срок хранения (`AUDIT_LOG_RETENTION_DAYS`) или расширить
+   exempt-список — SELECT-путь журнала это позволяет, так как старые события
+   почти никогда не нужны горячо.
 3. Не добавлять per-item технические события — это единственный реальный
    риск переполнения.

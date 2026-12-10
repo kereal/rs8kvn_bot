@@ -11,6 +11,8 @@
 Основные файлы:
 
 - `internal/service/sync.go` — основной orchestration sync-процесса.
+- `internal/service/plan_reconcile.go` — единая таблица переходов `subscription_nodes` (`reconcilePlanNodesCore` + адаптеры хранилищ).
+- `internal/service/plan_nodes_reconcile.go` — применение нового набора нод плана ко всем активным подпискам (`ReconcilePlanSubscriptions`).
 - `internal/database/subscription_nodes.go` — хранение состояния синхронизации в БД.
 - `internal/scheduler/subscription_sync_worker.go` — фоновый запуск retry.
 - `internal/service/subscription.go` — запуск синхронизации из lifecycle подписки.
@@ -166,11 +168,12 @@ Terminal-state сейчас нет.
 
 Логика:
 
-0. Если подписка в статусе `revoked`, сверка завершается без изменений.
-   `revoked` по контракту не имеет доступа: все привязки — `pending_remove`,
-   субсервер отдаёт 404. Достройка `pending_add` вернула бы клиенту VPN на
-   следующем тике `SyncPendingNodes`, поэтому reconcile для этого статуса —
-   no-op. Остальные статусы обрабатываются как раньше.
+0. Если подписка в статусе `revoked`, план не рассматривается вовсе:
+   `finishRevokedSubscription` переводит в `pending_remove` все привязки,
+   которые ещё не в `pending_remove` (в т.ч. `active`/`pending_add`/
+   `pending_update`). Сбой ревокации мог оставить часть привязок не снятой —
+   reconcile для revoked и есть тот ретрай, который доводит депровижининг
+   до конца.
 1. Если нода есть в плане, но отсутствует в `subscription_nodes`:
    - создается `pending_add`.
 2. Если нода есть в плане и уже `active`:
@@ -184,10 +187,8 @@ Terminal-state сейчас нет.
 6. Если нода была `active`, но больше не входит в план:
    - переводится в `pending_remove`.
 7. Если нода была `pending_add`, но больше не входит в план:
-   - обычно переводится в `pending_remove`.
-   - исключение: если `targetSet` пуст, `pending_add` сейчас сохраняется как есть.
-
-Последний пункт — известное спорное поведение, оно пока оставлено без изменений.
+   - переводится в `pending_remove` (без исключений — ранее существовавшая
+     оговорка про пустой `targetSet` убрана).
 
 ## 6. Как выполняются операции на нодах
 
@@ -244,7 +245,7 @@ Terminal-state сейчас нет.
 
 ## 7. Retry и ошибки
 
-### 7.1. Retry policy
+### 7.1. Политика повторов
 
 `CalculateRetryAt()` сейчас использует capped backoff:
 
@@ -429,20 +430,7 @@ Terminal-state сейчас нет.
   `pending_update`) или восстановление ноды: `SyncPendingNodes` освобождает
   запаркованные строки той ноды, которая снова отвечает на `Ping`.
 
-### 10.4. Спорная логика при пустом `targetSet`
-
-Сейчас `ReconcilePlanNodes()` сохраняет `pending_add`, если целевой набор нод пуст.
-
-Риск:
-
-- могут оставаться висящие pending-записи;
-- семантика пустого плана до конца не формализована.
-
-Почему пока оставлено:
-
-- не хочется сломать защитное поведение без отдельного решения по бизнес-семантике пустого набора.
-
-### 10.5. Нет periodic full reconciliation
+### 10.4. Нет periodic full reconciliation
 
 Сейчас система умеет:
 
@@ -473,10 +461,10 @@ Terminal-state сейчас нет.
 
 Покрыты сценарии:
 
-- `pending_add` success;
-- `pending_remove` success;
-- `already exists -> fallback update -> success`;
-- `already exists -> fallback update -> fail`;
+- `pending_add` — успех;
+- `pending_remove` — успех;
+- `already exists -> fallback update` → успех;
+- `already exists -> fallback update` → ошибка;
 - `not found` на remove как идемпотентный успех;
 - отсутствие runtime VPN client для `pending_add`, `pending_update`, `pending_remove` с сохранением pending;
 - aggregation ошибок через `errors.Join`;

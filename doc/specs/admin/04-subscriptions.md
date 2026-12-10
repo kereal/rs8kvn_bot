@@ -216,9 +216,12 @@ status NOT IN ('revoked','canceled')`. Остальные поля не пере
 // подписки. Best-effort по узлам: ошибки агрегируются, успешные узлы
 // учитываются в счётчике. Возвращает типизированный результат, чтобы хендлер
 // не парсил текст ошибки.
-func (s *SyncService) ResetSubscriptionTraffic(ctx context.Context, subscriptionID uint) (service.ResetTrafficResult, error)
+func (s *SyncService) ResetSubscriptionTraffic(ctx context.Context, subscriptionID uint) (TrafficResetResult, error)
 
-type ResetTrafficResult struct { Reset, Failed int }
+// TrafficResetResult — типизированный исход: сколько узлов ответило и сколько
+// упало. Хендлер различает «нулевой сброс» (409 in_use) и «сбой
+// инфраструктуры» (500) без разбора текста ошибки.
+type TrafficResetResult struct { Reset, Failed int }
 ```
 
 Итерация по `subscription_nodes` со `status = active`, для каждого —
@@ -239,12 +242,15 @@ type ResetTrafficResult struct { Reset, Failed int }
 | delete | `subscription_deleted` | уже пишет `DeleteByID` |
 | reset-traffic | **новое** `traffic_reset` (`entity_type=subscription`) | хендлер панели после успеха |
 
-Для `traffic_reset`: конструктор `AuditTrafficReset(sub *Subscription, nodes int, actorID int64)`.
+Для `traffic_reset`: конструктор `AuditTrafficReset(sub *Subscription, nodesOK, nodesFailed int)` (`internal/database/audit_log.go:554`).
 `actor_type=admin`, `actor_id=0` — панель (передаётся через
 `service.WithAuditAdmin(ctx, 0)`).
 
-Reset-traffic пишется всегда, даже если часть узлов упала: `details` содержит
-`{"nodes_ok":N,"nodes_failed":M}`.
+Reset-traffic пишется в обоих путях, где панель отвечает 200/409: при
+частичном сбое и при нулевом сбросе — в обоих случаях `details` несёт
+`{"nodes_ok":N,"nodes_failed":M}` с фактическими счётчиками. Исключение —
+инфраструктурный сбой (`500 internal`): события нет, журнал не врёт об
+успехе, которого не было.
 
 ## 7. UI
 
@@ -316,14 +322,14 @@ sub_url с кнопкой «Скопировать»), таблица узлов
 
 ## 9. Критерии приёмки
 
-- [x] Панель не содержит ни одного `UPDATE subscriptions` / `UPDATE subscription_nodes` (проверяется грепом в ревью). — проверено: grep UPDATE subscriptions/subscription_nodes по admin/ = 0; панель ограничена read-стором (admin/subscriptions.go:8-12, ADR-0002 §6).
-- [x] Отзыв депровижинит VPN: после revoke субсервер отдаёт 404, а узлы получают `pending_remove`, затем `SyncPendingNodes` доводит до конца. — проверено: revokeAndDeprovision = markRevokedSub + deprovisionSub (internal/service/subscription.go:478-489), queueForDeprovision пишет pending_remove (:413-417); TestRevokeSubscription_MarksRevokedAndDeprovisions, TestSyncService_SyncPendingNodes_RevokedSubscriptionNotReprovisioned.
-- [x] `RevokeSubscription` и `DeleteByID` не дублируют код: обе вызывают общий приватный метод. — проверено: RevokeSubscription → revokeAndDeprovision (subscription.go:503), DeleteByID → revokeAndDeprovisionThenDelete → тот же метод (:526,:571-578).
-- [x] Список из 5000 подписок отдаётся одним SQL на items и одним на total (без N+1). — проверено: ListSubscriptionOverviews — 1 SQL Count + 1 SQL select по buildSubscriptionAdminQuery (internal/database/subscriptions_admin.go:130-140).
+- [x] Панель не содержит ни одного `UPDATE subscriptions` / `UPDATE subscription_nodes` (проверяется грепом в ревью). — проверено: grep UPDATE subscriptions/subscription_nodes по admin/ = 0; панель ограничена read-стором (admin/subscriptions.go:24, ADR-0002 §6).
+- [x] Отзыв депровижинит VPN: после revoke субсервер отдаёт 404, а узлы получают `pending_remove`, затем `SyncPendingNodes` доводит до конца. — проверено: revokeAndDeprovision = markRevokedSub + deprovisionSub (internal/service/subscription.go:512, markRevokedSub :431, deprovisionSub :486), queueForDeprovision пишет pending_remove (:451); TestRevokeSubscription_MarksRevokedAndDeprovisions, TestSyncService_SyncPendingNodes_RevokedSubscriptionNotReprovisioned.
+- [x] `RevokeSubscription` и `DeleteByID` не дублируют код: обе вызывают общий приватный метод. — проверено: RevokeSubscription → revokeAndDeprovision (subscription.go:527 → :512), DeleteByID → revokeAndDeprovisionThenDelete → тот же метод (:630 → :580).
+- [x] Список из 5000 подписок отдаётся одним SQL на items и одним на total (без N+1). — проверено: ListSubscriptionOverviews — 1 SQL Count + 1 SQL select по buildSubscriptionAdminQuery (internal/database/subscriptions_admin.go:137, buildSubscriptionAdminQuery :80).
 - [x] Удаление и отзыв требуют ввода хвоста `subscription_id`. — проверено: UI: SubscriptionDetail.svelte:196-198,425-426 (сравнение ввода с slice(-4)); для сброса трафика — :158-163,435 (критерий про UI-ввод, серверной проверки не требуется).
-- [x] Сброс трафика сообщает число узлов и показывает частичный сбой. — проверено: payload reset_nodes (admin/subscriptions.go:365), partial → 200+warning, zero → 409 in_use (:316-347); UI SubscriptionDetail.svelte:165-178; TestAPI_SubscriptionsResetTraffic_PartialFailure, TestResetSubscriptionTraffic_ReportsPartialFailure.
-- [x] Обе операции с состоянием оставляют аудит с `actor_type=admin`. — проверено: revoke: AuditSubscriptionRevokedByAdmin (audit_log.go:459-470, вызов subscription.go:508); delete: AuditSubscriptionDeleted (:479-485, вызов :557); TestAPI_SubscriptionsRevoke, TestAPI_SubscriptionsDelete.
-- [x] `/sync` отвечает свежей деталью и ставит `warning`, если после прогона — проверено: handleSyncSubscription — admin/subscriptions_sync.go:33-72 (pendingBindings :75-86, warning :64-68); TestAPI_SyncSubscription (warning/no-warning), TestAPI_SyncSubscription_NotWired.
+- [x] Сброс трафика сообщает число узлов и показывает частичный сбой. — проверено: payload reset_nodes (admin/subscriptions.go:446), partial → 200+warning, zero → 409 in_use (:429); UI SubscriptionDetail.svelte:165-178; TestAPI_SubscriptionsResetTraffic_PartialFailure, TestResetSubscriptionTraffic_ReportsPartialFailure.
+- [x] Обе операции с состоянием оставляют аудит с `actor_type=admin`. — проверено: revoke: AuditSubscriptionRevokedByAdmin (audit_log.go:473, вызов subscription.go:551); delete: AuditSubscriptionDeleted (:493, вызов :616); TestAPI_SubscriptionsRevoke, TestAPI_SubscriptionsDelete.
+- [x] `/sync` отвечает свежей деталью и ставит `warning`, если после прогона — проверено: handleSyncSubscription — admin/subscriptions_sync.go:30-67 (pendingBindings :71-80, warning :63); TestAPI_SyncSubscription (warning/no-warning), TestAPI_SyncSubscription_NotWired.
       привязки остались не-`active`; без сервиса — `503`.
 
 ## 10. Файлы

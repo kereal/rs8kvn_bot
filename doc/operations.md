@@ -1,23 +1,23 @@
-# Operations Guide — rs8kvn_bot
+# Руководство по эксплуатации — rs8kvn_bot
 
 ---
 
-## Table of Contents
+## Содержание
 
-1. [Quick Reference](#1-quick-reference)
-2. [Upgrade](#2-upgrade)
-3. [Backup & Restore](#3-backup--restore)
-4. [Monitoring](#4-monitoring) (включая [админку](#431-admin-panel) и [фоновые воркеры](#47-фоновые-воркеры-и-notifications_enabled))
-5. [Troubleshooting](#5-troubleshooting)
-6. [Scaling](#6-scaling)
-7. [Security Hardening](#7-security-hardening)
+1. [Быстрый справочник](#1-быстрый-справочник)
+2. [Обновление](#2-обновление)
+3. [Бэкап и восстановление](#3-бэкап-и-восстановление)
+4. [Мониторинг](#4-мониторинг) (включая [админку](#431-админка) и [фоновые воркеры](#47-фоновые-воркеры-и-notifications_enabled))
+5. [Диагностика проблем](#5-диагностика-проблем)
+6. [Масштабирование](#6-масштабирование)
+7. [Ужесточение безопасности](#7-ужесточение-безопасности)
 8. [Telegram Stars](#8-telegram-stars)
 
 ---
 
-## 1. Quick Reference
+## 1. Быстрый справочник
 
-### Essential Commands
+### Основные команды
 
 ```bash
 # View logs (Docker)
@@ -47,23 +47,23 @@ go run ./cmd/bot
 ./rs8kvn_bot
 ```
 
-### Configuration Files
+### Файлы конфигурации
 
-| File | Purpose |
-|------|---------|
-| `.env` | Environment variables (secrets) |
-| `data/rs8kvn.db` | SQLite database |
-| `data/bot.log` | Application logs (rotated) |
-| `data/subserver.log` | Optional `/sub/{id}` access log |
-| `internal/database/migrations/` | DB migration SQL files |
+| Файл | Назначение |
+|------|-----------|
+| `.env` | Переменные окружения (секреты) |
+| `data/rs8kvn.db` | База данных SQLite |
+| `data/bot.log` | Логи приложения (с ротацией) |
+| `data/subserver.log` | Необязательный журнал обращений к `/sub/{id}` |
+| `internal/database/migrations/` | SQL-файлы миграций БД |
 
 ---
 
-## 2. Upgrade
+## 2. Обновление
 
-### 2.1 Docker (recommended)
+### 2.1 Docker (рекомендуется)
 
-**Release status: READY** после фикса `3f6b173` (BEGIN IMMEDIATE) — конкурентные recipient-state writes сериализуются, `go test ./...` зелёный.
+**Release status: READY** после фикса `b1ab97a` (BEGIN IMMEDIATE) — конкурентные recipient-state writes сериализуются, `go test ./...` зелёный.
 
 Перед обновлением сохраните текущий image tag/digest и убедитесь, что каталог `data/` находится на постоянном диске. Текущий compose-файл использует `latest`; сохраните копию compose и замените `image` на конкретный опубликованный SemVer или commit SHA до `docker compose pull`.
 
@@ -90,7 +90,7 @@ curl -fsS -H "Authorization: Bearer ${METRICS_TOKEN}" http://127.0.0.1:8880/metr
 docker logs --since 10m rs8kvn_bot
 ```
 
-### Проверка метрик после rollout
+### Проверка метрик после выкладки
 
 `/metrics` должен отдавать HTTP 200. После запуска проверьте наличие `app_info` (там `version` и `revision` — сравните с ожидаемым коммитом), `db_pool_waits_total`, `db_pool_wait_seconds_total`, `subscription_renewals_total`, `subscription_reanimations_total` и XUI-метрик с label `node`. Counter series могут появляться только после соответствующего события; отсутствие конкретной серии сразу после рестарта не является доказательством ошибки.
 
@@ -102,7 +102,7 @@ docker logs --since 10m rs8kvn_bot
 
 Проверьте Better Stack после первого scrape и убедитесь, что новый XUI label идентифицирует VPN-ноду. Он не идентифицирует экземпляр приложения; агрегация нескольких bot hosts требует отдельного стабильного host/source label на стороне collector.
 
-База SQLite хранит состояние. Перед релизом проверьте свежесть штатного backup в `data/`; если копии нет — остановите сервис и сделайте offline backup по разделу 3.2. Не копируйте только `rs8kvn.db` во время работы: committed data может находиться в WAL. Commit `4f14de5` не содержит schema migration; запуск включает WAL mode.
+База SQLite хранит состояние. Перед релизом проверьте свежесть штатного backup в `data/`; если копии нет — остановите сервис и сделайте offline backup по разделу 3.2. Не копируйте только `rs8kvn.db` во время работы: committed data может находиться в WAL. Для этого релиза отдельная schema migration не требуется; WAL mode включается на старте (`_journal_mode=WAL`, `internal/database/service.go`).
 
 **Откат:** верните сохранённый `docker-compose.yml` с предыдущим image tag и выполните `docker compose pull && docker compose up -d --no-deps rs8kvn_bot`. Повторно проверьте health и readiness.
 
@@ -130,13 +130,13 @@ Down-миграция 042 (drop index + drop column) покрыта тестом
 откат схемы не нужен (релиз принимается) — бэкап всё равно обязателен:
 колонка невосстановима без него.
 
-Это перезапуск одного экземпляра, не zero-downtime rollout. Не запускайте одновременно два процесса бота с одной SQLite БД или Telegram token.
+Это перезапуск одиночного экземпляра, не zero-downtime rollout. Не запускайте одновременно два процесса бота с одной SQLite БД или Telegram token.
 
-Для commit `4f14de5`: отправить изменения в `main`, дождаться зелёного CI (tests/race, `go vet`, build, lint; для tag — gosec), затем создать `vX.Y.Z` tag. GitHub Actions публикует production image только по `v*` tags. Не деплоить `dev` или локальный образ напрямую.
+Для commit `b1ab97a`: отправить изменения в `main`, дождаться зелёного CI (tests/race, `go vet`, build, lint; для tag — gosec), затем создать `vX.Y.Z` tag. GitHub Actions публикует production image только по `v*` tags. Не деплоить `dev` или локальный образ напрямую.
 
 На production-хосте убедиться, что каталог `data/` доступен на запись UID контейнера `1000`; WAL создаёт рядом с БД файлы `-wal`/`-shm`. Ручная миграция схемы для этого релиза не требуется.
 
-### 2.2 Binary (manual build)
+### 2.2 Бинарный файл (ручная сборка)
 
 ```bash
 # 1. Получить опубликованный тег из Git
@@ -147,18 +147,19 @@ git checkout vX.Y.Z
 go build -ldflags="-s -w -X main.version=$(git describe --tags --abbrev=0) -X main.commit=$(git rev-parse --short HEAD) -X main.buildTime=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" -o rs8kvn_bot ./cmd/bot
 ```
 
-### 2.3 Database Migrations
+### 2.3 Миграции базы данных
 
-Migrations run automatically on startup. If migration fails:
-- Bot logs error and exits (fatal)
-- Database remains in previous state (safe)
-- Check `data/rs8kvn.db` integrity
+Миграции применяются автоматически при старте. Если миграция не удалась:
+- бот логирует ошибку и завершается (fatal);
+- база данных остаётся в предыдущем состоянии (это безопасно);
+- проверьте целостность `data/rs8kvn.db`.
 
-**Before upgrading a database that is below migration 034:** that migration
-rebuilds `orders` with `ON DELETE CASCADE` and deliberately aborts when orphaned
-orders exist (left behind by admin `/del` in the FK-off era). On a real
-pre-034 snapshot all 19 orders were orphans and the bot refused to start,
-leaving `schema_migrations` dirty. Check and clean first:
+**Прежде чем обновлять базу, версия которой ниже миграции 034:** эта миграция
+пересобирает `orders` с `ON DELETE CASCADE` и намеренно прерывается при наличии
+осиротевших заказов (оставшихся от админских `/del` в эпоху с отключёнными FK).
+На реальном pre-034 снапшоте все 19 заказов оказались сиротами, и бот отказался
+стартовать, оставив `schema_migrations` в состоянии dirty. Сначала проверьте и
+почистите данные:
 
 ```bash
 sqlite3 data/rs8kvn.db "select max(version), sum(dirty) from schema_migrations;"
@@ -173,42 +174,42 @@ sqlite3 data/rs8kvn.db "delete from orders
   where subscription_id not in (select id from subscriptions);"
 ```
 
-A dirty database left by the aborted run needs `schema_migrations` reset to the
-last clean version before retrying:
+Базе, оставшейся в состоянии dirty после прерванного запуска, перед повторной
+попыткой нужно сбросить `schema_migrations` до последней чистой версии:
 
 ```bash
 sqlite3 data/rs8kvn.db "update schema_migrations set version = 33, dirty = 0;"
 ```
 
-**Manual migration:**
+**Ручное применение миграций:**
 ```bash
 # Apply migrations using golang-migrate CLI
 migrate -path internal/database/migrations -database "sqlite3://data/rs8kvn.db" up
 ```
 
-**Rollback migration:**
+**Откат миграции:**
 ```bash
 migrate -path internal/database/migrations -database "sqlite3://data/rs8kvn.db" down 1
 ```
 
 ---
 
-## 3. Backup & Restore
+## 3. Бэкап и восстановление
 
-### 3.1 Automatic Backups
+### 3.1 Автоматические бэкапы
 
-**Configured:**
-- **Schedule:** Daily at 03:00 (config `DefaultBackupHour`)
-- **Retention:** 30 rotated backup files (`config.DefaultBackupRetention`)
-- **Location:** Same directory as database (`./data/`). The scheduler keeps 30 rotated backup files by default.
-- **Naming:** `rs8kvn.db.backup.YYYYMMDD_HHMMSS`
+**Настроено:**
+- **Расписание:** ежедневно в 03:00 (конфиг `DefaultBackupHour`)
+- **Хранение:** 30 ротируемых файлов бэкапа (`config.DefaultBackupRetention`)
+- **Расположение:** тот же каталог, что и база данных (`./data/`). По умолчанию планировщик хранит 30 ротируемых файлов бэкапа.
+- **Именование:** `rs8kvn.db.backup.YYYYMMDD_HHMMSS`
 
-**What gets backed up:**
-- WAL checkpoint executed first → consistent snapshot
-- Full copy of `rs8kvn.db`
-- Not compressed (fast restore)
+**Что попадает в бэкап:**
+- сначала выполняется WAL checkpoint → консистентный снимок;
+- полная копия `rs8kvn.db`;
+- без сжатия (быстрое восстановление)
 
-### 3.2 Manual Backup
+### 3.2 Ручной бэкап
 
 ```bash
 # There is no standalone backup CLI. For a manual backup, stop the bot
@@ -218,7 +219,7 @@ cp --preserve=mode,timestamps ./data/rs8kvn.db ./data/backup.manual
 chmod 600 ./data/backup.manual
 ```
 
-### 3.3 Restore from Backup
+### 3.3 Восстановление из бэкапа
 
 ```bash
 # Run the restore in a subshell that stops on any error.
@@ -257,58 +258,58 @@ docker start rs8kvn_bot
 )
 ```
 
-**Verify:**
+**Проверка:**
 ```bash
 docker logs rs8kvn_bot | grep -i "database initialized"
 ```
 
-> Note: automatic backups are integrity-checked on creation
-> (`PRAGMA integrity_check` + read of the `subscriptions` table). A copy that
-> fails verification is kept as `rs8kvn.db.backup.corrupt` (never deleted
-> silently) and the previous good backup stays in place — see `rs8kvn.log`
-> for the Warn entry with the reason.
+> Примечание: автоматические бэкапы проверяются на целостность при создании
+> (`PRAGMA integrity_check` + чтение таблицы `subscriptions`). Копия, не
+> прошедшая проверку, сохраняется как `rs8kvn.db.backup.corrupt` (без молчаливого
+> удаления), а предыдущий корректный бэкап остаётся на месте — причину смотрите
+> в записи Warn в `rs8kvn.log`.
 
-### 3.4 Off-site Backups (recommended)
+### 3.4 Внешние бэкапы (рекомендуется)
 
-Currently backups are local only. For production, configure remote storage:
+Сейчас бэкапы делаются только локально. Для production настройте удалённое хранилище:
 
-**Options:**
-1. **S3-compatible** (MinIO, Backblaze B2, AWS S3):
+**Варианты:**
+1. **S3-совместимое хранилище** (MinIO, Backblaze B2, AWS S3):
    ```bash
    # Sync to S3 daily (cron)
    aws s3 cp ./data/rs8kvn.db.backup.* s3://your-bucket/backups/ --storage-class STANDARD_IA
    ```
 
-2. **rsync to remote server:**
+2. **Rsync на удалённый сервер:**
    ```bash
    rsync -avz ./data/rs8kvn.db.backup.* user@remote:/backup/rs8kvn/
    ```
 
-3. **Encrypted backup** (GPG):
+3. **Шифрованный бэкап** (GPG):
    ```bash
    gpg --symmetric --cipher-algo AES256 -o backup.gpg ./data/rs8kvn.db.backup
    ```
 
 ---
 
-## 4. Monitoring
+## 4. Мониторинг
 
-### 4.1 Health Checks
+### 4.1 Проверки состояния
 
-**Endpoints** (port 8880):
+**Эндпоинты** (порт 8880):
 
-| Endpoint | Description | Success | Failure |
+| Эндпоинт | Описание | Успех | Неудача |
 |----------|-------------|---------|---------|
-| `GET /healthz` | Liveness: DB ping | 200 | 503 |
-| `GET /readyz` | Readiness: БД + доступность VPN-нод (`nodes`: Degraded при частичной, 503 при полной недоступности) | 200 | 503 |
+| `GET /healthz` | Проверка зависимостей (БД + ноды): JSON-отчёт с компонентами; 503 только когда статус агрегата `down` (`degraded` — 200 с деталями) | 200 | 503 |
+| `GET /readyz` | Готовность: флаг готовности сервера плюс все зависимости в статусе `ok`; `degraded` и `down` дают 503 | 200 | 503 |
 
-**Usage:**
+**Применение:**
 ```bash
 curl -f http://localhost:8880/healthz || echo "DOWN"
 curl -f http://localhost:8880/readyz || echo "NOT READY"
 ```
 
-**Kubernetes probes:**
+**Пробы Kubernetes:**
 ```yaml
 livenessProbe:
   httpGet:
@@ -325,11 +326,11 @@ readinessProbe:
   periodSeconds: 5
 ```
 
-### 4.2 Heartbeat
+### 4.2. Heartbeat
 
-If `HEARTBEAT_URL` configured, bot POSTs `{}` every `HEARTBEAT_INTERVAL` seconds (default: 300s).
+Если задан `HEARTBEAT_URL`, бот отправляет POST `{}` каждые `HEARTBEAT_INTERVAL` секунд (по умолчанию 300 с).
 
-**Verify:**
+**Проверка:**
 ```bash
 # Check recent heartbeat in logs
 docker logs rs8kvn_bot 2>&1 | grep "Heartbeat sent"
@@ -338,23 +339,23 @@ docker logs rs8kvn_bot 2>&1 | grep "Heartbeat sent"
 # Provide URL: http://your-host:8880/healthz
 ```
 
-### 4.3 Subscription Access Log
+### 4.3. Журнал доступа подписок
 
-If `SUBSERVER_ACCESS_LOG` is set, the bot appends every `/sub/{id}` request to that file as a space-separated line (no zap-console encoding, no message/caller/field keys). Fields are separated by spaces; values containing spaces are wrapped in double quotes. Access log writes are buffered asynchronously so disk I/O does not block subscription responses. If the file cannot be opened, the bot continues without the access log and writes an error to the main application log. Each line contains, space-separated:
+Если задан `SUBSERVER_ACCESS_LOG`, бот дописывает каждый запрос `/sub/{id}` в этот файл строкой с разделителем-пробелом (без zap-console-кодировки, без ключей message/caller/field). Поля разделяются пробелами; значения с пробелами берутся в двойные кавычки. Запись в access log буферизуется асинхронно, поэтому дисковый I/O не блокирует ответы на запросы подписок. Если файл не удаётся открыть, бот продолжает работу без access log и пишет ошибку в основной лог приложения. Каждая строка содержит (через пробел):
 
-- `timestamp` — request time in UTC (`2006-01-02T15:04:05.000Z0700`)
-- `method` — HTTP method (e.g. `GET`)
-- `request_uri` — full request URI (e.g. `/sub/{id}`)
-- `status_code` — response status code
-- `success/total` — upstream source fetch stats (e.g. `3/5`), or `-` if no sources were queried
-- `client_ip` — client IP address
-- `X-Hwid`, `X-Device-Os`, `X-Ver-Os`, `X-Device-Model`, and `User-Agent` request headers (sanitised: CR/LF/TAB replaced with spaces)
+- `timestamp` — время запроса в UTC (`2006-01-02T15:04:05.000Z0700`)
+- `method` — HTTP-метод (например `GET`)
+- `request_uri` — полный URI запроса (например `/sub/{id}`)
+- `status_code` — код статуса ответа
+- `success/total` — статистика выборки upstream-источников (например `3/5`), либо `-`, если источники не опрашивались
+- `client_ip` — IP-адрес клиента
+- `X-Hwid`, `X-Device-Os`, `X-Ver-Os`, `X-Device-Model` и `User-Agent` из заголовков запроса (санитизированы: CR/LF/TAB заменены пробелами)
 
-The main application log records an error message when this access log cannot be opened. To disable it, set `SUBSERVER_ACCESS_LOG` to an empty value and restart the bot.
+Если этот access log не открывается, основной лог приложения фиксирует сообщение об ошибке. Чтобы отключить его, задайте `SUBSERVER_ACCESS_LOG` пустым значением и перезапустите бота.
 
 **Троттлинг «Subscription not found».** Клиент, у которого остался конфиг удалённой подписки, продолжает опрашивать `/sub/{id}` — после массовых `/del` это штатное состояние, а не сбой. Каждый такой запрос считается в `subserver_not_found_total`, а в лог попадает только первая пара `sub_id + client_ip` за час (WARN), остальные — уровнем DEBUG (при `LOG_LEVEL=info` их нет вовсе). Реализация: `utils.IntervalGate` (`internal/utils/gate.go`), карта чистится при достижении 4096 записей. Раньше такие запросы писали WARN и ERROR на каждый вызов: одна мёртвая подписка давала ~719 строк в сутки.
 
-### 4.3.1 Admin panel
+### 4.3.1 Админка
 
 Локальная админка (`package admin`) — отдельный слушатель, отдельный токен.
 Публичный веб-сервер (`WEB_SERVER_PORT`, по умолчанию 8880) маршрут `/admin`
@@ -430,14 +431,14 @@ ADMIN_TOKEN=                  # пусто = панель выключена ц�
 cd admin && npm install && npm run build   # dist/ -> go build
 ```
 
-### 4.4 Logs
+### 4.4. Логи
 
-**Location:** `./data/bot.log` (rotated: max 10MB × 2 backups, 14-day age limit)
+**Расположение:** `./data/bot.log` (ротация: не более 10 МБ × 2 резервные копии, срок хранения 14 дней)
 
-**Log rotation:**
-- Daily rotation at midnight (if using lumberjack)
-- Manual rotation: `kill -USR1 <pid>` (not currently configured)
-- Or via logrotate (system):
+**Ротация логов:**
+- Ежедневная ротация в полночь (если используется lumberjack)
+- Ручная ротация: `kill -USR1 <pid>` (сейчас не настроена)
+- Либо через logrotate (системный):
 
 ```conf
 # /etc/logrotate.d/rs8kvn_bot
@@ -451,9 +452,9 @@ cd admin && npm install && npm run build   # dist/ -> go build
 }
 ```
 
-**Log levels:** Set `LOG_LEVEL=debug` for verbose, `info` for production.
+**Уровни логирования:** `LOG_LEVEL=debug` — подробно, `info` — для продакшена.
 
-**View logs:**
+**Просмотр логов:**
 ```bash
 # Follow (zap console format)
 tail -f ./data/bot.log
@@ -465,27 +466,27 @@ grep '"level":"error"' ./data/bot.log
 tail -n 100 ./data/bot.log
 ```
 
-### 4.5 Sentry
+### 4.5. Sentry
 
-If `SENTRY_DSN` configured, errors and panics are reported automatically.
+Если задан `SENTRY_DSN`, ошибки и паники отправляются автоматически.
 
-**Features:**
-- Release tracking (`rs8kvn_bot@<version>`)
-- Performance traces sampled at 10% by the built-in logger configuration
-- Stack traces on panic
+**Возможности:**
+- Отслеживание релизов (`rs8kvn_bot@<version>`)
+- Трейсы производительности с частотой выборки 10%, заданной встроенной конфигурацией логгера
+- Стеки вызовов при панике
 
-**Test:**
+**Проверка:**
 ```bash
 # Trigger test panic (temporary)
 kill -ABRT <pid>
 # Check Sentry dashboard for new issue
 ```
 
-### 4.6 Prometheus Metrics
+### 4.6. Метрики Prometheus
 
-The bot exposes a `/metrics` endpoint on the same port as health checks (default 8880).
+Бот отдаёт эндпоинт `/metrics` на том же порту, что и проверки состояния (по умолчанию 8880).
 
-**Endpoint:** `GET /metrics`
+**Эндпоинт:** `GET /metrics`
 
 Если задан `METRICS_TOKEN`, эндпоинт требует `Authorization: Bearer <token>` (иначе 401). Пустое значение оставляет эндпоинт открытым для локального scrape; при публичном порту токен обязателен — метрики раскрывают имена нод и объёмы. Метка `path` нормализуется: известные маршруты и `/sub/:id`, `/i/:code`, всё прочее схлопывается в `other`, чтобы сканеры не создавали новые серии.
 
@@ -510,7 +511,7 @@ The bot exposes a `/metrics` endpoint on the same port as health checks (default
 - `node_up{node}` — доступность панели каждой нодой по последнему проходу синка (1/0); алерт на `== 0` включён;
 - `subscription_nodes{status}`, `subscription_nodes_parked` — состояние биндингов по статусам синка; рост `parked` означает, что пользователи на этих нодах не провижены;
 - `worker_restarts_total{worker}` — перезапуски фонового воркера после паники; любой рост — повод разобрать стек в логе;
-- `payment_reconcile_total{result}` — исходы сверки зависших pending-заказов (`confirmed_activated`, `expired`, `provider_error`, …); Сверка охватывает только заказы со сроком ссылки в последние 30 дней относительно границы с 10-минутным запасом; более старые pending-заказы требуют ручной проверки у провайдера.
+- `payment_reconcile_total{result}` — исходы сверки зависших pending-заказов (`confirmed_activated`, `confirmed_pending`, `confirmed_unapplied`, `expired`, `provider_error`, `confirm_error`, `expire_error`, `expire_race`, `skipped_no_provider_id`, `skipped_provider_unavailable`, `still_pending`); Сверка охватывает только заказы со сроком ссылки в последние 30 дней относительно границы с 10-минутным запасом; более старые pending-заказы требуют ручной проверки у провайдера.
 - `payment_operations_total`, `payment_operation_duration_seconds`, `payment_amount_cents_total`, `payment_issues_total` — платёжная воронка и инциденты;
 
 **Второстепенные:** cache hit/miss, Telegram API latency, subserver fetch детализация, worker run/latency и ожидания пула полезны для расследований, но не требуют обязательных алертов.
@@ -528,7 +529,7 @@ The bot exposes a `/metrics` endpoint on the same port as health checks (default
 | SQLite file too large | `db_file_bytes > 200 MiB` за час | SQLite size |
 | Payment integration issue | рост `payment_issues_total` | Payment issues by event |
 
-Принцип отбора: алерт ставится только там, где без него о поломке узнаёшь от пользователя. Всё остальное смотрят глазами на дашбордах (карта — `doc/betterstack-dashboards.md`).
+Принцип отбора: алерт ставится только там, где без него о поломке узнаёшь от пользователя. Всё остальное смотрят глазами на дашбордах (карта — `doc/monitoring.md`).
 
 **Ограничения хранилища (проверено на живой базе):** перцентили не считаются — `histogramQuantile`/`quantileMerge`/`quantilePrometheusHistogramArrayMerge` возвращают верхнюю границу бакета для любого квантиля; среднее считается через `sumMerge(bucket_sum)/sumMerge(bucket_count)`. Counters читаются только через `avgMerge(rate_avg)` (в секунду) или `max−min` (за период). Имена хостовых и контейнерных метрик — без префиксов `node_*`/`container_*`.
 
@@ -541,7 +542,7 @@ The bot exposes a `/metrics` endpoint on the same port as health checks (default
 3. Детальные cache hit/miss duration-метрики удалены, чтобы не дублировать HTTP latency.
 4. В документации используется фактическое имя `payment_amount_cents_total`.
 
-**Labels:**
+**Метки:**
 
 - Оставить bounded labels: `code` (числовой, сделан), `method`, нормализованный route, `result`, `operation` (формат `ресурс.действие`), `table` (из GORM-схемы), `currency`, `event`, `window`, `format`, `cache`, `target`.
 - Для HTTP желательно перейти от ручного `normalizePath` к router route pattern, чтобы новые динамические endpoints не создавали series по ID. Текущая нормализация покрывает только `/i/*` и `/sub/*`.
@@ -572,37 +573,37 @@ sum(rate(payment_amount_cents_total{operation="confirmed"}[24h]))
 
 > Важно: суммы — counters, поэтому для оборота используйте `increase`, а не текущее значение. Для денежных алертов полезно дополнительно иметь в логах/БД точную детализацию; Prometheus не должен становиться платёжным ledger.
 
-**Key metrics:**
+**Ключевые метрики:**
 
-| Metric | Type | Labels | Description |
+| Метрика | Тип | Метки | Описание |
 |--------|------|--------|-------------|
-| `http_requests_total` | Counter | method, path, code | Application HTTP requests; `/metrics` and `/static/*` excluded; `code` — числовой статус |
-| `http_request_duration_seconds` | Histogram | method, path | Application HTTP latency; `/metrics` and `/static/*` excluded |
+| `http_requests_total` | Counter | method, path, code | HTTP-запросы приложения; `/metrics` и `/static/*` исключены; `code` — числовой статус |
+| `http_request_duration_seconds` | Histogram | method, path | Латентность HTTP приложения; `/metrics` и `/static/*` исключены |
 | `premium_subscriptions` | Gauge | — | Текущее количество активных оплаченных Premium-подписок |
-| `bot_updates_total` | Counter | command, result | Bot updates processed (success/error/rate_limited) |
-| `bot_update_duration_seconds` | Histogram | command | Bot update processing time |
-| `cache_hits_total` / `cache_misses_total` | Counter | cache | Cache hit/miss (subscription, subserver) |
-| `xui_requests_total` | Counter | operation, result, node | Live 3x-ui request count |
-| `xui_request_duration_seconds` | Histogram | operation, node | Live 3x-ui request duration |
-| `bot_orphaned_clients_revoked_total` | Counter | — | Orphaned subscriptions revoked during reconciliation |
-| `subserver_requests_total` | Counter | format | Subscription responses delivered by format (`xray`, `singbox`, `clash`; нулевые серии публикуются в `init()`) |
-| `subserver_source_fetch_total` | Counter | result, format | Upstream source fetch results (success/error by format) |
-| `subserver_source_fetch_duration_seconds` | Histogram | result | Upstream source fetch duration |
-| `subserver_cache_invalidations_total` | Counter | reason | Cache invalidations by reason |
-| `subserver_no_items_total` | Counter | — | Requests returning no items |
-| `payment_operations_total` | Counter | operation, result | Payment request/confirm/cancel attempts by outcome |
-| `payment_operation_duration_seconds` | Histogram | operation | Payment service operation latency |
-| `payment_amount_cents_total` | Counter | operation, currency | Monetary amounts in cents by outcome (`confirmed`, `chargeback`) — watch for chargeback totals vs confirmed |
-| `payment_issues_total` | Counter | event | Payment incidents requiring investigation or operator attention (`callback_unauthorized`, `unknown_provider_id`, …) |
-| `payment_reconcile_total` | Counter | result | Stale pending order sweep outcomes (`confirmed_activated`, `confirmed_pending`, `expired`, `provider_error`, `confirm_error`, `expire_error`, `expire_race`, `skipped_no_provider_id`, `still_pending`, …) |
-| `node_up` | Gauge | node | Node panel availability from the sync health probe (1 = up) |
-| `subscription_nodes` | Gauge | status | Subscription node bindings by sync status |
-| `subscription_nodes_parked` | Gauge | — | Bindings parked after exhausted retries or a panel refusal |
-| `worker_restarts_total` | Counter | worker | Background worker restarts after a recovered panic |
+| `bot_updates_total` | Counter | command, result | Обработанные обновления бота (success/error/rate_limited) |
+| `bot_update_duration_seconds` | Histogram | command | Время обработки обновления бота |
+| `cache_hits_total` / `cache_misses_total` | Counter | cache | Попадания/промахи кеша (subscription, subserver) |
+| `xui_requests_total` | Counter | operation, result, node | Количество живых запросов к 3x-ui |
+| `xui_request_duration_seconds` | Histogram | operation, node | Длительность живых запросов к 3x-ui |
+| `bot_orphaned_clients_revoked_total` | Counter | — | Отозванные осиротевшие подписки при сверке |
+| `subserver_requests_total` | Counter | format | Отданные ответы подписки по формату (`xray`, `singbox`, `clash`; нулевые серии публикуются в `init()`) |
+| `subserver_source_fetch_total` | Counter | result, format | Результаты загрузки внешних источников (success/error по формату) |
+| `subserver_source_fetch_duration_seconds` | Histogram | result | Длительность загрузки внешних источников |
+| `subserver_cache_invalidations_total` | Counter | reason | Инвалидации кеша по причине |
+| `subserver_no_items_total` | Counter | — | Запросы, вернувшие пустой результат |
+| `payment_operations_total` | Counter | operation, result | Попытки request/confirm/cancel платежа по исходу |
+| `payment_operation_duration_seconds` | Histogram | operation | Длительность операции платёжного сервиса |
+| `payment_amount_cents_total` | Counter | operation, currency | Денежные суммы в копейках по исходу (`confirmed`, `chargeback`) — следите за суммами chargeback относительно confirmed |
+| `payment_issues_total` | Counter | event | Платёжные инциденты, требующие расследования или внимания оператора (`callback_unauthorized`, `unknown_provider_id`, …) |
+| `payment_reconcile_total` | Counter | result | Исходы сверки зависших pending-заказов (`confirmed_activated`, `confirmed_pending`, `confirmed_unapplied`, `expired`, `provider_error`, `confirm_error`, `expire_error`, `expire_race`, `skipped_no_provider_id`, `skipped_provider_unavailable`, `still_pending`) |
+| `node_up` | Gauge | node | Доступность панели ноды по health-пробе синхронизации (1 = up) |
+| `subscription_nodes` | Gauge | status | Привязки подписка↔нода по статусу синхронизации |
+| `subscription_nodes_parked` | Gauge | — | Привязки, отложенные после исчерпания ретраев или отказа панели |
+| `worker_restarts_total` | Counter | worker | Перезапуски фонового воркера после восстановления из паники |
 
 Для примеров ниже задайте `METRICS_TOKEN` в окружении оператора. Если токен пуст, авторизация не требуется. Передайте такое же значение Prometheus через защищённый файл секрета, доступный процессу Prometheus; не храните токен в репозитории. Для открытого endpoint удалите блок `authorization` из конфигурации scrape.
 
-**Prometheus scrape config:**
+**Конфиг scrape Prometheus:**
 ```yaml
 scrape_configs:
   - job_name: 'rs8kvn_bot'
@@ -614,13 +615,13 @@ scrape_configs:
       credentials_file: /etc/prometheus/secrets/rs8kvn_metrics_token
 ```
 
-**Дашборды и алерты:** Better Stack (источник `hip-01 docker`, ID `2288221`), карта из 8 дашбордов и 8 включённых алертов — в `doc/betterstack-dashboards.md`. Grafana не используется: метрики, логи и аптайм уже в одном сервисе, отдельный стек для приложения такого размера не нужен.
+**Дашборды и алерты:** Better Stack (источник `hip-01 docker`, ID `2288221`), карта из 8 дашбордов и 8 включённых алертов — в `doc/monitoring.md`. Grafana не используется: метрики, логи и аптайм уже в одном сервисе, отдельный стек для приложения такого размера не нужен.
 
 Полезные запросы (PromQL-совместимые формулировки; в Better Stack те же идеи выражаются через `avgMerge(rate_avg)`):
-- HTTP error rate: `sum(rate(http_requests_total{code=~"5.."}[5m])) / sum(rate(http_requests_total[5m]))`
-- Bot error rate: `rate(bot_updates_total{result="error"}[5m])`
-- XUI latency: только среднее — `sum(rate(xui_request_duration_seconds_sum[5m])) / sum(rate(xui_request_duration_seconds_count[5m]))`; `histogram_quantile` на хранилище Better Stack не работает
-- Active subscriptions: `active_subscriptions`
+- Доля ошибок HTTP: `sum(rate(http_requests_total{code=~"5.."}[5m])) / sum(rate(http_requests_total[5m]))`
+- Доля ошибок бота: `rate(bot_updates_total{result="error"}[5m])`
+- Латентность XUI: только среднее — `sum(rate(xui_request_duration_seconds_sum[5m])) / sum(rate(xui_request_duration_seconds_count[5m]))`; `histogram_quantile` на хранилище Better Stack не работает
+- Активные подписки: `active_subscriptions`
 - Устаревший деплой: проверить наличие `app_info{revision="<expected-commit-sha>"}` для ожидаемого коммита
 
 ### 4.7 Фоновые воркеры и NOTIFICATIONS_ENABLED
@@ -645,22 +646,22 @@ scrape_configs:
 
 
 
-## 5. Troubleshooting
+## 5. Диагностика проблем
 
-### 5.1 Bot won't start
+### 5.1. Бот не стартует
 
-**Symptom:** Process exits immediately, logs show "Failed to ..."
+**Симптом:** процесс сразу завершается, в логах видно "Failed to ..."
 
-**Common causes:**
+**Частые причины:**
 
-| Error | Cause | Fix |
+| Ошибка | Причина | Решение |
 |-------|-------|-----|
-| `Failed to load config: TELEGRAM_BOT_TOKEN is required` | Missing env var | Set in `.env` or export |
-| `Failed to initialize database` | Permission denied or disk full | Check `data/` dir, permissions |
-| `Failed to connect to 3x-ui panel` | Wrong node host, panel down | Verify `nodes.host` in DB, then `curl <panel_host>` |
-| `listen tcp :8880: bind: address already in use` | Port occupied | Change `WEB_SERVER_PORT` or kill process using port |
+| `Failed to load config: TELEGRAM_BOT_TOKEN is required` | Не задана env-переменная | Задайте в `.env` или экспортируйте |
+| `Failed to initialize database` | Нет прав или диск заполнен | Проверьте каталог `data/` и права |
+| `Failed to connect to 3x-ui panel` | Неверный host ноды или панель недоступна | Проверьте `nodes.host` в БД, затем `curl <panel_host>` |
+| `listen tcp :8880: bind: address already in use` | Порт занят | Смените `WEB_SERVER_PORT` или завершите процесс, занявший порт |
 
-**Diagnostic:**
+**Диагностика:**
 ```bash
 # Check config
 cat .env | grep -v '^#'
@@ -678,21 +679,21 @@ netstat -tlnp | grep 8880
 
 ---
 
-### 5.2 Bot starts but doesn't respond to messages
+### 5.2. Бот запускается, но не отвечает на сообщения
 
-**Symptom:** `/start` sends no reply.
+**Симптом:** `/start` не отвечает.
 
-**Check:**
-1. **Bot token valid?** Verify with @BotFather
-2. **Webhook configured?** Bot uses `GetUpdates`, so webhook must be deleted:
+**Проверьте:**
+1. **Токен бота верен?** Проверьте у @BotFather
+2. **Задан webhook?** Бот использует `GetUpdates`, поэтому webhook нужно удалить:
    ```bash
    curl "https://api.telegram.org/bot$TOKEN/deleteWebhook"
    ```
-3. **Bot is running?** `docker ps`, `ps aux | grep rs8kvn_bot`
-4. **Updates received?** Check logs: `logger.Info("Received update")`
-5. **Rate limited?** Check `ratelimiter` metrics (not exposed yet)
+3. **Бот запущен?** `docker ps`, `ps aux | grep rs8kvn_bot`
+4. **Обновления приходят?** Проверьте логи: `logger.Info("Received update")`
+5. **Есть rate limit?** Проверьте метрики `ratelimiter` (пока не экспонируются)
 
-**Fix:**
+**Решение:**
 ```bash
 # Reset webhook
 curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/deleteWebhook"
@@ -703,19 +704,19 @@ docker restart rs8kvn_bot
 
 ---
 
-### 5.3 Subscription creation fails
+### 5.3. Ошибка создания подписки
 
-**Symptom:** User clicks "Get subscription" → error message.
+**Симптом:** пользователь нажимает «Получить подписку» → сообщение об ошибке.
 
-**Common errors:**
+**Частые ошибки:**
 
-| Error | Cause | Fix |
+| Ошибка | Причина | Решение |
 |-------|-------|-----|
-| `failed to create client` | 3x-ui unreachable | Check `nodes.host` and `nodes.api_token` in DB |
-| `context deadline exceeded` | XUI slow response | Increase timeout in `config` |
-| `cannot allocate UUID` | DB full or read-only | Check disk space, DB permissions |
+| `failed to create client` | 3x-ui недоступен | Проверьте `nodes.host` и `nodes.api_token` в БД |
+| `context deadline exceeded` | Медленный ответ XUI | Увеличьте таймаут в `config` |
+| `cannot allocate UUID` | БД заполнена или read-only | Проверьте место на диске и права на БД |
 
-**Debug steps:**
+**Шаги отладки:**
 ```bash
 # Check XUI directly
 curl -H "Authorization: Bearer <api_token>" "<panel_host>/panel/api/inbounds/list"
@@ -727,7 +728,7 @@ sqlite3 ./data/rs8kvn.db "SELECT * FROM subscriptions WHERE telegram_id = <user_
 docker logs -f rs8kvn_bot 2>&1 | grep -E "error|failed|subscription"
 ```
 
-> **Note:** Node configuration is managed via the `nodes` table in the database. Check node state:
+> **Примечание:** конфигурация нод хранится в таблице `nodes`. Проверить состояние ноды:
 ```sql
 SELECT id, name, type, is_active, host, subscription_url FROM nodes;
 SELECT sn.* FROM subscription_nodes sn WHERE sn.subscription_id = (SELECT id FROM subscriptions WHERE subscription_id = 'subID');
@@ -735,54 +736,54 @@ SELECT sn.* FROM subscription_nodes sn WHERE sn.subscription_id = (SELECT id FRO
 
 ---
 
-### 5.4 Trial page returns 500
+### 5.4. Страница триала возвращает 500
 
-**Symptom:** `/i/INVITECODE` shows "Internal Server Error".
+**Симптом:** `/i/INVITECODE` отдаёт "Internal Server Error".
 
-**Check:**
-1. **Invite code valid?** Query DB:
+**Проверьте:**
+1. **Код приглашения верен?** Запрос к БД:
    ```sql
    SELECT * FROM invites WHERE code = 'INVITECODE';
    ```
-2. **IP rate limited?** Check `trial_requests` table:
+2. **IP под rate limit?** Проверьте таблицу `trial_requests`:
    ```sql
    SELECT COUNT(*) FROM trial_requests WHERE ip = 'user_ip' AND created_at > datetime('now','-1 hour');
    ```
-3. **XUI reachable?** (same as above)
-4. **File permission:** `data/` writable for creating trial clients
+3. **XUI доступен?** (как выше)
+4. **Права на файлы:** каталог `data/` должен быть доступен на запись для создания trial-клиентов
 
-**Logs to check:**
+**Какие логи смотреть:**
 ```bash
 grep "trial" ./data/bot.log | tail -50
 ```
 
 ---
 
-### 5.5 `/sub/{subID}` returns 502/empty
+### 5.5. `/sub/{subID}` отдаёт 502/пусто
 
-**Symptom:** Subscription link doesn't work.
+**Симптом:** ссылка подписки не работает.
 
-**Possible causes:**
-- XUI panel down
-- `subID` invalid/expired
-- Cache corrupted
-- The upstream node answers 404 for that subID (the subscription exists but nothing converts, so the endpoint returns 404 `Subscription not found`)
+**Возможные причины:**
+- панель XUI недоступна
+- `subID` недействителен/истёк
+- кеш повреждён
+- upstream-нода отвечает 404 на этот subID (подписка существует, но конвертировать нечего, поэтому endpoint отдаёт 404 `Subscription not found`)
 
-**Check what the body actually is:**
+**Проверьте, что реально в теле ответа:**
 ```bash
 curl -fsS http://127.0.0.1:8880/sub/<subID> -o sub.json
 jq 'length' sub.json          # number of profiles (one per node)
 jq -c '.[0]' sub.json > one.json
 xray -test -config one.json   # `xray -test` takes ONE object, not the array
 ```
-A `404 Subscription not found` in the response means either the subscription row is
-inactive/expired or every upstream source failed to produce a convertible config —
-check the source fetch errors first:
+Ответ `404 Subscription not found` означает, что строка подписки неактивна/истекла
+либо ни один из upstream-источников не дал конвертируемый конфиг — сначала
+проверьте ошибки загрузки источников:
 ```bash
 grep "Failed to fetch from node" ./data/bot.log | tail -5
 ```
 
-**Fix:**
+**Решение:**
 ```bash
 # Check subID in DB
 sqlite3 ./data/rs8kvn.db "SELECT subscription_id, status, expires_at FROM subscriptions WHERE subscription_id = 'abc123';"
@@ -794,7 +795,7 @@ docker restart rs8kvn_bot
 docker logs rs8kvn_bot | grep "subserver"
 ```
 
-**Check node state:**
+**Проверьте состояние нод:**
 ```sql
 -- Check subscription and its nodes
 SELECT s.subscription_id, s.status, n.name, n.type, n.subscription_url, n.is_active
@@ -811,16 +812,16 @@ WHERE subscription_id = (SELECT id FROM subscriptions WHERE subscription_id = 'y
 
 ---
 
-### 5.6 High memory usage
+### 5.6. Высокое потребление памяти
 
-**Symptom:** Container/binary uses >200MB RAM.
+**Симптом:** контейнер/бинарь использует >200MB RAM.
 
-**Common causes:**
-- Large broadcast in progress
-- Cache size too large (default 1000, could increase)
-- Memory leak (goroutine leak)
+**Частые причины:**
+- идёт большая рассылка
+- слишком большой размер кеша (по умолчанию 1000, можно увеличить)
+- утечка памяти (утечка горутин)
 
-**Diagnose:**
+**Диагностика:**
 ```bash
 # Docker stats
 docker stats rs8kvn_bot
@@ -830,26 +831,26 @@ docker stats rs8kvn_bot
 # Горутины/heap профили доступны только через go test/локальный запуск с pprof-обвязкой.
 ```
 
-**Mitigation:**
-- Increase `GOGC` (default 100, lower = more frequent GC; в compose уже заданы `GOMEMLIMIT=67108864` и `GOGC=40`)
-- Reduce `CacheMaxSize` (recompile)
-- Restart bot (graceful shutdown respects in-flight handlers)
+**Смягчение:**
+- Увеличьте `GOGC` (по умолчанию 100, меньше = чаще GC; в compose уже заданы `GOMEMLIMIT=67108864` и `GOGC=40`)
+- Уменьшите `CacheMaxSize` (с перекомпиляцией)
+- Перезапустите бота (graceful shutdown дожидается обработчиков в полёте)
 
 ---
 
-### 5.7 Database locked / slow queries
+### 5.7. Блокировка БД / медленные запросы
 
-**Symptom:** Logs show "database is locked" or timeouts.
+**Симптом:** в логах "database is locked" или таймауты.
 
-**Cause:** SQLite allows only 1 writer. Concurrent writes queue.
+**Причина:** SQLite допускает только одного writer. Конкурентные записи выстраиваются в очередь.
 
-**Solutions:**
+**Решения:**
 1. **Пул соединений**: `MaxOpenConns=4`, `MaxIdleConnsDB=4`; SQLite использует WAL с busy timeout 5s. Не увеличивайте пул вслепую: SQLite допускает одного writer, а больше соединений не ускоряет конкурентные записи.
 2. **Сначала измерить**: `db_pool_waits_total` и `db_pool_wait_seconds_total` — накопленные значения ожидания с начала процесса, не размер очереди. Сравнивайте прирост между scrape/рестартами и сопоставляйте с DB latency и логами `database is locked`.
 3. **Снизить конкурирующие записи** только по подтверждённой причине; trial cleanup каждые 3 часа, backup ежедневно.
 4. Рассматривать PostgreSQL при доказанной write contention/нагрузке, а не по одному высокому cumulative wait count.
 
-**Check locking:**
+**Проверка блокировок:**
 ```bash
 sqlite3 ./data/rs8kvn.db "PRAGMA wal_checkpoint(TRUNCATE);"
 sqlite3 ./data/rs8kvn.db "PRAGMA journal_mode=WAL;"
@@ -857,32 +858,32 @@ sqlite3 ./data/rs8kvn.db "PRAGMA journal_mode=WAL;"
 
 ---
 
-### 5.8 XUI API errors (retry with backoff)
+### 5.8. Ошибки XUI API (retry с backoff)
 
-**Symptom:** XUI API calls failing with transient errors.
+**Симптом:** вызовы XUI API падают с транзиентными ошибками.
 
-**Log:** `"XUI API error"`, `"retrying after backoff"`, or similar.
+**Лог:** `"XUI API error"`, `"retrying after backoff"` или похожее.
 
-**Note:** The system uses `RetryWithBackoff` with exponential backoff + jitter (up to 3 total attempts (2 retries)).
+**Примечание:** система использует `RetryWithBackoff` с экспоненциальным backoff + jitter (до 3 попыток всего, то есть 2 повтора).
 
-**Fix:**
-1. Check 3x-ui panel is up: `curl -H "Authorization: Bearer <api_token>" "<panel_host>/panel/api/server/status"`
-2. Verify `nodes.host` and `nodes.api_token` in database are correct
-3. Check panel logs for errors
-4. Retries happen automatically — check logs after ~30s for recovery
-5. DNS errors will fast-fail without retries
+**Решение:**
+1. Проверьте, что панель 3x-ui доступна: `curl -H "Authorization: Bearer <api_token>" "<panel_host>/panel/api/server/status"`
+2. Убедитесь, что `nodes.host` и `nodes.api_token` в БД указаны верно
+3. Проверьте логи панели на ошибки
+4. Повторы выполняются автоматически — проверьте логи через ~30 с на предмет восстановления
+5. Ошибки DNS падают быстро, без повторов
 
-**For persistent issues:** Restart bot to clear any cached state.
+**При постоянных проблемах:** перезапустите бота, чтобы сбросить закешированное состояние.
 
 ---
 
-### 5.9 Logs fill disk
+### 5.9. Логи заполняют диск
 
-**Symptom:** `data/bot.log` grows beyond 10MB or rotated files are not being created.
+**Симптом:** `data/bot.log` превышает 10MB или ротированные файлы не создаются.
 
-**Cause:** Rotation misconfigured or log level `debug` with high traffic.
+**Причина:** ротация настроена неверно либо уровень `debug` при высоком трафике.
 
-**Fix:**
+**Решение:**
 ```bash
 # Truncate log (safe, lumberjack will continue)
 > ./data/bot.log
@@ -891,15 +892,15 @@ sqlite3 ./data/rs8kvn.db "PRAGMA journal_mode=WAL;"
 # MaxSize: 10 MB, MaxBackups: 2, MaxAge: 14 days
 ```
 
-**Logrotate alternative:** See section 4.4.
+**Альтернатива logrotate:** см. раздел 4.4.
 
 ---
 
-### 5.10 Subscription sync stuck in pending state
+### 5.10. Синхронизация подписки застряла в pending
 
-**Symptom:** Subscription nodes remain in `pending_add`, `pending_remove`, or `pending_update` status.
+**Симптом:** привязки подписки остаются в статусе `pending_add`, `pending_remove` или `pending_update`.
 
-**Check:**
+**Проверьте:**
 ```sql
 -- Find stuck subscription nodes
 SELECT subscription_id, node_id, status, retry_count, retry_at, last_error, updated_at
@@ -908,55 +909,55 @@ WHERE status LIKE 'pending_%'
 ORDER BY updated_at DESC;
 ```
 
-**Common causes:**
-- VPN node unreachable (check node host and API token in `nodes` table)
-- XUI panel rejecting client creation (inbound ID mismatch)
-- Network timeout to VPN node
+**Частые причины:**
+- VPN-нода недоступна (проверьте host и API-токен в таблице `nodes`)
+- панель XUI отклоняет создание клиента (несовпадение inbound ID)
+- сетевой таймаут до VPN-ноды
 
-**Fix:**
-1. Check node connectivity: verify `nodes` table has correct host/api_token
-2. Review `last_error` column for specific error messages
-3. The background `SyncPendingNodes` worker retries with exponential backoff automatically
-4. For persistent stuck states, restart bot to reset worker state
-5. Check `bot_orphaned_clients_revoked_total` for orphan reconciliation activity
+**Решение:**
+1. Проверьте доступность нод: убедитесь, что в таблице `nodes` верные host/api_token
+2. Посмотрите колонку `last_error` на предмет конкретных сообщений об ошибке
+3. Фоновый воркер `SyncPendingNodes` повторяет с экспоненциальным backoff автоматически
+4. При упорных зависаниях перезапустите бота, чтобы сбросить состояние воркера
+5. Проверьте `bot_orphaned_clients_revoked_total` на активность сверки осиротевших клиентов
 
 ---
 
-## 6. Scaling
+## 6. Масштабирование
 
-### 6.1 Current Limitations
+### 6.1. Текущие ограничения
 
-| Resource | Limit | Notes |
+| Ресурс | Лимит | Примечания |
 |----------|-------|-------|
-| DB writes | ~1/sec | SQLite single-writer |
-| Concurrent handlers | 10 | Config `MaxConcurrentHandlers` |
-| Cache size | 1000 subs | `CacheMaxSize` constant |
-| Users | ~10k comfortably | Memory: ~100 bytes/user |
+| Записи в БД | ~1/с | SQLite: один writer |
+| Одновременные обработчики | 10 | Конфиг `MaxConcurrentHandlers` |
+| Размер кеша | 1000 подписок | Константа `CacheMaxSize` |
+| Пользователи | ~10k без напряжения | Память: ~100 байт/пользователь |
 
-### 6.2 When to Scale
+### 6.2. Когда масштабировать
 
-- **>10k active users:** Consider PostgreSQL
-- **>50k users:** Consider read replica, sharding by inbound
-- **High write load:** Multiple XUI panels (shard by user ID hash)
+- **>10k активных пользователей:** рассмотрите PostgreSQL
+- **>50k пользователей:** рассмотрите read replica, шардинг по инбаунду
+- **Высокая нагрузка на запись:** несколько панелей XUI (шардинг по хэшу user ID)
 
-### 6.3 Horizontal Scaling (multiple bot instances)
+### 6.3. Горизонтальное масштабирование (несколько инстансов бота)
 
-**Not supported for polling mode** — Telegram only allows one `getUpdates` connection per bot token.
+**Не поддерживается в режиме polling** — Telegram допускает только одно соединение `getUpdates` на токен бота.
 
-**To scale horizontally:**
-1. Switch to **webhook mode** (requires public HTTPS URL)
-2. Put multiple bot instances behind load balancer
-3. Share same database (PostgreSQL required)
-4. Use Redis for distributed cache (instead of in-memory)
+**Как масштабировать горизонтально:**
+1. Переключитесь в **webhook-режим** (нужен публичный HTTPS URL)
+2. Поставьте несколько инстансов бота за балансировщик
+3. Общая база данных (нужен PostgreSQL)
+4. Используйте Redis для распределённого кеша (вместо in-memory)
 
-**Complexity:** High. Not recommended for <100k users.
+**Сложность:** высокая. Не рекомендуется для <100k пользователей.
 
-### 6.4 Vertical Scaling
+### 6.4. Вертикальное масштабирование
 
-**Increase resources:**
-- **Memory:** 128MB → 512MB (if cache increased)
-- **CPU:** 0.5 cores → 1-2 cores (if high traffic)
-- **Disk:** SSD recommended for SQLite performance
+**Увеличьте ресурсы:**
+- **Память:** 128MB → 512MB (если увеличили кеш)
+- **CPU:** 0.5 ядра → 1-2 ядра (при высоком трафике)
+- **Диск:** рекомендуется SSD для производительности SQLite
 
 **Docker:**
 ```yaml
@@ -969,38 +970,38 @@ deploy:
 
 ---
 
-## 7. Security Hardening
+## 7. Ужесточение безопасности
 
-### 7.1 Checklist
+### 7.1. Чеклист
 
-- [ ] Use HTTPS for node panel URLs (`nodes.host`, no HTTP in production)
-- [ ] Set strong `TELEGRAM_BOT_TOKEN` (20+ chars, random)
-- [ ] Restrict `.env` permissions: `chmod 600 .env`
-- [ ] Run Docker with `--read-only` (not possible due to SQLite writes)
-- [ ] Enable `no-new-privileges:true` (already in docker-compose)
-- [ ] Use non-root user (already in Dockerfile)
-- [ ] Regular OS security updates
-- [ ] Enable Sentry for error monitoring
-- [ ] Configure firewall: only 8880 port open to internet (optional, health checks)
-- [ ] Backup encryption (if using S3, enable SSE)
-- [ ] Monitor `/healthz` with external service (UptimeRobot, healthchecks.io)
-- [ ] Review logs daily for `error`/`warn` level
+- [ ] Использовать HTTPS для URL панелей нод (`nodes.host`, без HTTP в продакшене)
+- [ ] Задать сильный `TELEGRAM_BOT_TOKEN` (20+ символов, случайный)
+- [ ] Ограничить права `.env`: `chmod 600 .env`
+- [ ] Запускать Docker с `--read-only` (невозможно из-за записей SQLite)
+- [ ] Включить `no-new-privileges:true` (уже в docker-compose)
+- [ ] Использовать непривилегированного пользователя (уже в Dockerfile)
+- [ ] Регулярно обновлять ОС по безопасности
+- [ ] Включить Sentry для мониторинга ошибок
+- [ ] Настроить firewall: наружу открыт только порт 8880 (опционально, health-проверки)
+- [ ] Шифрование бэкапов (при использовании S3 включить SSE)
+- [ ] Мониторить `/healthz` внешним сервисом (UptimeRobot, healthchecks.io)
+- [ ] Ежедневно просматривать логи на уровни `error`/`warn`
 
-### 7.2 Secret Management
+### 7.2. Управление секретами
 
-**Do NOT:**
-- Commit `.env` to git (in `.gitignore`)
-- Share secrets in logs
-- Use default credentials or tokens
+**Нельзя:**
+- коммитить `.env` в git (он в `.gitignore`)
+- светить секретами в логах
+- использовать дефолтные креды или токены
 
-**Do:**
-- Use secrets manager (HashiCorp Vault, AWS Secrets Manager)
-- Rotate XUI API token every 90 days
-- Rotate Telegram bot token if exposed
+**Нужно:**
+- использовать secrets manager (HashiCorp Vault, AWS Secrets Manager)
+- ротировать XUI API-токен каждые 90 дней
+- ротировать токен бота Telegram при компрометации
 
-### 7.3 Network Security
+### 7.3. Сетевая безопасность
 
-**Recommended reverse proxy (nginx):**
+**Рекомендуемый обратный прокси (nginx):**
 ```nginx
 server {
     listen 443 ssl http2;
@@ -1031,7 +1032,7 @@ server {
 }
 ```
 
-**Rate limiting nginx:**
+**Ограничение частоты nginx:**
 ```nginx
 limit_req_zone $binary_remote_addr zone=trial:10m rate=3r/m;
 limit_req_zone $binary_remote_addr zone=sub:10m rate=30r/m;
@@ -1088,7 +1089,7 @@ Platega-креды (`PLATEGA_MERCHANT_ID`, `PLATEGA_SECRET`) обязатель�
 7. Smoke: buy → invoice → pre-checkout `OK=true` → оплата → продление + уведомление; повторный клик → «счёт уже отправлен»; `/refund <id>` → `canceled` + `payment_refunded`.
 8. **Держать legacy callback доступным на окно settlement:** `PLATEGA_CALLBACK_ENABLED=true`, пока старые Platega-заказы рассчитываются (в т.ч. опоздавшие оплаты в течение TTL ссылок). После расчёта: `PLATEGA_CALLBACK_ENABLED=false`, Platega-креды ротируются по регламенту секретов (раздел 7.2).
 
-### 8.3 Rollback
+### 8.3. Откат
 
 1. `PAYMENT_ENABLED=false` — продажи остановлены, новые Stars-invoice не создаются; legacy Platega-callback продолжает работать при `PLATEGA_CALLBACK_ENABLED=true`.
 2. Уже оплаченные Stars-заказы не откатываются — возврат выполняется командой `/refund <order_id>` (раздел 8.5). Stars-заказы в БД есть, поэтому Stars-клиент поднимется и после возврата к Platega-продажам — возвраты остаются рабочими.
@@ -1132,17 +1133,17 @@ Platega-креды (`PLATEGA_MERCHANT_ID`, `PLATEGA_SECRET`) обязатель�
 
 ---
 
-## 9. Support
+## 9. Поддержка
 
-**Issues:** https://github.com/kereal/rs8kvn_bot/issues  
-**Security:** security@kereal.me (example — configure real email)
+**Проблемы:** https://github.com/kereal/rs8kvn_bot/issues  
+**Безопасность:** security@kereal.me (пример — укажите реальный email)
 
-**Before reporting:**
-1. Check logs in `data/bot.log`
-2. Verify configuration (`.env`)
-3. Test 3x-ui panel connectivity
-4. Include version: `./rs8kvn_bot --version` or logs startup line
+**Перед обращением:**
+1. Проверьте логи в `data/bot.log`
+2. Проверьте конфигурацию (`.env`)
+3. Проверьте доступность панели 3x-ui
+4. Укажите версию: `./rs8kvn_bot --version` или строку запуска из логов
 
 ---
 
-*This guide is maintained against the current codebase.*
+*Это руководство поддерживается в актуальном состоянии относительно текущего кода.*

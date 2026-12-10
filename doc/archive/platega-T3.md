@@ -22,7 +22,7 @@
 - «Создание платёжной ссылки без заданного метода»
 - «Callback об изменении статуса транзакции»
 
-В общей схеме статусов транзакции Platega встречаются `PENDING`, `CANCELED`, `CONFIRMED`, `CHARGEBACKED`. В описании webhook явно указаны `CONFIRMED`, `CANCELED` и `CHARGEBACKED`; реализация также безопасно принимает официальный `PENDING` как no-op. Значения `SUCCESS`, `PAID` и иные aliases не поддерживаются.
+В общей схеме статусов транзакции Platega встречаются `PENDING`, `CANCELED`, `CONFIRMED`, `CHARGEBACKED`. В описании webhook явно указаны `CONFIRMED`, `CANCELED` и `CHARGEBACKED`; реализация также безопасно принимает официальный `PENDING` как no-op. Значения `SUCCESS`, `PAID` и иные алиасы не поддерживаются.
 
 ---
 
@@ -32,14 +32,14 @@
 2. Показывать только платные продукты, привязанные к активному плану:
    `products.is_active=true AND products.price_cents > 0 AND plans.is_active=true`.
 3. Любой пользователь может выбрать платный продукт. Если подписки нет, `RequestPayment` создаёт её до создания заказа.
-4. Повторные и параллельные callback не продлевают подписку повторно и не отправляют второе success-сообщение.
+4. Повторные и параллельные callback не продлевают подписку повторно и не отправляют второе сообщение об успешной оплате.
 5. После фактической оплаты отправлять новое сообщение с тарифом, сроком, трафиком и subURL; исходный экран не редактировать.
-6. Использовать ту же presentation-логику для success-сообщения и экрана «Моя подписка».
-7. Удалить старую бесплатную upgrade-логику и hardcoded-кнопку `buy_premium_230`.
+6. Использовать ту же логику представления для сообщения об успешной оплате и экрана «Моя подписка».
+7. Удалить старую бесплатную логику upgrade и жёстко заданную кнопку `buy_premium_230`.
 8. Пока платёжная ссылка действительна, повторно возвращать ту же ссылку без создания нового Order и новой транзакции.
 9. После истечения ссылки старый pending-заказ переводить в `expired`, не перезаписывая его provider ID и URL. Следующий запрос создаёт новый pending-заказ.
 10. Срок ссылки брать из ответа Platega `expiresIn`; дополнительный grace-период не вводить.
-11. Внешнюю VPN-синхронизацию выполнять после commit с отдельным timeout не более 20 секунд. Ошибка или timeout синхронизации не отменяют оплату; фоновые workers повторяют доставку.
+11. Внешнюю VPN-синхронизацию выполнять после commit с отдельным timeout не более 20 секунд. Ошибка или timeout синхронизации не отменяют оплату; фоновые обработчики повторяют доставку.
 
 ### 1.11 Поздний CONFIRMED и гонка с задержкой доставки webhook
 
@@ -62,22 +62,24 @@
 
 ## 2. Конфигурация
 
-### 2.1 Environment variables
+### 2.1. Переменные окружения
 
-| Имя | Тип | Default | Описание |
+| Имя | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `PAYMENT_ENABLED` | bool | `false` | Включает платежи и платёжные кнопки |
-| `PAYMENT_PROVIDER` | string | `platega` | Идентификатор провайдера |
+| `PAYMENT_PROVIDER` | string | `platega` | Активный провайдер: `platega` \| `telegram_stars` |
+| `PLATEGA_CALLBACK_ENABLED` | bool | `false` | Устаревший HTTP-callback Platega. Итоговый гейт (`Config.ShouldEnablePlategaCallback`): callback включён, если (`PAYMENT_ENABLED=true` и `PAYMENT_PROVIDER=platega`) **или** `PLATEGA_CALLBACK_ENABLED=true` |
 | `PLATEGA_MERCHANT_ID` | string | пусто | UUID мерчанта |
 | `PLATEGA_SECRET` | string | пусто | API-ключ |
 
-Base URL `https://app.platega.io` — константа клиента, не env.
+Базовый URL `https://app.platega.io` — константа клиента, не переменная окружения.
 
 Правила валидации:
 
-- при `PAYMENT_ENABLED=false` credentials могут быть пустыми;
-- при `PAYMENT_ENABLED=true` provider обязан быть `platega`, а merchant ID и secret — непустыми;
-- ошибка должна явно указывать отсутствующие credentials.
+- при `PAYMENT_ENABLED=false` учётные данные могут быть пустыми;
+- при `PAYMENT_ENABLED=true` провайдер должен входить в белый список (`platega`, `telegram_stars`);
+- Platega-креды обязательны только когда Platega реально в работе: `PAYMENT_ENABLED=true` с `PAYMENT_PROVIDER=platega` либо `PLATEGA_CALLBACK_ENABLED=true`; `PLATEGA_MERCHANT_ID` дополнительно проверяется как UUID;
+- ошибка должна явно указывать отсутствующие учётные данные.
 
 ---
 
@@ -119,7 +121,7 @@ PaymentExpiresAt          *time.Time `gorm:"column:payment_expires_at"`
 PaymentCreationUncertain  bool       `gorm:"not null;default:false;column:payment_creation_uncertain"`
 ```
 
-`PaymentExpiresAt` хранится в UTC. `nil` означает, что ссылка ещё не создана или провайдер не вернул срок. Внутренние методы OrderService/репозитория принимают `uuid.UUID`, но DB-поле `orders.provider_payment_id` остаётся строковым как универсальный внешний идентификатор. Для Platega строка валидируется и преобразуется в UUID на границе; повреждённое сохранённое значение даёт контролируемую ошибку без panic.
+`PaymentExpiresAt` хранится в UTC. `nil` означает, что ссылка ещё не создана или провайдер не вернул срок. Внутренние методы OrderService/репозитория принимают `provider_payment_id` строкой: и DB-поле `orders.provider_payment_id`, и сигнатуры слоёв — универсальный внешний идентификатор (одна и та же форма для Platega и Stars). Для Platega строка на границе валидируется как UUID v4 (`platega.ParseTransactionID`), но хранится и передаётся дальше как строка; повреждённое сохранённое значение даёт контролируемую ошибку без panic.
 
 ### 3.3 Семантика сроков
 
@@ -137,7 +139,7 @@ orders.expires_at == subscriptions.expires_at
 - `payment_expires_at` — локальная оценка абсолютного UTC-времени, рассчитанная как `receivedAt + expiresIn`. Таймер фактически запускается у Platega раньше, поэтому окончательным источником статуса платежа остаётся callback Platega; grace-период не добавляется;
 - `payment_creation_uncertain=true` — запрос к Platega завершился неопределённо, поэтому повторное создание запрещено до ручной сверки.
 
-Не использовать `orders.expires_at` для invoice timeout.
+Не использовать `orders.expires_at` как таймаут платёжной ссылки (invoice).
 
 Задержка доставки webhook (~до 4 минут) и гонка позднего `CONFIRMED` описаны в §1.11.
 
@@ -183,31 +185,28 @@ ORDER BY products.price_cents ASC, products.id ASC;
 func (s *Service) GetOrderByProviderPaymentID(
     ctx context.Context,
     provider string,
-    providerPaymentID uuid.UUID,
+    providerPaymentID string,
 ) (*Order, error)
 
 func (s *Service) FindOrCreatePendingPaymentOrder(
     ctx context.Context,
     subscriptionID, productID uint,
+    provider string,
     amountCents int64,
     currency string,
+    paymentExpiresAt *time.Time,
     now time.Time,
-) (*Order, error)
+) (*Order, bool, error)
 
 func (s *Service) ConfirmOrderPaidCAS(
     ctx context.Context,
-    orderID uint,
-    paidAt time.Time,
-    activatedAt time.Time,
-    sub *Subscription,
-    product *Product,
-    applyPlan ApplyPlanInTxFn,
+    p ConfirmPaidOrderParams,
 ) (bool, error)
 
 func (s *Service) CancelOrderCAS(
     ctx context.Context,
     provider string,
-    providerPaymentID uuid.UUID,
+    providerPaymentID string,
     fromStatuses []OrderStatus,
 ) (bool, error)
 
@@ -219,6 +218,26 @@ func CalculatePaymentExpiry(
     product *Product,
 ) time.Time
 ```
+
+`ConfirmPaidOrderParams` (структура вместо позиционных аргументов CAS):
+
+```go
+type ConfirmPaidOrderParams struct {
+    OrderID             uint
+    PaidAt              time.Time
+    ActivatedAt         time.Time
+    Subscription        *Subscription
+    Product             *Product
+    ApplyPlan           ApplyPlanInTxFn
+    CallbackAmountCents int64
+    ProviderPaymentID   string // пусто = не перезаписывать
+    ProviderFeeCents    *int64 // nil = не перезаписывать
+}
+```
+
+`FindOrCreatePendingPaymentOrder` возвращает флаг «заказ только что создан» (второй
+bool): `paymentExpiresAt` для Platega равен `nil` (срок приходит из ответа провайдера),
+для Stars TTL ставится атомарно в той же транзакции, что и INSERT pending.
 
 `SavePaymentDetails` — единственный путь записи provider ID, ссылки и `payment_expires_at`; он применяется только к pending-заказу. Legacy-методы `UpdateOrderStatus`, `UpdateOrderPaidStatus`, `UpdateOrderActivatedAt`, `UpdateOrderProviderPaymentID` удалены как мёртвый код (пошаговые переходы заменены атомарными CAS: `ConfirmOrderPaidCAS`, `CancelOrderCAS`).
 
@@ -259,7 +278,7 @@ type ApplyPlanInTxFn func(
 ### 4.1 Расположение и конфигурация
 
 - `internal/service/payment/platega/client.go` — исходящий API;
-- `internal/service/payment/platega/callback.go` — callback payload и fixed-point amount parser.
+- `internal/service/payment/platega/callback.go` — структура callback payload и парсер сумм в fixed-point формате.
 
 ```go
 type Config struct {
@@ -270,10 +289,10 @@ type Config struct {
 }
 ```
 
-Defaults:
+Значения по умолчанию:
 
-- BaseURL: `https://app.platega.io`;
-- HTTP timeout: 5 секунд.
+- Базовый URL (`BaseURL`): `https://app.platega.io`;
+- HTTP-таймаут: 5 секунд.
 
 ### 4.2 Создание транзакции
 
@@ -340,11 +359,11 @@ type CreateTransactionResponse struct {
 
 - 400 → `ErrBadRequest`;
 - 401 → `ErrAuth`;
-- 5xx, timeout, context cancellation, malformed body → `ErrProvider`.
+- 5xx, таймаут, отмена контекста, некорректное тело ответа → `ErrProvider`.
 
 Ответ ограничить через `io.LimitReader`.
 
-### 4.4 Callback payload
+### 4.4 Структура callback payload
 
 ```go
 type CallbackPayload struct {
@@ -366,17 +385,17 @@ type CallbackPayload struct {
 - `CONFIRMED` — статус webhook; подтверждение pending-заказа;
 - `CHARGEBACKED` — официальный статус общей модели транзакции; перевод pending/paid в canceled. При переводе ранее оплаченного (`paid`) заказа подписка автоматически даунгрейдится до free-плана, если у неё нет другого оплаченного заказа; иначе доступ сохраняется для ручного разбора.
 
-Любое неизвестное будущее значение статуса не изменяет заказ, записывается в Warn/audit-log и получает HTTP 200. `SUCCESS` и `PAID` не являются допустимыми aliases.
+Любое неизвестное будущее значение статуса не изменяет заказ, записывается в Warn/audit-log и получает HTTP 200. `SUCCESS` и `PAID` не являются допустимыми алиасами.
 
 Сумму callback разбирать fixed-point parser-ом. Отрицательные, пустые и нечисловые значения отклонять. Лишние нулевые знаки после копеек допустимы (например, `52.5000000000000000` → `5250` копеек), но ненулевые знаки после второй дробной цифры отклонять.
 
 ---
 
-## 5. OrderService
+## 5. Сервис OrderService
 
-### 5.1 Удаление legacy flow
+### 5.1 Удаление устаревшего сценария
 
-Удалить бесплатный upgrade flow:
+Удалить бесплатный сценарий upgrade:
 
 - `handleUpgradePremium`;
 - `handleConfirmUpgradePremium`;
@@ -390,7 +409,7 @@ type CallbackPayload struct {
 
 Платная активация выполняется только через `RequestPayment` и `ConfirmPayment`.
 
-### 5.2 PaymentProvider
+### 5.2 Интерфейс PaymentProvider
 
 ```go
 type PaymentProvider interface {
@@ -401,9 +420,9 @@ type PaymentProvider interface {
 }
 ```
 
-Обновить constructor и все callers.
+Обновить конструктор и все места вызова.
 
-### 5.3 RequestPayment
+### 5.3 Метод RequestPayment
 
 ```go
 func (o *OrderService) RequestPayment(
@@ -434,7 +453,7 @@ func (o *OrderService) RequestPayment(
 10. При успехе сохранить transaction ID, ссылку и `payment_expires_at = receivedAt + expiresIn`, затем сбросить флаг.
 11. Вернуть PaymentInfo с provider ID, URL и временем истечения.
 
-### 5.4 ConfirmPayment
+### 5.4 Метод ConfirmPayment
 
 ```go
 type PaymentConfirmation struct {
@@ -444,7 +463,7 @@ type PaymentConfirmation struct {
 
 func (o *OrderService) ConfirmPayment(
     ctx context.Context,
-    providerPaymentID uuid.UUID,
+    providerPaymentID string,
     amount json.Number,
     currency string,
 ) (*PaymentConfirmation, error)
@@ -454,19 +473,19 @@ func (o *OrderService) ConfirmPayment(
 
 1. Найти заказ по `(provider, provider_payment_id)`.
    - неизвестный ID → Warn/audit-log и успешный `Activated=false`, HTTP 200;
-   - `expired` → late callback записать в Warn/audit-log, не активировать, HTTP 200;
-   - `paid` → идемпотентный no-op без уведомления.
+   - `expired` → поздний callback записать в Warn/audit-log, не активировать, HTTP 200;
+   - `paid` → идемпотентная операция без уведомления.
 2. Проверить точное совпадение валюты и отсутствие недоплаты в копейках. Platega может включать комиссию способа оплаты в callback-сумму, поэтому `callback_amount >= order.amount` принимается, а меньшая сумма → бизнес-ошибка и HTTP 400.
 3. Загрузить канонический Product и Subscription по сохранённым ID заказа. Для расчёта использовать сохранённый ProductID и зафиксированные в Order сумму/валюту; изменение текущего каталога не должно менять уже созданную покупку.
 4. Не выполнять предварительный расчёт `newExpiry` в сервисе: `ConfirmOrderPaidCAS` вычисляет срок внутри транзакции через `CalculatePaymentExpiry` от актуального состояния подписки.
 5. Вызвать `ConfirmOrderPaidCAS` с `applyPlan`. После успешного CAS сервис зеркалит `sub.ExpiresAt` (заполняется CAS) в snapshot `order.ExpiresAt`; nil-guard защищает от panic, если CAS активировал подписку без установки `sub.ExpiresAt` (в этом случае `order.ExpiresAt` остаётся `nil`).
 6. Если CAS не изменил строку:
-   - paid → no-op;
+   - paid → без изменений;
    - canceled/expired → позднее подтверждение запрещено, Warn/audit-log.
 7. После commit выполнить `SyncSubscription` с отдельным timeout ≤20 секунд. Ошибка только логируется Warn и не превращает callback в 5xx.
 8. Только `Activated=true` имеет право вызвать success-уведомление:
    - пользователю — `NotifyPaidUser` (веб-слой отправляет сообщение с деталями подписки);
-   - администратору — `notifyAdminPaid` (Markdown-сообщение в TelegramAdminID: тариф, сумма в читаемом виде, кликабельная ссылка на покупателя через `utils.FormatUserLink` — `t.me/username` или `tg://user?id=…`, Telegram ID, provider transaction ID, ID подписки/заказа, срок действия до). Заголовок различает покупку и продление: `🆕 Покупка подтверждена` для подписки без оплаченного состояния до активации (`PricePaidCents == 0` и `ProductID == nil` до CAS), `🔄 Продление подтверждено` для уже оплаченной. Отправка best-effort: при недоставке только Warn-лог, платёжный флоу не ломается.
+   - администратору — `notifyAdminPaid` (Markdown-сообщение в TelegramAdminID: тариф, сумма в читаемом виде, кликабельная ссылка на покупателя через `utils.FormatUserLink` — `t.me/username` или `tg://user?id=…`, Telegram ID, provider transaction ID, ID подписки/заказа, срок действия до). Заголовок различает покупку и продление: `🆕 Покупка подтверждена` для подписки без оплаченного состояния до активации (`PricePaidCents == 0` и `ProductID == nil` до CAS), `🔄 Продление подтверждено` для уже оплаченной. Отправка не блокирует оплату: при недоставке только Warn-лог, платёжный флоу не ломается.
 
 Допустимые переходы:
 
@@ -481,12 +500,12 @@ canceled → paid          запрещено
 expired → paid           запрещено
 ```
 
-### 5.5 CancelPaymentByProvider
+### 5.5 Метод CancelPaymentByProvider
 
 ```go
 func (o *OrderService) CancelPaymentByProvider(
     ctx context.Context,
-    providerPaymentID uuid.UUID,
+    providerPaymentID string,
     status string,
     amount json.Number,
     currency string,
@@ -496,9 +515,9 @@ func (o *OrderService) CancelPaymentByProvider(
 - неизвестный ID → Warn/audit-log, HTTP 200, изменений нет;
 - перед отменой проверить валюту и отсутствие недоплаты относительно Order; сумма callback может включать комиссию Platega (`callback_amount >= order.amount`), а меньшая сумма → HTTP 400 без изменения заказа;
 - `CANCELED` переводит только `pending → canceled`;
-- `CHARGEBACKED` может перевести `pending` или `paid` в `canceled`. Перевод `paid → canceled` автоматически даунгрейдит подписку до free-плана (best-effort, после снятия per-order payment lock, с отдельным timeout ≤20 секунд), если у подписки нет другого `paid`-заказа; даунгрейд переводит premium-ноды в `pending_remove` и запускает `SyncSubscription`, чтобы клиенты физически удалялись с панелей; при наличии другого оплаченного заказа доступ сохраняется и событие остаётся на ручной разбор. Перевод `pending → canceled` (деньги не списывались) даунгрейд не выполняет;
+- `CHARGEBACKED` может перевести `pending` или `paid` в `canceled`. Перевод `paid → canceled` автоматически даунгрейдит подписку до free-плана (без гарантии успеха, после снятия per-order payment lock, с отдельным таймаутом ≤20 секунд), если у подписки нет другого `paid`-заказа; даунгрейд переводит premium-ноды в `pending_remove` и запускает `SyncSubscription`, чтобы клиенты физически удалялись с панелей; при наличии другого оплаченного заказа доступ сохраняется и событие остаётся на ручной разбор. Перевод `pending → canceled` (деньги не списывались) даунгрейд не выполняет;
 - второй возвращаемый bool — `wasPaid`: `true` только когда `CHARGEBACKED` переводит ранее оплаченный (`paid`) заказ. Чарджбек на ещё `pending` заказе (деньги не списывались) возвращает `wasPaid=false`. Флаг вычисляется из статуса заказа **до** перехода, а не из итогового `canceled`;
-- повторный callback — no-op;
+- повторный callback — без изменений;
 - `SUCCESS`, `PAID` и неизвестные статусы не обрабатывать.
 
 `payload` и `paymentMethod` callback при наличии записываются в структурированный audit-log webhook-слоя; менять сигнатуры сервисных методов только ради этих полей не требуется.
@@ -508,7 +527,7 @@ func (o *OrderService) CancelPaymentByProvider(
 ### 5.6 Обязательные тесты OrderService
 
 - успешный RequestPayment;
-- disabled/invalid product/invalid Telegram ID;
+- отключённый/некорректный продукт/некорректный Telegram ID;
 - повтор после 400/401 без второго pending-заказа;
 - действующая ссылка возвращается повторно;
 - истёкшая ссылка переводит заказ в expired и создаёт новый Order;
@@ -516,27 +535,26 @@ func (o *OrderService) CancelPaymentByProvider(
 - параллельный конфликт partial unique index перечитывает существующий pending-заказ;
 - callback amount/currency: комиссия провайдера и лишние нулевые знаки принимаются, недоплата отклоняется;
 - неизвестный provider ID;
-- late CONFIRMED для expired: заказ не активируется, сохраняются Warn и админское Telegram-сообщение с инструкцией проверить возврат или ручную активацию;
+- поздний CONFIRMED для expired: заказ не активируется, сохраняются Warn и админское Telegram-сообщение с инструкцией проверить возврат или ручную активацию;
 - параллельный и повторный CONFIRMED активируют только один раз; срок рассчитывается от актуального состояния подписки внутри транзакции, чтобы параллельные разные покупки не теряли продление;
 - snapshot `orders.expires_at` равен `subscriptions.expires_at` после активации и не меняется при повторе;
 - `CANCELED`, `CHARGEBACKED` и запрещённые переходы; `wasPaid=true` только для `paid`-заказа по `CHARGEBACKED`, а чарджбек на `pending` даёт `wasPaid=false`; чарджбек на `paid`-заказе даунгрейдит подписку до free-плана, при наличии другого `paid`-заказа доступ сохраняется;
 - CAS, активирующий подписку без установки `sub.ExpiresAt`, не вызывает panic и оставляет snapshot `orders.expires_at` равным `nil` (nil-guard);
 - repository guard отклоняет изменение `name`, `plan_id`, `duration_days`, `price_cents`, `currency` после появления Order и разрешает изменение только `is_active`; все административные изменения Product проходят только через этот метод;
 - rollback при ошибке DB-setup sync;
-- best-effort error/timeout внешнего SyncSubscription;
+- ошибка или таймаут внешнего SyncSubscription не блокируют оплату;
 - сброс `reminders_sent=0`.
 
 ---
 
-## 6. Webhook handler
+## 6. Обработчик webhook
 
-### 6.1 Server dependencies
+### 6.1 Зависимости Server
 
 Добавить/подключить:
 
 ```go
 type PaymentConfig struct {
-    Enabled    bool
     MerchantID string
     Secret     string
 }
@@ -546,20 +564,24 @@ func (s *Server) SetOrderService(svc *service.OrderService)
 func (s *Server) SetPaymentConfig(cfg *PaymentConfig)
 ```
 
+Флага `Enabled` у `PaymentConfig` нет: выключенные платежи означают, что конфиг не
+выставлен вовсе (тогда `pc == nil` → 503), а готовность callback'а дополнительно
+определяется флагом `paymentReady` (`SetPaymentReady`).
+
 Если платежи выключены, `orderSvc`/`bot` не настроены или runtime ещё не выставил `paymentReady` после wiring реального Telegram-бота и `SyncService`, endpoint отвечает 503 до проверки credentials.
 
 ### 6.2 Обработка callback
 
 1. Только POST; остальные методы → 405 и `Allow: POST`.
 2. Если платежи выключены или зависимости отсутствуют → 503.
-3. Проверить `X-MerchantId`/`X-Secret` constant-time сравнением. Пустые credentials невалидны → 401.
+3. Проверить `X-MerchantId`/`X-Secret` constant-time сравнением. Пустые учётные данные невалидны → 401.
 4. Ограничить body через `http.MaxBytesReader(..., 256*1024)` — 256 KiB.
-5. Декодировать JSON через `UseNumber()` и отклонять trailing JSON/второй документ → 400.
+5. Декодировать JSON через `UseNumber()` и отклонять JSON после первого документа/второй документ → 400.
 6. Проверить UUID `id`, обязательные amount/currency/status и формат callback. `paymentMethod` и `payload` пока не делать обязательными из-за противоречивых официальных схем Platega; принимать их при наличии и сохранять в структурированном audit-log.
 7. Для `CONFIRMED` вызвать `ConfirmPayment`.
 8. Для `CANCELED`/`CHARGEBACKED` вызвать `CancelPaymentByProvider` с amount и currency для проверки целостности callback.
 9. Для `PENDING` и неизвестного статуса записать Warn/audit-log и вернуть 200 без изменения заказа.
-10. Неизвестный provider ID и late callback для expired возвращают 200; временные DB-ошибки и ошибка DB-setup sync возвращают 5xx, чтобы Platega повторила callback.
+10. Неизвестный provider ID и поздний callback для expired возвращают 200; временные DB-ошибки и ошибка DB-setup sync возвращают 5xx, чтобы Platega повторила callback.
 11. Ошибка внешнего SyncSubscription и ошибка Telegram после commit не откатывают оплату и не превращают callback в 5xx.
 
 Успешный ответ:
@@ -568,7 +590,7 @@ func (s *Server) SetPaymentConfig(cfg *PaymentConfig)
 {"ok":true}
 ```
 
-### 6.3 Success notification
+### 6.3 Уведомление об успешной оплате
 
 Отправлять новое сообщение только при `Activated=true`. Повторный callback не должен отправлять его снова.
 
@@ -579,7 +601,7 @@ func (o *OrderService) NotifyPaidUser(
 ) (chatID int64, text string, err error)
 ```
 
-Использовать те же helpers, что и «Моя подписка»:
+Использовать те же вспомогательные функции, что и «Моя подписка»:
 
 - название продукта;
 - формат даты;
@@ -588,33 +610,33 @@ func (o *OrderService) NotifyPaidUser(
 
 Если Telegram ID некорректен, подписку всё равно активировать, сообщение не отправлять, записать Warn.
 
-Ошибка `bot.Send` после commit — best-effort Warn; оплата и подписка не откатываются.
+Ошибка `bot.Send` после commit — только Warn; оплата и подписка не откатываются.
 
-### 6.4 Webhook tests
+### 6.4 Тесты webhook
 
 Проверить:
 
 - 405/503/401;
-- body >256 KiB → 400;
-- malformed JSON, trailing JSON, invalid UUID/amount → 400;
+- тело >256 KiB → 400;
+- некорректный JSON, JSON после первого документа, некорректные UUID/сумма → 400;
 - все четыре официальных статуса;
 - CHARGEBACKED на paid-заказе автоматически даунгрейдит подписку до free-плана (при отсутствии другого paid-заказа);
-- unknown status и unknown provider ID → 200 + Warn;
-- late expired callback → 200 без активации и админское уведомление с order/user/payment details;
+- неизвестный статус и неизвестный provider ID → 200 + Warn;
+- поздний callback для истёкшего заказа → 200 без активации и админское уведомление с данными заказа/пользователя/платежа;
 - успешная оплата (Activated=true) → ровно одно админское уведомление с тарифом, суммой и ссылкой на покупателя; повторные CONFIRMED не дублируют его;
 - amount/currency mismatch: недоплата и неверная валюта → 400, сумма с комиссией провайдера → успешная активация;
 - один success-message при параллельных CONFIRMED;
 - ошибка Telegram после commit → 200;
 - timeout внешней VPN-синхронизации → 200;
-- DB-setup sync failure → 5xx и pending order.
+- сбой синхронизации DB-setup → 5xx и pending-заказ.
 
 ---
 
-## 7. Telegram UI
+## 7. Интерфейс Telegram
 
 ### 7.1 Главное меню
 
-Источником payment flag является `Config.PaymentEnabled`. В текущем UI кнопка оплаты отображается только у пользователя с существующей подпиской и при включённых платежах; пользователь без подписки сначала получает бесплатную подписку через обычный flow.
+Источником флага платежей является `Config.PaymentEnabled`. В текущем UI кнопка оплаты отображается только у пользователя с существующей подпиской и при включённых платежах; пользователь без подписки сначала получает бесплатную подписку через обычный flow.
 
 ```go
 func (kb *KeyboardBuilder) MainMenu(
@@ -623,9 +645,9 @@ func (kb *KeyboardBuilder) MainMenu(
 ) tgbotapi.InlineKeyboardMarkup
 ```
 
-При `paymentEnabled=true` и `hasSubscription=true` добавить кнопку `💎 Купить Premium` с callback `buy_premium_list`. Для активной подписки на канонический `free`-план над клавиатурой также показывать короткий teaser: `💎 Premium — безлимитный трафик и больше серверов`. При false или без подписки кнопки нет.
+При `paymentEnabled=true` и `hasSubscription=true` добавить кнопку `💎 Купить Premium` с callback `buy_premium_list`. Для активной подписки на канонический `free`-план над клавиатурой также показывать короткий анонс: `💎 Premium — безлимитный трафик и больше серверов`. При false или без подписки кнопки нет.
 
-### 7.2 Product list and payment confirmation
+### 7.2 Список продуктов и подтверждение оплаты
 
 ```go
 func (kb *KeyboardBuilder) BuyProductList(
@@ -641,14 +663,14 @@ func (kb *KeyboardBuilder) BuyProductConfirm(
 - список содержит только активные платные продукты активных планов;
 - сортировка: `price_cents ASC`, затем `id ASC`;
 - callback продукта: `buy_product_{id}`;
-- Back списка: `back_to_start`;
+- «Назад» к списку: `back_to_start`;
 - URL-кнопка содержит payment URL;
-- Back confirmation: `buy_premium_list`;
+- «Назад» на экране подтверждения: `buy_premium_list`;
 - бесплатные продукты не отображаются;
 - перед оплатой сообщение повторяет преимущества Premium: безлимитный трафик, больше серверов и вариантов подключения, дополнительные/экспериментальные функции и приоритетная поддержка;
 - экран списка тарифов использует Markdown-разметку для заголовка преимуществ.
 
-### 7.3 Callback names
+### 7.3 Имена callback
 
 Использовать `switch {}`:
 
@@ -661,7 +683,7 @@ case strings.HasPrefix(data, "buy_product_"):
 
 Текущий контракт использует `buy_premium_list`, `handleBuyPremiumList`, `handleBuyProduct`; новые aliases не добавлять.
 
-### 7.4 Handlers
+### 7.4 Обработчики
 
 ```go
 func (sh *SubscriptionHandler) handleBuyPremiumList(
@@ -673,20 +695,20 @@ func (sh *SubscriptionHandler) handleBuyPremiumList(
 
 func (sh *SubscriptionHandler) handleBuyProduct(
     ctx context.Context,
-    chatID int64,
+    chatID, telegramID int64,
     username string,
     messageID int,
     productID uint,
 ) error
 ```
 
-`handleBuyPremiumList` показывает список активных продуктов либо понятную ошибку и Back.
+`handleBuyPremiumList` показывает список активных продуктов либо понятную ошибку и кнопку «Назад».
 
-`handleBuyProduct` повторно загружает Product из БД, проверяет активность/цену/план, вызывает RequestPayment и показывает ошибку пользователю, а не просто возвращает её.
+`handleBuyProduct` повторно загружает Product из БД, проверяет активность/цену/план, вызывает RequestPayment и показывает ошибку пользователю, а не просто возвращает её. При активном провайдере `telegram_stars` обработчик не идёт по Platega-ветке, а делегирует Stars-flow (см. `doc/archive/telegram-stars-plan.md` §5.1).
 
 После подтверждённой оплаты webhook отправляет пользователю Markdown-сообщение с приветствием Premium, преимуществами, данными подписки, сроком действия и ссылкой. Повторные callback не отправляют это сообщение повторно.
 
-### 7.5 UI tests
+### 7.5 Тесты интерфейса
 
 - при PAYMENT_ENABLED=false кнопки нет;
 - при true кнопка есть у пользователя с подпиской, а у пользователя без подписки отсутствует;
@@ -694,16 +716,16 @@ func (sh *SubscriptionHandler) handleBuyProduct(
 - старые бесплатные callbacks отсутствуют;
 - invalid/fake product callback не запускает оплату;
 - продукт с неактивным планом не запускает оплату и показывает `Тариф недоступен`;
-- Back-navigation не создаёт дубликаты сообщений;
+- Навигация «Назад» не создаёт дубликаты сообщений;
 - ErrPaymentDisabled показывает `Платежи временно недоступны`;
-- список тарифов показывает Premium benefits с `ParseMode=Markdown` и без двоеточий в заголовке/финальной строке;
-- Free-подписка с включёнными платежами показывает Premium teaser в главном меню, а платный план — нет;
+- список тарифов показывает преимущества Premium с `ParseMode=Markdown` и без двоеточий в заголовке/финальной строке;
+- Free-подписка с включёнными платежами показывает анонс Premium в главном меню, а платный план — нет;
 - успешная оплата отправляет пользователю Markdown-приветствие Premium;
 - expiry reminder содержит преимущества Premium и кнопку `💎 Продлить Premium` с callback `buy_premium_list`.
 
 ---
 
-## 8. Wiring
+## 8. Связывание компонентов
 
 Порядок:
 
@@ -717,34 +739,34 @@ config → database → SubscriptionService → SyncService → Platega client �
 
 ---
 
-## 9. Webhook deployment and retry
+## 9. Развёртывание webhook и повторные попытки
 
-Production callback URL:
+Колбэк-URL в продакшене:
 
 ```text
 https://<public-domain>/payment/callback
 ```
 
-Нужны HTTPS, публичный домен/IP и сертификат доверенного CA. localhost, private IP и self-signed certificate не использовать.
+Нужны HTTPS, публичный домен/IP и сертификат доверенного CA. Не использовать localhost, private IP и самоподписанный сертификат.
 
-Для development использовать ngrok/cloudflared.
+Для разработки использовать ngrok/cloudflared.
 
-По документации Platega запрос callback отменяется после 60 секунд без успешного ответа; затем возможны повторы. Поэтому DB-обработка выполняется синхронно, а временные DB-ошибки отвечают 5xx. Detached goroutine после HTTP 200 запрещена.
+По документации Platega запрос callback отменяется после 60 секунд без успешного ответа; затем возможны повторы. Поэтому DB-обработка выполняется синхронно, а временные DB-ошибки отвечают 5xx. Фоновая goroutine после HTTP 200 запрещена.
 
 ---
 
-## 10. Документация и cleanup
+## 10. Документация и очистка
 
 Обновить README и Serena memory с:
 
-- env-переменными;
-- callback URL;
+- переменными окружения;
+- URL колбэка;
 - статусами и кодами ответа;
 - сроком ссылки и повторным использованием;
 - chargeback/manual-review поведением: автодаунгрейд до free при чарджбеке на paid-заказе (если нет другого paid-заказа), сохранение доступа при наличии другого оплаченного заказа. При чарджбеке на оплаченном заказе (`WasPaid=true`) админ получает единственное Markdown-сообщение `notifyAdminChargeback` (тариф, сумма, ссылка на покупателя, статус доступа: «понижен до бесплатного» / «сохранён»); инфраструктурные сбои по-прежнему уходят через `NotifyPaymentIssue` → `notifyAdmin`;
-- state machine Order.
+- конечный автомат Order.
 
-После cleanup поиск в исходном коде, конфигурации и тестах (документацию не учитывать) не должен находить:
+После очистки поиск в исходном коде, конфигурации и тестах (документацию не учитывать) не должен находить:
 
 ```text
 buy_premium_230
@@ -758,11 +780,11 @@ RenewSubscription
 
 ---
 
-## 11. Acceptance criteria
+## 11. Критерии приёмки
 
-1. `PAYMENT_ENABLED=false`: приложение стартует без PLATEGA credentials, кнопок нет, callback отвечает 503.
+1. `PAYMENT_ENABLED=false`: приложение стартует без учётных данных PLATEGA, кнопок нет, callback отвечает 503.
 2. До инициализации реального Telegram-бота и `SyncService` callback отвечает 503; после `SetPaymentReady(true)` обработка разрешается.
-3. `PAYMENT_ENABLED=true` без credentials: понятная ошибка config validation.
+3. `PAYMENT_ENABLED=true` без учётных данных: понятная ошибка валидации конфигурации.
 4. При включённых платежах кнопка оплаты отображается у пользователя с подпиской; пользователь без подписки сначала проходит обычный flow создания подписки.
 5. Покупка без подписки создаёт подписку до Order.
 6. Список содержит только активные платные продукты активных планов и сортируется по цене/ID.
@@ -772,20 +794,20 @@ RenewSubscription
 10. После истечения pending-заказ становится `expired`, старые provider ID/URL не перезаписываются, новая попытка создаёт новый Order.
 11. 400/401 позволяют повторить создание на том же pending-order; timeout/5xx/неполный ответ устанавливают `payment_creation_uncertain` и блокируют автоматический retry.
 12. Partial unique index предотвращает два pending-заказа; конфликт перечитывает существующий Order.
-13. Неизвестный provider ID и late callback для expired дают 200, Warn/audit-log и не активируют подписку.
+13. Неизвестный provider ID и поздний callback для expired дают 200, Warn/audit-log и не активируют подписку.
 14. Только валидный `CONFIRMED` переводит Order `pending → paid` через CAS.
 15. Параллельные/повторные CONFIRMED активируют один раз и отправляют одно сообщение.
 16. `orders.expires_at` — snapshot срока подписки; повторный CONFIRMED его не меняет.
-17. Success-сообщение использует ту же presentation-логику, что «Моя подписка».
+17. Сообщение об успешной оплате использует ту же логику представления, что «Моя подписка».
 18. DB-setup sync выполняется в той же транзакции; ошибка откатывает Order в pending и callback отвечает 5xx.
 19. Внешняя VPN-синхронизация ограничена timeout ≤20 секунд; её ошибка не отменяет оплату и отвечает 200.
 20. Ошибка Telegram после commit не откатывает оплату и отвечает 200.
 21. Webhook обрабатывает только официальные статусы `PENDING`, `CANCELED`, `CONFIRMED`, `CHARGEBACKED`, перечисленные в официальных схемах Platega; `SUCCESS`/`PAID` не поддерживаются.
 22. Попытка изменить поля тарифа `name`, `plan_id`, `duration_days`, `price_cents`, `currency` после появления Order отклоняется repository guard; изменение `is_active` разрешено.
 23. Body callback ограничен 256 KiB.
-24. Legacy free upgrade flow и перечисленные старые символы полностью удалены.
-25. Migration 031 выполняется на SQLite через реальный migration runner; база не содержит legacy payment rows, а `down` удаляет новые поля/индексы и восстанавливает исходный provider index миграции 017 (`provider_payment_id IS NOT NULL`).
-26. Guarded Product update имеет тесты для всех immutable fields и разрешённого изменения `is_active`.
+24. Устаревший бесплатный upgrade-сценарий и перечисленные старые символы полностью удалены.
+25. Migration 031 выполняется на SQLite через реальный migration runner; база не содержит legacy-строк платежей, а `down` удаляет новые поля/индексы и восстанавливает исходный provider index миграции 017 (`provider_payment_id IS NOT NULL`).
+26. Защищённое обновление Product имеет тесты для всех неизменяемых полей и разрешённого изменения `is_active`.
 27. Успешное представление оплаты и экран «Моя подписка» используют один formatter/helper.
-28. Все payment/provider/integration errors отправляют администратору Telegram-сообщение с доступным контекстом; failure самой отправки также логируется.
+28. Все ошибки оплаты, провайдера и интеграции отправляют администратору Telegram-сообщение с доступным контекстом; failure самой отправки также логируется.
 29. `CHARGEBACKED` на ранее оплаченном (`paid`) заказе автоматически даунгрейдит подписку до free-плана при отсутствии других `paid`-заказов; при наличии другого оплаченного заказа доступ сохраняется и событие обрабатывается вручную.

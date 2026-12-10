@@ -46,8 +46,10 @@ CREATE TABLE orders (
 ```
 
 Колонки `callback_amount_cents INTEGER` и `provider_fee_cents INTEGER`
-(nullable) добавлены моделью/`SaveOrderPaymentAmounts` (см. `models.go:211-212`):
-фактически списанная сумма и комиссия провайдера.
+(nullable) добавлены миграцией `035_add_order_payment_amounts.up.sql` и
+дублируются в модели `Order` (`internal/database/models.go:225-226`), откуда
+их пишет `SaveOrderPaymentAmounts`: фактически списанная сумма и комиссия
+провайдера.
 
 Колонок возврата в `orders` нет (решение владельца — без миграции): факт, сумма
 и валюта возврата живут в `audit_log` и читаются через `ListOrderRefunds`.
@@ -88,13 +90,13 @@ retention.
 Мутаций нет — guard'ов на запись не существует по определению экрана.
 `writeStoreError` (`admin/plans.go`) дополняется одним кейсом
 `errors.Is(err, database.ErrOrderNotFound)` → `404 not_found`; sentinel уже
-существует (`models.go:21`), новый не вводится.
+существует (`models.go:24`), новый не вводится.
 
 ## 4. API
 
 | Method | Path | Query | Ответ | Ошибки |
 |---|---|---|---|---|
-| GET | `/admin/api/orders` | `?limit=&offset=&status=&q=&from=&to=&sort=&order=` | `{"items":[…],"total":N}` | `400`, `401`, `500` |
+| GET | `/admin/api/orders` | `?limit=&offset=&status=&q=&from=&to=&sort=&order=&uncertain=&id=` | `{"items":[…],"total":N}` | `400`, `401`, `500` |
 | GET | `/admin/api/orders/{id}` | — | `200` + детальный DTO | `401`, `404`, `500` |
 
 Параметры списка:
@@ -165,14 +167,18 @@ DTO списка (поле-в-поле):
 // OrderAdminFilter — фильтры экрана «Заказы». Zero value = без фильтра.
 // Валидация строковых полей — в хендлере (белые списки P8), здесь — только SQL.
 type OrderAdminFilter struct {
-    Status string     // "" | pending | paid | expired | canceled
-    Query  string     // telegram_id (цифры) или provider_payment_id
-    From   *time.Time // окно created_at, from включительно
-    To     *time.Time // to включительно (конец дня, см. §4)
-    Sort   string     // id | created_at | paid_at | amount_cents
-    Desc   bool
-    Limit  int
-    Offset int
+    ID        *uint      // точный orders.id (глобальный поиск «order:42»)
+    Status    string     // "" | pending | paid | expired | canceled
+    // Uncertain — флаг ручной сверки: true = только заказы с
+    // payment_creation_uncertain, false = только однозначные, nil = все.
+    Uncertain  *bool
+    Query     string     // telegram_id (цифры) или provider_payment_id
+    From      *time.Time // окно created_at, from включительно
+    To        *time.Time // to включительно (конец дня, см. §4)
+    Sort      string     // id | created_at | paid_at | amount_cents
+    Desc      bool
+    Limit     int
+    Offset    int
 }
 
 // OrderOverview — заказ с denormalized полями для панели.
@@ -195,8 +201,8 @@ func (s *Service) GetOrderOverview(ctx context.Context, id uint) (*OrderOverview
 Правила реализации:
 
 - **Единый query builder.** `buildOrderAdminQuery` возвращает свежую цепочку
-  `s.db.WithContext(ctx).Model(&Order{})` с условиями (status, q, окно дат) и
-  JOINs. `ListOrderOverviews` вызывает его **дважды** — один раз для
+  `s.db.WithContext(ctx).Model(&Order{})` с условиями (id, status, uncertain,
+  q, окно дат) и JOINs. `ListOrderOverviews` вызывает его **дважды** — один раз для
   `Count(&total)`, один раз для `Order(sort).Limit().Offset().Find(&items)` —
   вместо повторного использования одного `*gorm.DB` (повторный терминальный
   вызов на той же цепочке в GORM наследует накопленные clauses; два свежих
@@ -299,10 +305,10 @@ plan_name, duration_days), ссылка «Подписка #{subscription_id}» 
 
 ## 9. Критерии приёмки
 
-- [x] В `admin/` и `internal/database/orders_admin.go` нет ни одного INSERT/UPDATE/DELETE по `orders` и ни одного метода, кроме двух read-методов (проверяется грепом в ревью). Поверхность: `ListOrderOverviews` (`orders_admin.go:99`), `GetOrderOverview` (`:131`), интерфейс `OrderStore` (`admin/orders.go:14`).
-- [x] `total` и `items` строятся из одного `buildOrderAdminQuery` — фильтр статуса одновременно меняет и список, и счётчик (тест-кейс «единый WHERE»). `orders_admin.go:44-76`, count `:105`, select `:115`; `TestListOrderOverviews_StatusFilter_UniformWhere`.
-- [x] `limit=1000` отдаёт максимум 200 строк и `total` реальный, а не clamp-нутый. `admin/orders.go:121`, `TestAPI_OrdersList_ClampsLimit`.
-- [x] Поиск по цифрам находит и по `telegram_id`, и по `provider_payment_id`. `orders_admin.go:60-63`, `TestListOrderOverviews_QueryByTelegramID`, `_QueryByProviderPaymentID`.
+- [x] В `admin/` и `internal/database/orders_admin.go` нет ни одного INSERT/UPDATE/DELETE по `orders` и ни одного метода, кроме двух read-методов (проверяется грепом в ревью). Поверхность: `ListOrderOverviews` (`orders_admin.go:131`), `GetOrderOverview` (`:161`), интерфейс `OrderStore` (`admin/orders.go:14`).
+- [x] `total` и `items` строятся из одного `buildOrderAdminQuery` — фильтр статуса одновременно меняет и список, и счётчик (тест-кейс «единый WHERE»). `orders_admin.go:56-90`, count `:132`, select `:151`; `TestListOrderOverviews_StatusFilter_UniformWhere`.
+- [x] `limit=1000` отдаёт максимум 200 строк и `total` реальный, а не clamp-нутый. `admin/orders.go:176`, `TestAPI_OrdersList_ClampsLimit`.
+- [x] Поиск по цифрам находит и по `telegram_id`, и по `provider_payment_id`. `orders_admin.go:74-83`, `TestListOrderOverviews_QueryByTelegramID`, `_QueryByProviderPaymentID`.
 - [x] Список из 10 000 заказов — два SQL (count + select), без N+1. Ровно два терминальных вызова (`Count` + `Scan`), JOIN денормализует строку; нагрузочного прогона на 10 000 нет, вывод из структуры запроса.
 - [x] Детальная страница содержит ссылку на подписку; при переходе открывается ТЗ 04. `OrdersDetail.svelte:114` → `#/subscriptions/{id}`, роут `App.svelte:29`.
 - [x] `writeStoreError` маппит `ErrOrderNotFound` в `404`, а не `500`. `admin/plans.go:150`, `TestAPI_OrdersDetail_NotFound`.

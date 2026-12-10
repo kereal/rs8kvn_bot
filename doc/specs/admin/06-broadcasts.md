@@ -276,7 +276,7 @@ func (s *Service) ListBroadcastOverviews(ctx context.Context, status string, lim
 func (s *Service) CountBroadcastAudience(ctx context.Context, f BroadcastFilter) (int64, error)
 func (s *Service) UpdateBroadcastDraft(ctx context.Context, b *Broadcast) error
 func (s *Service) DeleteBroadcast(ctx context.Context, id uint) error
-func (s *Service) ResetBroadcastRetry(ctx context.Context, id uint, now time.Time) error
+func (s *Service) ResetBroadcastRetry(ctx context.Context, id uint, now time.Time) (bool, error)
 ```
 
 Поведение:
@@ -289,7 +289,12 @@ func (s *Service) ResetBroadcastRetry(ctx context.Context, id uint, now time.Tim
 - `DeleteBroadcast` удаляет строку при статусе ≠ `running`, иначе `ErrBroadcastLocked`;
   отсутствующая строка → `ErrBroadcastNotFound`;
 - `ResetBroadcastRetry` допускает только `failed` → `status='scheduled'`,
-  `retry_at=NULL`, `last_error` сохраняется; иначе `ErrBroadcastLocked`.
+  `retry_at=NULL`, `last_error` сохраняется; иначе `ErrBroadcastLocked`;
+  `retry_at` в ответе не возвращается — деталь перечитывается хендлером
+  (`writeBroadcastAfter`). Уже перепланованная (`status='scheduled'`)
+  рассылка — no-op: `applied=false` без ошибки, хендлер отвечает `200` и **не**
+  пишет `broadcast_retried`; флаг `applied` в этом и смысл — отличить реальное
+  переоткрытие от повторного клика.
 
 Sentinel-ошибки: `ErrBroadcastInvalid`, `ErrBroadcastLocked`,
 `ErrBroadcastAudienceEmpty`, `ErrBroadcastNotFound` (существует),
@@ -438,16 +443,16 @@ retry того же ключа и payload возвращает `201` с тем �
 
 ## 9. Критерии приёмки
 
-- [x] Ни один маршрут панели не отправляет сообщения в Telegram (проверяется отсутствием `tgbotapi` в `admin/`). — проверено: в admin/ нет tgbotapi (греп 0); создание пишет только строку — admin/broadcasts.go:339-345, admin/broadcasts_test.go:17-19.
+- [x] Ни один маршрут панели не отправляет сообщения в Telegram (проверяется отсутствием `tgbotapi` в `admin/`). — проверено: в admin/ нет tgbotapi (греп 0); создание пишет только строку — admin/broadcasts.go:224,284.
 - [x] Созданная рассылка реально уходит: после сохранения черновика воркер берёт её в течение ~15 с (проверка вручную на тестовом боте). — проверено: e2e TestE2E_BroadcastDraftDeliveredAfterCreate (tests/e2e/admin_test.go) — черновик scheduled уходит получателю через прод-воркер StartBroadcastWorker ровно один раз, recipients_total=1, событие broadcast_started несёт реальный размер аудитории; интервал тика 15 с — internal/bot/broadcast_constants.go:32. Реальная сетевая доставка в Telegram в e2e подменена фейком и остаётся ручной проверкой на тестовом боте.
-- [x] Число получателей в диалоге совпадает с `recipients_total` после старта. — проверено: SnapshotBroadcastRecipients публикует recipients_total в той же транзакции (internal/database/broadcast_recipients.go), TestSnapshotBroadcastRecipients_PublishesTotalWhileRunning; диалог и снапшот делят предикат — internal/database/broadcasts_admin.go:104-110.
-- [x] Правка и удаление заблокированы для `running` и для завершённых (кроме удаления завершённых). — проверено: admin/broadcasts.go:223-227,323; ErrBroadcastLocked — internal/database/broadcasts_admin.go:150-153; TestAPI_BroadcastsUpdate_Running, TestAPI_BroadcastsDelete.
-- [x] `message_text` не попадает в аудит (только длина и хэш). — проверено: audit_log.go:770-789 (только len + sha256), diff лишь изменённых полей :806-809.
-- [x] Ошибки доставки видны в детали (первые 20) и их число — в списке. — проверено: broadcastErrorsPreview=20 (admin/broadcasts.go:46, срез :466-483), failed_count в списке (:73,452); TestAPI_BroadcastsDetail_ErrorsPreview, TestAPI_BroadcastsList_NoDeliveryReport.
-- [x] Отмена переводит `running` в `canceled`, и воркер прекращает отправку на следующем батче. — проверено: CancelBroadcast — internal/database/broadcast_recipients.go:318-333; панель admin/broadcasts.go:270-286; воркер проверяет статус перед батчем (internal/bot/broadcast_worker.go:159-166) и снимает контекст :529-542; TestBroadcastRecipientClaimStopsAfterCancel, TestAPI_BroadcastsCancel.
-- [x] В боте нет команд `/broadcast` и `/broadcasts`, нет сессий черновика и инлайн-клавиатур рассылки. — проверено: греп /broadcast|bfilter_|broadcast_cancel|broadcast_details|broadcast_retry по internal/bot = 0; нет сессий черновика (internal/bot/handler.go:731-733); command.go без broadcast.
+- [x] Число получателей в диалоге совпадает с `recipients_total` после старта. — проверено: SnapshotBroadcastRecipients публикует recipients_total в той же транзакции (internal/database/broadcast_recipients.go), TestSnapshotBroadcastRecipients_PublishesTotalWhileRunning; диалог и снапшот делят предикат — internal/database/broadcast_recipients.go:478.
+- [x] Правка и удаление заблокированы для `running` и для завершённых (кроме удаления завершённых). — проверено: admin/broadcasts.go:344,474,556; ErrBroadcastLocked — internal/database/broadcasts_admin.go:23; TestAPI_BroadcastsUpdate_Running, TestAPI_BroadcastsDelete.
+- [x] `message_text` не попадает в аудит (только длина и хэш). — проверено: audit_log.go:866-873 (только len + sha256), снапшот полей :877-892, diff изменённых полей :283-304.
+- [x] Ошибки доставки видны в детали (первые 20) и их число — в списке. — проверено: broadcastErrorsPreview=20 (admin/broadcasts.go:47, срез :618-636), failed_count в списке (:77); TestAPI_BroadcastsDetail_ErrorsPreview, TestAPI_BroadcastsList_NoDeliveryReport.
+- [x] Отмена переводит `running` в `canceled`, и воркер прекращает отправку на следующем батче. — проверено: CancelBroadcast — internal/database/broadcast_recipients.go:331; панель admin/broadcasts.go:395; воркер проверяет статус перед батчем (internal/bot/broadcast_worker.go:155-157), контекст кампании — :112-113; TestBroadcastRecipientClaimStopsAfterCancel, TestAPI_BroadcastsCancel.
+- [x] В боте нет команд `/broadcast` и `/broadcasts`, нет сессий черновика и инлайн-клавиатур рассылки. — проверено: греп /broadcast|bfilter_|broadcast_cancel|broadcast_details|broadcast_retry по internal/bot = 0; нет сессий черновика (internal/bot/handler.go:816); command.go без broadcast.
 - [x] `go test ./internal/bot/ ./tests/e2e/` зелёный после удаления флоу (остались только тесты воркера). — проверено: прогнано 2026-11-05: go test ./internal/bot/ ./tests/e2e/ -count=1 — ok (2.8s / 7.6s), плюс -race ./internal/bot/ — ok; тесты флоу команд удалены, остались тесты воркера.
-- [x] В процессе ровно один `BroadcastWorker` (панель не запускает второй). — проверено: единственный старт — cmd/bot/main.go:686 (StartBroadcastWorker), создание один раз — internal/bot/handler.go:127; в admin/ нет StartBroadcastWorker/NewBroadcastWorker.
+- [x] В процессе ровно один `BroadcastWorker` (панель не запускает второй). — проверено: единственный старт — cmd/bot/main.go:686 (StartBroadcastWorker), создание один раз — internal/bot/handler.go:139; в admin/ нет StartBroadcastWorker/NewBroadcastWorker.
 - [x] Деактивация заблокировавших доступна из панели и повторяет поведение бота (revoked + deprovision), включая частичный сбой. — проверено: seam BroadcastDeactivator (admin/broadcasts.go:36-40, admin/server.go:133-138); сервис revoked+deprovision+частичный сбой — internal/service/subscription_deactivate.go; TestDeactivateBlockedBroadcastRecipients_RevokesAndDeprovisions/_ReportsPartialFailure/_RetriesFailedDeprovision, HTTP TestAPI_BroadcastsDeactivate_Completed/_PartialFailure/_Guards.
 - [x] Перед отправкой показывается предпросмотр: точное число получателей, выбранные фильтры, расписание и текст так, как его увидит получатель. Кнопка формы «Просмотр» ничего не создаёт. — проверено: `POST /admin/api/broadcasts/preview` (admin/broadcasts.go) — dry-run без записи в `broadcasts`; разбор текста — `utils.ParseMarkdownV2` (тот же `EscapeMarkdownV2`, что у воркера); UI: `Broadcasts.svelte` — форма → превью → «Назад к форме» / «Отправить N получателям»; тесты TestAPI_BroadcastsPreview/_Guards, TestParseMarkdownV2; живая проверка в браузере: превью показывает 64 получателя, жирный/курсив/зачёркнутый/ссылку и `# Заголовок` обычным текстом, подтверждение создаёт ровно одну рассылку.
 - [x] Создание идемпотентно: `Idempotency-Key` обязателен (после trim 1..128 символов), replay того же payload возвращает ту же рассылку с `201` и одним `broadcast_created` в аудите, тот же ключ с другим payload — `409 conflict`; replay/conflict не зависят от текущей аудитории (классификация до guard'а пустой аудитории). — проверено: миграция 042 (nullable `idempotency_key`, backfill `legacy:<id>`, unique index); `CreateBroadcast` — pre-check + повторный lookup после ошибки вставки, sentinel'ы + `*BroadcastIdempotencyReplayError`/`*BroadcastIdempotencyConflictError` с `Existing` (internal/database/broadcasts.go); хендлер — `idempotencyKeyFromHeader` (400 validation), `ResolveBroadcastCreate` до `CountBroadcastAudience`, replay → `201` без второго аудита, conflict → `409 conflict` (admin/broadcasts.go); UI — `crypto.getRandomValues`, ключ сохраняется для retry и пересоздаётся при изменении payload, guard `saving` (Broadcasts.svelte); тесты — TestAPI_BroadcastsCreate_IdempotencyKey (missing/oversized/replay/conflict/audience-drift).

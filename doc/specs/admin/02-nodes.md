@@ -153,6 +153,8 @@ type NodeOverview struct {
 }
 
 func (s *Service) ListNodeOverviews(ctx context.Context) ([]NodeOverview, error)
+func (s *Service) GetNodeOverview(ctx context.Context, id uint) (NodeOverview, error)
+func (s *Service) CreateNodeAdmin(ctx context.Context, node *Node) error
 func (s *Service) UpdateNodeAdmin(ctx context.Context, node *Node) error
 func (s *Service) DeleteNode(ctx context.Context, id uint) (Node, error)
 func (s *Service) ReplacePlanNodes(ctx context.Context, planID uint, nodeIDs []uint) ([]uint, error)
@@ -171,7 +173,7 @@ Sentinel-ошибки (`models.go` рядом с существующими):
 - валидация (`validateNodeFields`, по образцу `validatePlanFields`) — в репозитории, не только в хендлере: экран — не единственный вызывающий; парсинг `inbound_ids` из TEXT-JSON — в репозитории (JSON unmarshal в `[]int`, ошибка → `ErrNodeInvalid`);
 - `UpdateNodeAdmin`: читает текущую строку (`ErrNodeNotFound`), сверяет `type` (`ErrNodeTypeProtected`), валидирует, при пустом `api_token` сохраняет прежний, затем `Save`; `updated_at` ведёт GORM;
 - `DeleteNode`: два `SELECT COUNT(*)` (`plan_nodes`, `subscription_nodes`) → при ненулевых счётчиках `ErrNodeInUse{Details}`, иначе `DELETE`; гонка не критична (один админ), FK-ошибку всё равно маппить в `ErrNodeInUse`; возвращает удалённую строку для ответа и аудита;
-- `ReplacePlanNodes`: план существует? (`ErrPlanNotFound`). Все `nodeIDs` существуют? (несуществующий → `ErrNodeInvalid` с `details.node_ids`). Дальше в одной транзакции: `DELETE FROM plan_nodes WHERE plan_id=?`, затем `INSERT` недостающих пар; повтор того же набора не меняет строки (идемпотентность проверяется тестом). Возвращает итоговый набор отсортированных `node_ids`;
+- `ReplacePlanNodes`: план существует? (`ErrPlanNotFound`). Все `nodeIDs` существуют? (несуществующий → `ErrNodeInvalid` с `details.node_ids`). Дальше в одной транзакции: удаляются только отвязанные ноды (`removed`), вставляются только новые (`added`); повтор того же набора не меняет строки (идемпотентность проверяется тестом). Возвращает итоговый набор отсортированных `node_ids`;
 - `GetPlanNodeIDs` — простой SELECT для GET-маршрута (возвращает `[]uint`,
   имя без «Count», потому что это список, а не счётчик);
 - `LinkNodeToPlan` в `nodes.go` не трогается (его потребители — бот); экран использует только `nodes_admin.go`.
@@ -181,15 +183,20 @@ Sentinel-ошибки (`models.go` рядом с существующими):
 ```go
 type NodeStore interface {
     ListNodeOverviews(ctx context.Context) ([]database.NodeOverview, error)
-    CreateNode(ctx context.Context, node *database.Node) error
+    GetNodeOverview(ctx context.Context, id uint) (database.NodeOverview, error)
+    CreateNodeAdmin(ctx context.Context, node *database.Node) error
     UpdateNodeAdmin(ctx context.Context, node *database.Node) error
     DeleteNode(ctx context.Context, id uint) (database.Node, error)
     ReplacePlanNodes(ctx context.Context, planID uint, nodeIDs []uint) ([]uint, error)
     GetPlanNodeIDs(ctx context.Context, planID uint) ([]uint, error)
+    GetNodeByID(ctx context.Context, id uint) (*database.Node, error)
 }
 ```
 
-`CreateNode` уже существует и удовлетворяет интерфейсу (переиспользуется, не дублируется). Маппинг sentinel'ов — ветки в общем `writeStoreError` (`admin/plans.go`): `ErrNodeNotFound`→404, `ErrNodeInvalid`→400, `ErrNodeTypeProtected`→409 `protected`, `ErrNodeInUse`→409 `in_use` (числа зависимостей — в `details`).
+`CreateNodeAdmin` оборачивает ботовый `CreateNode` валидацией и аудитом
+(переиспользуется, не дублируется); `GetNodeByID` нужен health-пингу —
+репозиторий возвращает ноду целиком, с токеном, но токен в ответ не идёт.
+Маппинг sentinel'ов — ветки в общем `writeStoreError` (`admin/plans.go`): `ErrNodeNotFound`→404, `ErrNodeInvalid`→400, `ErrNodeTypeProtected`→409 `protected`, `ErrNodeInUse`→409 `in_use` (числа зависимостей — в `details`).
 
 Runtime-применение изменений (2026-11-28): `POST/PUT/DELETE /admin/api/nodes*` пересобирают общий атомарный реестр `service.NodeRuntime` (хук `SetNodeRuntimeSync`, реализация — `nodeRuntimeSync` в `cmd/bot`), поэтому новый `host`/`api_token`/`inbound_ids` и смена `is_active` действуют без рестарта. Удаление ноды обновляет реестр только после физического удаления строки (guard `409 in_use` идёт раньше). Регрессии: `TestNodesAPI_UpdateAppliesRuntimeWithoutRestart`, `TestNodesAPI_DeleteAppliesRuntime`, `TestReconcilePlanSubscriptions_*`.
 
@@ -211,6 +218,9 @@ mux.HandleFunc("POST /admin/api/nodes", s.withAuth(s.handleCreateNode))
 mux.HandleFunc("PUT /admin/api/nodes/{id}", s.withAuth(s.handleUpdateNode))
 mux.HandleFunc("DELETE /admin/api/nodes/{id}", s.withAuth(s.handleDeleteNode))
 mux.HandleFunc("POST /admin/api/nodes/{id}/health", s.withAuth(s.handleNodeHealth))
+mux.HandleFunc("POST /admin/api/nodes/health/check", s.withAuth(s.handleNodeHealthCheck))
+mux.HandleFunc("GET /admin/api/nodes/health", s.withAuth(s.handleNodeHealthLast))
+mux.HandleFunc("GET /admin/api/nodes/{id}/live", s.withAuth(s.handleNodeLive))
 mux.HandleFunc("GET /admin/api/plans/{id}/nodes", s.withAuth(s.handleGetPlanNodes))
 mux.HandleFunc("PUT /admin/api/plans/{id}/nodes", s.withAuth(s.handlePutPlanNodes))
 ```
@@ -295,14 +305,14 @@ health-клиента — бейдж «без health-клиента» (не пу
 
 ## 9. Критерии приёмки
 
-- [x] `api_token` отсутствует в любом JSON-ответе и в текстах ошибок; есть `has_api_token`; пустая строка в `PUT` не затирает токен (тест). — проверено: admin/nodes.go:32-57 (DTO без токена), admin/nodes_test.go:49,69-70,190-199, TestUpdateNodeAdmin_KeepsTokenOnEmpty.
-- [x] `type` вне `{3x-ui, proxman, fetch}` и смена `type` отклоняются, а не пишутся в БД (тесты). — проверено: internal/database/nodes_admin.go:409-424,:197-198; TestUpdateNodeAdmin_RejectsTypeChange, admin/nodes_test.go:103-107,179-182.
-- [x] Удаление ноды с привязками блокируется `409 in_use` с числами планов и подписок (тесты на оба счётчика). — проверено: nodes_admin.go:244-258; admin/nodes_test.go:240-243, TestDeleteNode_Guards (plans+subscriptions).
-- [x] Список нод содержит `plans_count`/`subscriptions_count` без N+1 (один SQL). — проверено: nodes_admin.go:29-33 (один SELECT, коррелированные подзапросы); TestListNodeOverviews_CountsWithoutNPlusOne.
-- [x] `PUT /plans/{id}/nodes` идемпотентен и атомарен (транзакция; тест на повтор). — проверено: nodes_admin.go:295 (Transaction), :126-130 (только дифф); TestReplacePlanNodes (повтор — no-op, без аудита).
-- [x] Отвязка используемой ноды разрешена и оставляет `subscription_nodes` нетронутыми (панель не пишет в состояния). — проверено: TestReplacePlanNodes_UnlinkNodeWithSubscriptions; nodes_admin.go:120-131 (subscription_nodes не трогается).
-- [x] Health вызывает `xui.Client.Ping`, не открывает второй HTTP-клиент с другой логикой; для proxman/fetch отвечает `400 validation`. — проверено: admin/nodes.go:234-250; admin/nodes_test.go:368-373,383-396 (для proxman — тот же код-путь, отдельного теста нет).
-- [x] Все мутации пишут аудит `actor_type=admin`, `actor_id=0`; токен ни в одном снимке. — проверено: audit_log.go:924-949 (ActorAdmin,"0"), :904-921 (снимок с has_api_token); nodes_admin.go:171,223,276.
+- [x] `api_token` отсутствует в любом JSON-ответе и в текстах ошибок; есть `has_api_token`; пустая строка в `PUT` не затирает токен (тест). — проверено: admin/nodes.go:36-58 (DTO без токена), admin/nodes_test.go:49,69-70,190-199, TestUpdateNodeAdmin_KeepsTokenOnEmpty.
+- [x] `type` вне `{3x-ui, proxman, fetch}` и смена `type` отклоняются, а не пишутся в БД (тесты). — проверено: internal/database/nodes_admin.go:422-424,:206; TestUpdateNodeAdmin_RejectsTypeChange, admin/nodes_test.go:105-110,181-184.
+- [x] Удаление ноды с привязками блокируется `409 in_use` с числами планов и подписок (тесты на оба счётчика). — проверено: nodes_admin.go:256-289; admin/nodes_test.go:366-383 (TestNodesAPI_Delete), TestDeleteNode_Guards (plans+subscriptions).
+- [x] Список нод содержит `plans_count`/`subscriptions_count` без N+1 (один SQL). — проверено: nodes_admin.go:122-130 (один SELECT, коррелированные подзапросы); TestListNodeOverviews_CountsWithoutNPlusOne.
+- [x] `PUT /plans/{id}/nodes` идемпотентен и атомарен (транзакция; тест на повтор). — проверено: nodes_admin.go:321 (Transaction), :357-365 (только дифф); TestReplacePlanNodes (повтор — no-op, без аудита).
+- [x] Отвязка используемой ноды разрешена и оставляет `subscription_nodes` нетронутыми (панель не пишет в состояния). — проверено: TestReplacePlanNodes_UnlinkNodeWithSubscriptions; nodes_admin.go:312-386 (subscription_nodes не трогается).
+- [x] Health вызывает `xui.Client.Ping`, не открывает второй HTTP-клиент с другой логикой; для proxman/fetch отвечает `400 validation`. — проверено: admin/nodes.go:242-297; admin/nodes_test.go:464-522 (TestNodesAPI_Health; для proxman — тот же код-путь, отдельного теста нет).
+- [x] Все мутации пишут аудит `actor_type=admin`, `actor_id=0`; токен ни в одном снимке. — проверено: audit_log.go:1026-1041 (конструкторы, ActorAdmin,"0"), :1007-1022 (снимок с has_api_token); nodes_admin.go:178,247,301.
 - [x] `go test -race ./admin/` зелёный, `golangci-lint` без замечаний. — проверено: прогнано 2026-11-05: go test -race ./admin/ ./internal/database/ ./internal/bot/ ./cmd/bot/ — ok (74.5s); golangci-lint run ./... — 0 issues.
 
 ## 10. Файлы

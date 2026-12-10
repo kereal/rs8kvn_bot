@@ -31,7 +31,7 @@
 | Одновременный выбор Platega/Stars в UI | Нет | Отдельное продуктовое/юридическое решение |
 | Изменение схемы БД | **Не делается** | Вся интеграция ложится в существующие колонки |
 
-## 2. Non-goals
+## 2. Чего не делаем
 
 - Не менять поведение Platega (его callback, reuse ссылки, комиссия, chargeback).
 - Не вводить реестр провайдеров (`Provider`/`Quote`/`ValidateAmount`/`Checkout`/`Receipt`/`Reconciler`) — это переписывание Platega без выгоды.
@@ -50,7 +50,7 @@
 
 | # | Решение | Почему | Что отменяет |
 |---|---|---|---|
-| D1 | Два клиента Telegram: polling-инстанс **не трогаем** (ни объект, ни отсутствие таймаута у его http.Client), плюс отдельный payment-инстанс `tgbotapi.NewBotAPIWithClient(token, APIEndpoint, &http.Client{Timeout: 4 * time.Second})` | Единственный бот в коде создан через `tgbotapi.NewBotAPI` (main.go:215) на клиенте **без** таймаута; `GetUpdates` держит соединение 60 c (`BotUpdateTimeout=60`, internal/config/constants.go:34-35) через тот же `bot.Client`, поэтому любой общий таймаут < 60 c (4 c, 9 c) убивает long-poll. Payment-инстанс изолирован: окно pre-checkout 10 c закрывается бюджетом validation 4–5 c + таймаутом HTTP 4 c = < 10 c (§5.2). `pre_checkout_query` обязательно добавляется в `AllowedUpdates` (сейчас только `message`, `callback_query`, main.go:624-627). Общий инстанс намеренно не трогаем: клиент без таймаута — текущее поведение; если таймаут когда-либо добавится, он обязан превышать `BotUpdateTimeout` (напр. 75 c), иначе polling уйдёт в цикл переподключений | «общий `NewBotAPIWithClient` с 9 s для всего бота» — такого кода в репозитории нет, а правило несовместимо с long-poll 60 c и остаётся неприменённым (5.2, этап 5, чек-лист #22 прежнего плана) |
+| D1 | Два клиента Telegram: polling-инстанс **не трогаем** (ни объект, ни отсутствие таймаута у его http.Client), плюс отдельный payment-инстанс `tgbotapi.NewBotAPIWithClient(token, APIEndpoint, &http.Client{Timeout: 4 * time.Second})` | Единственный бот в коде создан через `tgbotapi.NewBotAPI` (main.go:215) на клиенте **без** таймаута; `GetUpdates` держит соединение 60 c (`BotUpdateTimeout=60`, internal/config/constants.go:34-35) через тот же `bot.Client`, поэтому любой общий таймаут < 60 c (4 c, 9 c) убивает long-poll. Payment-инстанс изолирован: окно pre-checkout 10 c закрывается бюджетом validation 4 c (`bot.PreCheckoutTimeout`) + таймаутом HTTP 4 c = < 10 c (§5.2). `pre_checkout_query` обязательно добавляется в `AllowedUpdates` (сейчас только `message`, `callback_query`, main.go:624-627). Общий инстанс намеренно не трогаем: клиент без таймаута — текущее поведение; если таймаут когда-либо добавится, он обязан превышать `BotUpdateTimeout` (напр. 75 c), иначе polling уйдёт в цикл переподключений | «общий `NewBotAPIWithClient` с 9 s для всего бота» — такого кода в репозитории нет, а правило несовместимо с long-poll 60 c и остаётся неприменённым (5.2, этап 5, чек-лист #22 прежнего плана) |
 | D2 | Активный провайдер = `cfg.PaymentProvider` (`platega` по умолчанию \| `telegram_stars`). Существующий `service.PaymentProvider` (Platega-типы) не меняем, реестра нет | 5 гвардов `o.payment == nil` (order.go:561,903,1105,1189,1417) и Platega-специфичные типы не должны ломаться. Stars-ветка обязана обходить эти гарды ранним return (§4.4, §5.1 шаг 0) | `payment.Provider`, `Quote`, `ValidateAmount`, `Checkout`, `CheckoutKind`, `Receipt`, `Reconciler`, `Refunder` (§4.1 прежнего плана) |
 | D3 | **Invoice отправляет бот-слой.** Сервис создаёт pending-заказ, ставит локальный TTL и возвращает `PaymentInfo{Provider:"telegram_stars", ExpiresAt}` + `*database.Order` | Бот уже знает `chat_id`, `product` и получает `message_id` invoice из ответа `Send` — не нужно хранить его в БД; `payment.TelegramAPI` в сервисе не нужен | `payment.TelegramAPI{Send,Request,MakeRequest}` в сервисе, `Checkout` DTO, `payment_url = stars:<id>:<msg>` |
 | D4 | `provider_payment_id` (charge ID) Stars пишется **в том же CAS**, что и `status='paid'` | Отдельный attach+paid UPDATE делает CAS no-op (CAS смотрит `status IN ('pending','expired')`, orders.go:410) | Двухшаговый attach (§5.3 прежнего плана) |
@@ -115,13 +115,23 @@ FindPendingPaymentOrder(ctx context.Context, subscriptionID, productID uint, pro
 // paymentExpiresAt != nil → срок проставляется атомарно в той же tx, что и
 // INSERT pending (Stars: локальный TTL). nil → прежнее поведение Platega
 // (срок приходит из ответа провайдера через SavePaymentDetails).
-FindOrCreatePendingPaymentOrder(ctx context.Context, subscriptionID, productID uint, provider string, amountCents int64, currency string, paymentExpiresAt *time.Time, now time.Time) (*Order, error)
+// Второй bool — «заказ только что создан» (признак нового, а не существующего).
+FindOrCreatePendingPaymentOrder(ctx context.Context, subscriptionID, productID uint, provider string, amountCents int64, currency string, paymentExpiresAt *time.Time, now time.Time) (*Order, bool, error)
 
-// 2) Stars: charge ID и fee=0 пишутся в том же UPDATE, что и status='paid'
-ConfirmOrderPaidCAS(ctx context.Context, orderID uint, paidAt, activatedAt time.Time, sub *Subscription, product *Product, applyPlan ApplyPlanInTxFn, callbackAmountCents int64, providerPaymentID string, providerFeeCents *int64) (bool, error)
+// 2) Stars: charge ID и fee=0 пишутся в том же UPDATE, что и status='paid'.
+// Позже (2026-11-25) позиционные аргументы собраны в структуру:
+// ConfirmOrderPaidCAS(ctx context.Context, p ConfirmPaidOrderParams) (bool, error)
+// ConfirmPaidOrderParams{OrderID, PaidAt, ActivatedAt, Subscription, Product,
+// ApplyPlan ApplyPlanInTxFn, CallbackAmountCents, ProviderPaymentID string,
+// ProviderFeeCents *int64}
 
-// 3) refund пишет своё audit-событие, chargeback — своё
-CancelPaidOrderAndDowngradeCAS(ctx context.Context, provider string, providerPaymentID string, now time.Time, freePlanID uint, applyPlan ChargebackPlanInTxFn, auditFn func(*Order, *Subscription, bool) *AuditLog) (*ChargebackResult, error)
+// 3) refund пишёт своё audit-событие, chargeback — своё.
+// Позже (2026-11-25) параметры собраны в структуру, а ChargebackPlanInTxFn
+// переименован в DowngradePlanInTxFn:
+// CancelPaidOrderAndDowngradeCAS(ctx context.Context, p CancelPaidOrderParams) (*ChargebackResult, error)
+// CancelPaidOrderParams{Provider, ProviderPaymentID string, Now time.Time,
+// FreePlanID uint, ApplyPlan DowngradePlanInTxFn,
+// Audit func(*Order, *Subscription, bool) *AuditLog}
 ```
 
 Детали реализации:
@@ -187,12 +197,12 @@ func BuildInvoice(p InvoiceParams) (tgbotapi.InvoiceConfig, error)
 | `RequestPayment` | Ветка Stars (5.1) при `activeProvider()==telegram_stars` — **ранний return** до гарда `o.payment == nil` (order.go:561) и до всех Platega-проверок (reuse ссылки `ProviderPaymentID != "" && PaymentURL != ""`, `MarkPaymentCreationUncertain`, `CreateTransaction`): в Stars-only режиме Platega-клиента нет, а `payment_url` Stars пустой, поэтому Platega-путь неприменим. Platega-ветка не меняется. `PaymentInfo` не расширяется: Stars → `{Provider:"telegram_stars", ExpiresAt:...}` |
 | `ConfirmStarsPayment(ctx, chargeID, payload string, amount int64, currency string, telegramID int64) (*PaymentConfirmation, error)` | Provider-aware подтверждение: заказ по payload, проверки provider/currency/amount/владельца, один CAS (D4, D5) |
 | `ValidateStarsPreCheckout(ctx, payload string, telegramID int64, amount int64, currency string) error` | Проверки pre-checkout без побочных эффектов; nil = OK |
-| `RefundStarsOrder(ctx, orderID uint) error` | Telegram-first refund, затем CAS cancel+downgrade с `AuditPaymentRefunded` (5.4) |
+| `RefundStarsOrder(ctx, orderID uint) (*StarsRefundResult, error)` | Telegram-first refund, затем CAS cancel+downgrade с `AuditPaymentRefunded` (5.4) |
 | Общий хвост подтверждения | Хвост `confirmPayment` (syncSvc-guard → загрузка product/sub → CAS → invalidate кэша → `notifyAdminPaid` → `SyncSubscription`) выносится в private-метод и используется обеими ветками. Поведение Platega не меняется |
 | `ReconcilePendingOrders` | Guard `if o.payment == nil && activeProvider()!=telegram_stars { return nil }` — иначе Stars-pending не истечёт. Внутри `reconcilePendingOrder` Platega-ветка при `o.payment == nil` → skip; Stars-ветка (order.go:1244-1247) — локальный expiry |
 | `SyncProviderFees`, `CancelPaymentByProvider` | Без изменений: fee-очередь provider-scoped, chargeback — только Platega |
 
-### 4.5 Bot (`internal/bot`)
+### 4.5 Бот (`internal/bot`)
 
 `interfaces.BotAPI` уже содержит `Send` и `Request` — payment-инстанс его реализует, новых интерфейсов не нужно.
 
@@ -203,10 +213,10 @@ func BuildInvoice(p InvoiceParams) (tgbotapi.InvoiceConfig, error)
 | `normalizeCommand` + dispatch (handler.go:38-40,711-752) | Команды `paysupport`, `terms`, `refund` |
 | `handleBuyProduct` (subscription_handler.go:421+) | Ветка Stars: invoice вместо URL-кнопки (5.1). Карточка редактируется на месте (`NewEditMessageText`), как в Platega-ветке |
 | `handleBuyPremiumList` (subscription_handler.go:387) | При `provider=telegram_stars` список тарифов фильтруется по `currency='XTR'` (M1): иначе активные RUB-товары видны, а покупка упирается в fail-closed ошибку |
-| `callback.go` | Callback `stars_invoice_back_<msg_id>_<product_id>`: удалить invoice-сообщение, вернуть карточку к списку тарифов |
+| `callback.go` | Роутинг callback'ов `stars_accept_*` и `stars_invoice_back_<buyer_telegram_id>_<invoice_msg_id>_<order_id>` (разбор и обработка — в `stars_callback.go`) |
 | `admin.go` | `HandleRefund` — admin-only `/refund <order_id>` (5.4) |
 
-## 5. Stars flow
+## 5. Поток Stars
 
 ### 5.1 Покупка
 
@@ -229,20 +239,22 @@ func BuildInvoice(p InvoiceParams) (tgbotapi.InvoiceConfig, error)
 
 7. `stars.BuildInvoice(...)` → `tgbotapi.InvoiceConfig` (4.3).
 8. `paymentBot.Send(invoice)` → `message_id`.
-   - Ошибка отправки → `showBuyError` с **отдельным** текстом (M5): «Не удалось отправить счёт. Попробуйте снова через несколько минут.» — не `MsgPaymentInProgress`: счёт фактически не отправлен. Денег не списано, заказ остаётся `pending` и истечёт по TTL; до истечения повторный клик даст «счёт уже отправлен» — формулировки различают эти два случая.
-9. Карточка тарифа **редактируется на месте** в «Счёт отправлен ниже» + кнопка «⬅️ Назад» с `callback_data = stars_invoice_back_<message_id>_<product_id>`. Invoice — **отдельное сообщение** (паттерн QR из AGENTS.md: Open = новое сообщение, карточка остаётся под ним).
+   - Ошибка отправки → `showBuyError` с **отдельным** текстом (M5): «Не удалось отправить счёт. Попробуйте снова через несколько минут.» — не `MsgPaymentInProgress`: счёт фактически не отправлен. Денег не списано, заказ сразу переводится в `expired` (R6), чтобы повторный клик создал новый заказ, а не уперся в «счёт уже отправлен».
+9. Карточка тарифа **редактируется на месте** в «Счёт отправлен ниже» + кнопка «⬅️ Назад» с `callback_data = stars_invoice_back_<buyer_telegram_id>_<invoice_msg_id>_<order_id>`. Invoice — **отдельное сообщение** (паттерн QR из AGENTS.md: Open = новое сообщение, карточка остаётся под ним).
 10. Текст карточки дополнит строку про комиссию (у Stars её нет) и строку согласия: «Оплачивая счёт, вы принимаете Пользовательское соглашение (/terms)».
 
-**Back-callback (`stars_invoice_back_<message_id>_<product_id>`)**
+**Обратный колбэк (`stars_invoice_back_<buyer_telegram_id>_<invoice_msg_id>_<order_id>`)**
 
-11. Удалить **только** invoice-сообщение по `message_id` (best-effort, при ошибке — `Warn`).
-12. Отредактировать карточку обратно в список тарифов (переиспользовать рендер ветки `buy_premium_list`, callback.go:93). Карточку не пересоздавать — иначе появляется дубль.
+11. Нажатие принимается только от покупателя (`buyer_telegram_id`); чужие нажатия игнорируются.
+12. Pending-заказ Stars истекается сразу (`ExpirePendingOrder`), чтобы повторная покупка создала новый заказ, а не уперлась в «счёт уже отправлен». Владение заказом проверяется по хранилищу (callback_data не доказывает владение). Если истечение не удалось — invoice-сообщение **не удаляется**, чтобы «счёт уже отправлен» оставалось правдой, а заказ истечёт по TTL.
+13. Удалить **только** invoice-сообщение по `invoice_msg_id` (best-effort, при ошибке — `Warn`).
+14. Отредактировать карточку обратно в список тарифов (переиспользовать рендер ветки `buy_premium_list`, callback.go:93). Карточку не пересоздавать — иначе появляется дубль.
 
 Ошибки сервиса мапятся на существующие тексты: `ErrPaymentAlreadyInProgress` → `MsgPaymentInProgress` (для Stars формулировка «счёт отправлен ранее», без упоминания ссылки).
 
 ### 5.2 Pre-checkout
 
-1. Отдельная ветка `HandleUpdate` **до** rate-limiter и обработки команд; собственный `ctx` с таймаутом **5 c** на validation: бюджет pre-checkout — validation 4–5 c + HTTP 4 c (payment-клиент, D1) = < 10 c (окно Telegram).
+1. Отдельная ветка `HandleUpdate` **до** rate-limiter и обработки команд; собственный `ctx` с таймаутом **4 c** (`bot.PreCheckoutTimeout`) на validation: бюджет pre-checkout — validation 4 c + HTTP 4 c (payment-клиент, D1) = < 10 c (окно Telegram).
 2. `OrderService.ValidateStarsPreCheckout(ctx, payload, telegramID, amount, currency)`:
    - payload → десятичный `order.ID` → `GetOrderByID`; заказ не найден → ошибка;
    - `order.PaymentProvider == "telegram_stars"`;
@@ -266,7 +278,7 @@ func BuildInvoice(p InvoiceParams) (tgbotapi.InvoiceConfig, error)
 4. Уведомление пользователю: `BuildPaidUserNotification(ctx, order)` → текст → `paymentBot.Send`; при ошибке — `NotifyPaymentIssue` (как web.go:538-551).
 5. Ошибка после списания (подписка удалена, БД недоступна) → `NotifyPaymentIssue` + пользователю «обратитесь в /paysupport»; возврат — вручную `/refund`.
 
-### 5.4 Refund
+### 5.4. Возврат
 
 Точка входа — admin-команда `/refund <order_id>` (`isAdmin`, admin.go:107-120 — тот же паттерн, что у `/del`).
 
@@ -304,8 +316,8 @@ func BuildInvoice(p InvoiceParams) (tgbotapi.InvoiceConfig, error)
 | Карточка покупки | «После оплаты тариф активируется автоматически… _Платёжная система может дополнительно взимать комиссию._» | Без строки про комиссию; строка «Оплачивая счёт, вы принимаете Пользовательское соглашение (/terms)» |
 | После покупки | Ссылка в кнопке | Invoice — отдельное сообщение; карточка редактируется на «Счёт отправлен ниже» + «⬅️ Назад» |
 | `MsgPaymentInProgress` | «Откройте ссылку, отправленную ранее…» | «Нажмите на счёт, отправленный ранее…» (без упоминания ссылки) |
-| Ошибка отправки invoice (Stars) | — | Новый ключ: «Не удалось отправить счёт. Попробуйте снова через несколько минут.» — заказ остаётся `pending` и истечёт по TTL (M5) |
-| Back после invoice | — | Удаляется **только** invoice-сообщение; карточка возвращается к списку тарифов |
+| Ошибка отправки invoice (Stars) | — | Новый ключ: «Не удалось отправить счёт. Попробуйте снова через несколько минут.» — pending-заказ сразу истекается, retry создаёт новый заказ (M5, R6) |
+| «Назад» после invoice | — | Удаляется **только** invoice-сообщение; карточка возвращается к списку тарифов; pending-заказ при этом истекается (повторная покупка создаёт новый заказ) |
 
 ### 6.1 Форматтеры суммы
 
@@ -332,8 +344,10 @@ func BuildInvoice(p InvoiceParams) (tgbotapi.InvoiceConfig, error)
 | `internal/bot/handler.go` | `paymentBot` + `SetPaymentBot` (под мьютексом: фоновый ретрай восстановления переключает payment-инстанс на живой), dispatch `pre_checkout_query` и `message.successful_payment`, команды `paysupport`/`terms`/`refund` |
 | `internal/bot/stars_flow.go` | Stars buy-flow (вынесен из subscription_handler.go), отправка invoice, карточка «Счёт отправлен ниже», фильтр списка тарифов по `currency='XTR'` при provider=stars (M1), текст ошибки отправки invoice (M5), bounded set отправленных invoice |
 | `internal/bot/keyboard_builder.go` | Currency-aware цена, клавиатура Stars-карточки |
-| `internal/bot/callback.go` | `stars_accept_<order_id>_<product_id>_<card_chat_id>_<card_msg_id>`, `stars_invoice_back_<buyer_telegram_id>_<invoice_msg_id>_<order_id>` |
-| `internal/bot/admin.go` | `HandleRefund` (`/refund <order_id>`) |
+| `internal/bot/callback.go` | Роутинг Stars-callback'ов: `stars_accept_<order_id>_<product_id>_<card_chat_id>_<card_msg_id>`, `stars_invoice_back_<buyer_telegram_id>_<invoice_msg_id>_<order_id>` (разбор — в `stars_callback.go`) |
+| `internal/bot/stars_callback.go` | Разбор и обработка Stars-callback'ов (accept / invoice back), истечение pending-заказа на «Назад» |
+| `internal/bot/stars_keyboard.go` | Клавиатура согласия с Terms для Stars (`StarsTermsAccept`) |
+| `internal/bot/admin_stars.go` | `HandleRefund` (`/refund <order_id>`) |
 | `internal/bot/command.go` | `HandlePaySupport`, `HandleTerms` (тексты уже есть в `legal_docs.go`) |
 | `internal/bot/messages.go` | Текст `MsgPaymentInProgress` для Stars (новый ключ, чтобы не ломать Platega) + ключ ошибки отправки invoice (M5) |
 | `internal/testutil/` | Fake `OrderRepository` под новые сигнатуры + fake payment API (`Send`/`Request`/`MakeRequest`) |
@@ -343,7 +357,7 @@ func BuildInvoice(p InvoiceParams) (tgbotapi.InvoiceConfig, error)
 
 Миграция БД: **не делается.**
 
-## 8. Implementation plan
+## 8. План реализации
 
 | Этап | Содержание | Проверка |
 |---|---|---|
@@ -398,7 +412,7 @@ go test -race ./...
 | Stars повторный клик при живом pending | service | `ErrPaymentAlreadyInProgress`, второй invoice не создан |
 | Stars: ошибка отправки invoice | bot | карточка с ошибкой (**отдельный** текст, не «счёт уже отправлен»), заказ `pending`, истечёт по TTL |
 | RUB-товар при `provider=telegram_stars` | bot/service | в списке тарифов не показывается (фильтр `currency='XTR'`, M1); прямой buy → fail-closed ошибка |
-| Pre-checkout valid | bot/service | `OK=true` |
+| Pre-checkout валиден | bot/service | `OK=true` |
 | Pre-checkout: чужой user / неверная сумма / неверная валюта / provider≠stars / заказ не найден / заказ `paid` | bot/service | `OK=false`, ответ отправлен **всегда** |
 | Pre-checkout: ошибка БД | bot | `OK=false`, не «тихий» pre-checkout |
 | successful_payment первый | service | `paid`, `provider_payment_id`=charge ID, `provider_fee_cents=0`, подписка продлена, audit `payment_confirmed` + `subscription_renewed` |
@@ -418,10 +432,10 @@ go test -race ./...
 | `/paysupport`, `/terms` | bot | отвечают |
 | Конфиг | config | `PAYMENT_ENABLED=false` + `PAYMENT_PROVIDER=platega` (default) без кредов — ок (регрессия B1: `.env.example` остаётся валидным); platega + `PLATEGA_CALLBACK_ENABLED` без кредов — ошибка; stars без Platega-кредов — ок; stars + `PLATEGA_CALLBACK_ENABLED` без кредов — ошибка; неизвестный provider — ошибка; `STARS_INVOICE_TTL` ≤ 0 — ошибка |
 | Формат цены XTR | utils/service | `199 XTR`, `2 300 XTR` — не «1,99 XTR» и не «₽» |
-| Invoice + Back | bot | удалено только invoice-сообщение, карточка вернулась к списку, дублей нет |
+| Invoice + Back | bot | удалено только invoice-сообщение, карточка вернулась к списку, дублей нет; pending-заказ истёкся (при сбое истечения invoice остаётся) |
 | Polling не сломан | cmd/bot | payment-инстанс и polling-инстанс — разные `http.Client` |
 
-## 10. Rollout, rollback, compliance
+## 10. Раскатка, откат, соответствие
 
 ### 10.1 Переключение на Stars
 
@@ -434,7 +448,7 @@ go test -race ./...
 7. Smoke: buy → invoice → pre-checkout `OK=true` → оплата → продление + уведомление; повторный клик → «счёт уже отправлен»; `/refund <id>` → `canceled` + `payment_refunded`.
 8. **Держать legacy callback доступным на окно settlement:** `PLATEGA_CALLBACK_ENABLED=true`, пока старые Platega-заказы рассчитываются (в т.ч. опоздавшие оплаты в течение TTL ссылок). После расчёта: `PLATEGA_CALLBACK_ENABLED=false`, Platega-креды ротируются по регламенту секретов.
 
-### 10.2 Rollback
+### 10.2. Откат
 
 1. `PAYMENT_ENABLED=false` — продажи остановлены, новые Stars-invoice не создаются; legacy Platega-callback продолжает работать при `PLATEGA_CALLBACK_ENABLED=true`.
 2. Уже оплаченные Stars-заказы не откатываются; возврат — `/refund <order_id>`.
@@ -455,7 +469,7 @@ go test -race ./...
 | 1 | Схема БД не меняется: `payment_provider`, `provider_payment_id`, `payment_expires_at`, `payment_creation_uncertain`, `provider_fee_cents` достаточно | ✓ проверено по миграциям: `provider_payment_id`=017, `payment_url/payment_expires_at/payment_creation_uncertain`=031, индексы=034, `provider_fee_cents/callback_amount_cents`=035 |
 | 2 | Активный provider из конфига; Platega-flow не переписывается; реестра провайдеров нет | D2, §4.4 |
 | 3 | Polling-инстанс не трогаем (ни объект, ни отсутствие таймаута у его клиента); payment-клиент (4 c) — отдельный инстанс; `AllowedUpdates += pre_checkout_query` | D1, этап 7 |
-| 4 | Pre-checkout: ctx 5 c (validation), validation + HTTP 4 c = < 10 c, `OK=false` при любой ошибке | §5.2, этап 5 |
+| 4 | Pre-checkout: ctx 4 c (validation, `bot.PreCheckoutTimeout`), validation + HTTP 4 c = < 10 c, `OK=false` при любой ошибке | §5.2, этап 5 |
 | 5 | Сумма Stars — целое число Stars, точное равенство, fee=0; Platega-парсер не применяется | D5, §5.2–5.3 |
 | 6 | Charge ID и `status='paid'` — одна транзакция | D4, §4.2 |
 | 7 | `payment_creation_uncertain` Stars не выставляет + TTL проставляется атомарно в tx создания → нет вечной блокировки покупок | D8, §4.2, §5.1 |

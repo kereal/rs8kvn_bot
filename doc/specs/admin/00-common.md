@@ -11,7 +11,7 @@
 | 01 | [01-products.md](01-products.md) | Продукты | — |
 | 02 | [02-nodes.md](02-nodes.md) | Ноды и привязки к планам | — |
 | 03 | [03-invites.md](03-invites.md) | Инвайты | — |
-| 04 | [04-subscriptions.md](04-subscriptions.md) | Подписки (чтение + 3 операции) | `RevokeSubscription`, `ResetSubscriptionTraffic` |
+| 04 | [04-subscriptions.md](04-subscriptions.md) | Подписки (чтение + 5 операций) | `RevokeSubscription`, `ResetSubscriptionTraffic` |
 | 05 | [05-orders.md](05-orders.md) | Заказы (чтение) | — |
 | 06 | [06-broadcasts.md](06-broadcasts.md) | Рассылки | три метода репозитория рассылок |
 | 07 | [07-audit-log.md](07-audit-log.md) | Журнал аудита (чтение) | — |
@@ -26,7 +26,7 @@
 sync-queue и trials).
 
 > **Деплой заблокирован** до закрытия
-> [`doc/admin-production-readiness.md`](../../admin-production-readiness.md):
+> [`doc/archive/admin-production-readiness.md`](../../archive/admin-production-readiness.md):
 > статус «готово к продакшну» снят 2026-11-28 после аудита ветки
 > `feat/admin-panel-svelte`.
 

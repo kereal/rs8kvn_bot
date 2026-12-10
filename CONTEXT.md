@@ -16,7 +16,8 @@ Telegram-бот для раздачи VPN-подписок (VLESS+Reality+Vision
 ## Сущности домена
 
 - **Subscription** — подписка пользователя: связь Telegram-ID с клиентом на нодах, лимитами и сроком.
-  Состояния: `active` / `revoked` / `expired`. Поля `Devices` и `Ips` — JSON-массивы для аналитики клиентов.
+  Состояния: `active` / `revoked` / `expired`; `paused` зарезервирован в модели, но в коде не используется,
+  `canceled` зарезервирован аналогично (см. `internal/database/models.go`). Поля `Devices` и `Ips` — JSON-массивы для аналитики клиентов.
 - **Plan** — тарифный план (Free, Trial, платные). Определяет лимиты трафика/устройств и срок.
 - **Product** — платный продукт, привязанный к Plan (имя, цена, `DurationDays`).
 - **Order** — событие покупки с трекингом оплаты. Состояния: `pending` / `paid` / `expired` / `canceled`.
@@ -35,8 +36,10 @@ Telegram-бот для раздачи VPN-подписок (VLESS+Reality+Vision
   асинхронно через Sync → отдача ссылки. Двухфазное удаление: `revoked` → депровизионировать → физически удалить.
 - **Subscription aggregation** — `subserver` собирает конфиги с активных нод параллельно (bounded concurrency),
   детектит формат (JSON/Clash/Base64/Plain), агрегирует трафик и `subscription-userinfo`, кэширует по `subID`.
-- **SyncMachine** — фоновая сверка состояния подписок на нодах: `Reconcile` (структурная фаза, синхронно-обязательна),
-  `SyncPendingNodes` / `SyncSubscription` (best-effort, retry с эксп. откатом), `ReconcileOrphanedClients`.
+- **SyncService** (`internal/service/sync.go`) — фоновая сверка состояния подписок на нодах:
+  `ReconcilePlanNodes` (структурная фаза, синхронно-обязательна),
+  `SyncPendingNodes` / `SyncSubscription` (best-effort, retry с эксп. откатом);
+  `ReconcileOrphanedClients` — на `SubscriptionService`.
 - **Order lifecycle** — `Create` → `Activate` (привязка/продление подписки) → `Expire`.
 
 ## Инфраструктурные понятия (тоже часть домена)

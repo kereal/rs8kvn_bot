@@ -7,8 +7,9 @@
 ## Контекст
 
 Панель — второстепенная часть бота: один администратор, локальный доступ,
-реальная SQLite. Реализованы 10 экранов (состояние, планы, ноды, продукты,
-инвайты, триалы, рассылки, заказы, подписки, журнал аудита) и без общего
+реальная SQLite. Реализованы 11 экранов (состояние, планы, ноды, продукты,
+инвайты, триалы, рассылки, заказы, подписки, очередь синхронизации,
+журнал аудита) и без общего
 контракта каждый решал бы одни и те же вопросы заново: что можно менять, как
 выглядит список, какие коды ошибок, откуда берётся аудит.
 
@@ -35,12 +36,12 @@
 | `plans` | CRUD | `plans_admin.go` | `free`/`trial` переименовать и удалить нельзя; `trial` нельзя выключить; план с продуктами/подписками — `409 in_use` |
 | `products` | CRUD | `products_admin.go` | удаление при активных подписках — `409 in_use`; `plan_id` обязан существовать |
 | `nodes` | CRUD, `api_token` write-only | `nodes_admin.go` | удаление при привязках `plan_nodes` или `subscription_nodes` — `409 in_use`; секрет не читается никогда |
-| `plan_nodes` | CRUD (привязки) | `plan_nodes_admin.go` | пара (plan, node) уникальна — `409`; добавлять неактивную ноду можно, но UI помечает |
+| `plan_nodes` | CRUD (привязки) | `nodes_admin.go` | пара (plan, node) уникальна — `409`; добавлять неактивную ноду можно, но UI помечает |
 | `invites` | CRUD (создать/отозвать) | `invites_admin.go` | использованный инвайт не удаляется, только помечается |
-| `subscriptions` | **чтение** + 3 операции | `SubscriptionService` | никогда прямая запись в таблицу |
+| `subscriptions` | **чтение** + 5 операций (`plan`, `revoke`, `reset-traffic`, `sync`, `delete`) | `SubscriptionService` | никогда прямая запись в таблицу |
 | `orders` | **чтение** | SQL-репозиторий | — |
 | `subscription_nodes` | **чтение** | SQL-репозиторий | — |
-| `broadcasts` | **единственный владелец**: CRUD + расписание + отмена + повтор через очередь БД | `broadcast_admin.go` | `running` нельзя править или удалять — `409 in_use`; ботовские `/broadcast` и `/broadcasts` удалены |
+| `broadcasts` | **единственный владелец**: CRUD + расписание + отмена + повтор через очередь БД | `broadcasts_admin.go` | `running` нельзя править или удалять — `409 in_use`; ботовские `/broadcast` и `/broadcasts` удалены |
 | `audit_log` | **чтение** | `audit_log_repo.go` | append-only, панель только фильтрует |
 
 Общее правило: **панель меняет конфигурацию, но не состояния.** Любое поле,
@@ -116,7 +117,7 @@
 
 | # | Решение |
 |---|---|
-| P25 | Общие компоненты в `src/lib/`: `Table`, `Modal` (`<dialog>`), `Field`, `Badge`, `Pagination`, `EmptyState`, `Notice`. Никаких UI-китов и CSS-фреймворков |
+| P25 | Общие компоненты в `src/lib/`: `Modal` (`<dialog>`), `SortableTh`, `Chevron`, `GlobalSearch`; общие хелперы — `api.js`, `format.js`, `latest.js`, `types.js`. Никаких UI-китов и CSS-фреймворков |
 | P26 | Модалка — для сущностей ≤ 12 полей. Отдельная страница (`#/subscriptions/42`) — там, где есть история, связанные строки и несколько операций |
 | P27 | Каждый список умеет четыре состояния: загрузка, пусто, ошибка, «только чтение» (бейдж). Деструктив — подтверждение с перечнем зависимостей из `details` |
 | P28 | Никакого polling и WebSocket: кнопка «Обновить» + перезагрузка списка после мутации; рядом с кнопкой — «Обновлено в HH:MM» последней успешной загрузки. `401` → `api.js` очищает токен и посылает одно DOM-событие `admin-unauthorized`, `App.svelte` по нему возвращает интерфейс на экран входа. На `403`, `500` и сетевых ошибках сессия не сбрасывается |
@@ -150,10 +151,11 @@
 | Экран | Маршрут | Форма ответа вместо P7/P11 (и причина) |
 |---|---|---|
 | Планы | `GET /admin/api/plans` | `{"items":[…]}` без `total` — список тарифов небольшой и стабильный, клиент фильтрует сам (расширяет P7: has-строки `whole list` без обязательного `total`) |
+| Планы | `POST /admin/api/plans` | `201` + `{"id":N}` — создание перезапрашивает список, эхо id достаточно |
 | Планы | `PUT/DELETE /admin/api/plans/{id}` | `{"ok":true}` — UI после мутации перезапрашивает список; удалённую строку нечего эхо-возвращать |
 | Подписки | `DELETE /admin/api/subscriptions/{id}` | `{"id":N,"deleted":true}` — эхо главного ключа достаточно для обновления списка |
 | Подписки | `POST /admin/api/subscriptions/{id}/sync` | `{"subscription":{...},"warning":"…"}` — нужен флаг частичного успеха, объект не «изменённый» |
-| Подписки | `POST /admin/api/subscriptions/{id}/traffic` | счётчики трафика (не сама подписка) — операция возвращает измерение, а не сущность |
+| Подписки | `GET /admin/api/subscriptions/{id}/traffic` | счётчики трафика (`reset_nodes`/`failed_nodes`, не сама подписка) — операция возвращает измерение, а не сущность |
 | Рассылки | `DELETE /admin/api/broadcasts/{id}` | `{"id":N,"deleted":true}` — то же, что подписки |
 | Рассылки | `POST /admin/api/broadcasts/{id}/deactivate-blocked` | `{"targets":N,"revoked":N,"failed":N}` — сводка прогона, а не сущность |
 
@@ -207,8 +209,8 @@
 ## Статус реализации (2026-11-06)
 
 Все пункты раздела «Последствия» реализованы: `SubscriptionService.RevokeSubscription`
-(`internal/service/subscription.go:493`), `SyncService.ResetSubscriptionTraffic`
-(`internal/service/sync.go:1399`, маршрут `POST /admin/api/subscriptions/{id}/reset-traffic`),
+(`internal/service/subscription.go:527`), `SyncService.ResetSubscriptionTraffic`
+(`internal/service/sync.go:1490`, маршрут `POST /admin/api/subscriptions/{id}/reset-traffic`),
 `UpdateBroadcastDraft`/`DeleteBroadcast`/`CountBroadcastAudience`
 (`internal/database/broadcasts_admin.go`), конструкторы аудита для планов,
 продуктов, нод, привязок, инвайтов и рассылок — в `internal/database/audit_log.go`.

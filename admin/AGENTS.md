@@ -1,164 +1,165 @@
-# Admin panel — conventions for agents
+# Админ-панель — соглашения для агентов
 
-Local administration panel for the bot. **Secondary to the bot**: keep it small.
-The panel reads and edits the bot's SQLite database through the Go API in this
-directory; it never talks to the database directly.
+Локальная административная панель бота. **Вторична по отношению к боту**: держи её
+маленькой. Панель читает и редактирует SQLite-базу бота через Go-API в этом
+каталоге; напрямую с базой она не работает.
 
-Binding rules live in [`doc/adr/0002-admin-panel-contract.md`](../doc/adr/0002-admin-panel-contract.md):
-access model, per-entity write matrix, API envelope, units, secrets, mutation
-boundaries, deletion policy, test expectations and the screen checklist. Read it
-before adding a screen; this file only covers mechanics.
+Обязательные правила живут в [`doc/adr/0002-admin-panel-contract.md`](../doc/adr/0002-admin-panel-contract.md):
+модель доступа, матрица записи по сущностям, конверт API, единицы, секреты, границы
+мутаций, политика удаления, ожидания от тестов и чек-лист экрана. Читай его перед
+добавлением экрана; этот файл описывает только механику.
 
-## Stack (pin, do not add alternatives)
+## Стек (зафиксирован, альтернативы не добавлять)
 
-| Layer | Choice |
+| Слой | Выбор |
 |---|---|
-| Framework | Svelte 5 (runes: `$state`, `$derived`, `$props`, `$effect`) |
-| Build | Vite 7 + `@sveltejs/vite-plugin-svelte` 6 |
-| Routing | `src/App.svelte` route map + URL hash — **no router package** |
-| UI | hand-written components + `src/app.css` — **no UI kit, no Tailwind** |
-| HTTP | `fetch` via `src/lib/api.js` |
-| Backend | `package admin` (this directory), `net/http` `ServeMux` patterns |
+| Фреймворк | Svelte 5 (руны: `$state`, `$derived`, `$props`, `$effect`) |
+| Сборка | Vite 7 + `@sveltejs/vite-plugin-svelte` 6 |
+| Маршрутизация | карта маршрутов в `src/App.svelte` + URL-хеш — **без пакета-роутера** |
+| UI | самописные компоненты + `src/app.css` — **без UI-kit, без Tailwind** |
+| HTTP | `fetch` через `src/lib/api.js` |
+| Бэкенд | `package admin` (этот каталог), `net/http` и паттерны `ServeMux` |
 
-Adding a second UI framework, CSS framework, or state manager is out of scope.
-If a screen needs a new primitive (select, toast, date picker), write it in
-`src/lib/` in the same style as `Modal.svelte`.
+Добавление второго UI-фреймворка, CSS-фреймворка или менеджера состояния — вне
+рамок. Если экрану нужен новый примитив (select, toast, date picker), пиши его в
+`src/lib/` в том же стиле, что `Modal.svelte`.
 
-## Layout
+## Структура
 
 ```
 admin/
-  server.go          HTTP server, auth, SPA serving (embed `dist/`)
-  plans.go           JSON handlers for plans
-  contract_test.go   JSON key sets every view reads (see Type checking)
-  server_test.go     API + SPA tests
-  jsconfig.json      checkJs config for svelte-check
-  src/App.svelte     shell: token gate, sidebar, hash routing
-  src/views/         one file per screen
-  src/lib/           api client, formatting, shared components
-  dist/              Vite output — COMMITTED, embedded into the binary
-tools/adminserve/    panel-only dev server (not shipped)
-lefthook.yml         pre-commit: gofmt + fresh dist + Conventional Commits
+  server.go          HTTP-сервер, авторизация, раздача SPA (embed `dist/`)
+  plans.go           JSON-хэндлеры для планов
+  contract_test.go   наборы JSON-ключей, которые читает каждая вью (см. Проверку типов)
+  server_test.go     тесты API и SPA
+  jsconfig.json      конфиг checkJs для svelte-check
+  src/App.svelte     оболочка: токен-гейт, сайдбар, маршрутизация по хэшу
+  src/views/         по одному файлу на экран
+  src/lib/           клиент API, форматирование, общие компоненты
+  dist/              вывод Vite — ЗАКОММИЧЕН, встраивается в бинарь
+tools/adminserve/    dev-сервер только панели (не поставляется)
+lefthook.yml         (в корне репозитория) pre-commit: gofmt + свежий dist + Conventional Commits
 ```
 
-`dist/` is committed on purpose: `go build` stays the only required build step
-in Docker and CI. Rebuild it whenever `src/` changes — the CI job
-`Admin Bundle Is Fresh` runs `npm ci && npm run build` and fails if the committed
-bundle differs from `src/`.
+`dist/` закоммичен намеренно: `go build` остаётся единственным обязательным шагом
+сборки в Docker и CI. Пересобирай его при каждом изменении `src/` — CI-job
+`Admin Bundle Is Fresh` запускает `npm ci && npm run build` и падает, если
+закоммиченный бандл отличается от `src/`.
 
-## Build and checks
+## Сборка и проверки
 
 ```bash
-cd admin && npm ci                 # dev dependencies (fresh clone / lockfile change)
-cd admin && npm run check          # svelte-check: JS type check over src/
-cd admin && npm run build          # writes admin/dist
-go build ./...                     # embeds dist
+cd admin && npm ci                 # dev-зависимости (свежий клон / смена lockfile)
+cd admin && npm run check          # svelte-check: проверка типов JS по src/
+cd admin && npm run build          # пишет admin/dist
+go build ./...                     # встраивает dist
 
 make check                         # gofmt + go vet + npm run check + go test ./...
-make admin-serve                   # panel alone on a throwaway DB copy, demo rows
+make admin-serve                   # панель отдельно на одноразовой копии БД, демо-строки
 ```
 
-## Theme (light + dark, Console)
+## Тема (светлая + тёмная, Console)
 
-The panel follows the OS: `prefers-color-scheme: dark` swaps the token block in
-`src/tokens.css` (light "paper" band, dark "graphite" band). Theme Console, its
-two meanings: amber is the operator (the one primary control), cool is the
-instrument (the current screen, readings). Colors in components come only from
-these variables:
+Панель следует за ОС: `prefers-color-scheme: dark` подменяет блок токенов в
+`src/tokens.css` (светлая «бумажная» полоса, тёмная «графитовая»). Тема Console,
+два её смысла: янтарный — это оператор (единственный первичный контрол), холодный —
+это инструмент (текущий экран, показания). Цвета в компонентах берутся только из
+этих переменных:
 
-| Token | Light (paper) | Dark (graphite) | Use |
+| Токен | Светлая (бумага) | Тёмная (графит) | Назначение |
 |---|---|---|---|
-| `--bg` | `oklch(0.98 0.006 85)` | `oklch(0.17 0.008 250)` | page ground |
-| `--bg-deep` | `oklch(0.912 0.008 85)` | `oklch(0.135 0.007 250)` | inputs, code, JSON wells |
-| `--panel` | `oklch(0.945 0.008 85)` | `oklch(0.21 0.009 250)` | cards, sidebar, dialogs |
-| `--border` / `--border-2` | rule / rule-2 | rule / rule-2 | hairlines; `-2` for field edges, the selected row |
-| `--text` / `--muted` | ink / muted | ink / muted | text, secondary text |
-| `--accent` | amber | amber | the one primary control, focus |
-| `--cool` / `--cool-soft` | cool blue | cool blue | the current screen in the nav, instrument data |
-| `--ok` / `--danger` / `--warn` | … | … | statuses, with `*-soft` backgrounds |
-| `--field-line` | deep amber-grey | mid blue-grey | input borders, held at 3:1 against the panel |
-| `--focus` | amber | amber | focus rings |
+| `--bg` | `oklch(0.98 0.006 85)` | `oklch(0.17 0.008 250)` | фон страницы |
+| `--bg-deep` | `oklch(0.912 0.008 85)` | `oklch(0.135 0.007 250)` | инпуты, код, JSON-блоки |
+| `--panel` | `oklch(0.945 0.008 85)` | `oklch(0.21 0.009 250)` | карточки, сайдбар, диалоги |
+| `--border` / `--border-2` | rule / rule-2 | rule / rule-2 | разделительные линии; `-2` для границ полей и выбранной строки |
+| `--text` / `--muted` | ink / muted | ink / muted | текст, вторичный текст |
+| `--accent` | amber | amber | единственный первичный контрол, фокус |
+| `--cool` / `--cool-soft` | cool blue | cool blue | текущий экран в навигации, данные инструмента |
+| `--ok` / `--danger` / `--warn` | … | … | статусы, с фонами `*-soft` |
+| `--field-line` | deep amber-grey | mid blue-grey | границы инпутов, удерживаются на контрасте 3:1 к панели |
+| `--focus` | amber | amber | кольца фокуса |
 
-Faces: IBM Plex Sans (body and display) with IBM Plex Mono as the outlier for
-the "measured" voice, ids, timestamps, amounts and kpi values. Both are
-self-hosted in `src/fonts/` with Latin, Latin-Extended and Cyrillic subsets;
-the Console theme's stock faces (Host Grotesk, Atkinson Hyperlegible Mono)
-carry no Cyrillic and are not used.
+Гарнитуры: IBM Plex Sans (основной и заголовочный) с IBM Plex Mono как выбивающимся
+голосом для «измеренного» — id, метки времени, суммы и значения kpi. Обе
+самохостятся в `src/fonts/` подмножествами Latin, Latin-Extended и Cyrillic;
+штатные гарнитуры темы Console (Host Grotesk, Atkinson Hyperlegible Mono) не несут
+кириллицы и не используются.
 
-There is **no** `--surface` or `--surface-alt`: a `var(--surface, #fff)` silently
-falls back to white and produces light text on a white block in dark mode (the
-audit log JSON had exactly this bug). Use `--bg`/`--bg-deep` for inset blocks and
-`color-mix(in srgb, var(--border) 35%, transparent)` for a tinted row. Never
-hardcode a light background or a dark text color. Every raw length between
-blocks comes from the 4px scale in `tokens.css` (`--space-*`); no off-scale
-paddings or gaps.
+**Нет** `--surface` или `--surface-alt`: `var(--surface, #fff)` молча откатывается к
+белому и даёт светлый текст на белом блоке в тёмном режиме (у JSON журнала аудита
+был ровно такой баг). Используй `--bg`/`--bg-deep` для врезанных блоков и
+`color-mix(in srgb, var(--border) 35%, transparent)` для тонированной строки.
+Никогда не хардкодь светлый фон или тёмный цвет текста. Каждая сырая длина между
+блоками берётся из шкалы 4px в `tokens.css` (`--space-*`); никаких вне-шкальных
+отступов и зазоров.
 
-## Type checking (`jsconfig.json` + `svelte-check`)
+## Проверка типов (`jsconfig.json` + `svelte-check`)
 
-`checkJs` is on, so `npm run check` type-checks the JS inside components and
-`src/lib`. It catches, verified by hand:
+`checkJs` включён, поэтому `npm run check` проверяет типы JS внутри компонентов и
+`src/lib`. Он ловит, проверено вручную:
 
-- assigning a value of the wrong type (`Type 'number' is not assignable to type 'string'`);
-- calling a method that does not exist on the value (`Property 'trim' does not exist on type 'number'`);
-- `Date` arithmetic that TypeScript rejects (`new Date(a) - new Date(b)`); the fix is `.getTime()`.
+- присваивание значения неверного типа (`Type 'number' is not assignable to type 'string'`);
+- вызов несуществующего на значении метода (`Property 'trim' does not exist on type 'number'`);
+- арифметику `Date`, которую TypeScript отвергает (`new Date(a) - new Date(b)`); лечится `.getTime()`.
 
-It does **not** catch the trap that already shipped once: `bind:value` on
-`<input type="number">` hands the handler a `number` at runtime while the state
-stays typed `string`, so `String(...)`/`Number(...)` conversion at the boundary is
-mandatory and invisible to the checker. Keep form state in the type the input
-actually produces, and convert explicitly where the value crosses into a request
-payload.
+Он **не** ловит ловушку, которая уже однажды уехала в прод: `bind:value` на
+`<input type="number">` отдаёт обработчику `number` в рантайме, пока состояние
+остаётся типизированным как `string`, поэтому конвертация `String(...)`/`Number(...)`
+на границе обязательна и невидима для чекера. Держи состояние формы в том типе,
+который реально производит инпут, и конвертируй явно там, где значение переходит
+в тело запроса.
 
-Nothing is replaced by this: server-side contract changes are pinned by
-`admin/contract_test.go`, which asserts the exact JSON key set of every response
-the views read. Type checks are for the JS side, contract tests for the Go side.
+Ничто этим не заменяется: серверные изменения контракта закреплены
+`admin/contract_test.go`, который утверждает точный набор JSON-ключей каждого
+ответа, который читают вью. Проверки типов — для JS-стороны, контрактные тесты —
+для Go-стороны.
 
-### Response types (`src/lib/types.js`)
+### Типы ответов (`src/lib/types.js`)
 
-`src/lib/types.js` holds JSDoc typedefs for every row the views read — key sets
-copied from `admin/contract_test.go`, value types from the `json` tags of the DTOs
-in `admin/*.go` (`time.Time` → `string`, `*time.Time` → `string|null`,
-`json.RawMessage` → `any`). The module has no runtime code (`export {}`).
+`src/lib/types.js` хранит JSDoc-typedef'ы для каждой строки, которую читают вью —
+наборы ключей скопированы из `admin/contract_test.go`, типы значений — из `json`-тегов
+DTO в `admin/*.go` (`time.Time` → `string`, `*time.Time` → `string|null`,
+`json.RawMessage` → `any`). В модуле нет рантайм-кода (`export {}`).
 
-Annotate the container, not the request:
+Аннотируй контейнер, а не запрос:
 
 ```js
 /** @type {import('../lib/types.js').Plan[]} */
 let items = $state([])
 ```
 
-Then a typo in `item.total_count` fails `npm run check` instead of rendering
-`undefined`. Two rules keep this honest:
+Тогда опечатка в `item.total_count` валит `npm run check` вместо рендера
+`undefined`. Два правила держат это честным:
 
-- the annotation describes what the handler actually sends — read the DTO or the
-  contract test, never `api.get`'s inferred `any`;
-- when a view deliberately unwraps a wrapper (`audience = data.count ?? 0`), the
-  state is the unwrapped type (`number|null`), not the wrapper typedef.
+- аннотация описывает то, что реально шлёт хэндлер — читай DTO или контрактный
+  тест, никогда не выводимый `any` из `api.get`;
+- когда вью намеренно разворачивает обёртку (`audience = data.count ?? 0`),
+  состояние — это развёрнутый тип (`number|null`), а не typedef обёртки.
 
-## Local run without the bot
+## Локальный запуск без бота
 
-`make admin-serve` (or `go run ./tools/adminserve -seed`) runs the panel alone
-against a copy of `data/rs8kvn.db` (`-empty -seed` starts from a fresh database
-with demo rows). Node clients are empty, so every external call is a no-op: the
-harness never touches real panels. It prints `ADMIN_READY <url> token=<token>`.
-`npm run dev` gives Vite with HMR and proxies `/admin/api`.
+`make admin-serve` (или `go run ./tools/adminserve -seed`) запускает панель отдельно
+против копии `data/rs8kvn.db` (`-empty -seed` стартует с чистой базы с демо-строками).
+Клиенты нод пусты, поэтому каждый внешний вызов — no-op: харнесс никогда не трогает
+реальные панели. Он печатает `ADMIN_READY <url> token=<token>`.
+`npm run dev` даёт Vite с HMR и проксирует `/admin/api`.
 
-## Git hooks
+## Git-хуки
 
-`lefthook.yml` is installed with `lefthook install` (hooks live in the global
-hooks path). Pre-commit runs `gofmt` on staged Go files and rebuilds plus stages
-`admin/dist` whenever `admin/src` is staged; commit-msg enforces Conventional
-Commits. Bypass with `LEFTHOOK=0 git commit`. Tests, lint and race stay in CI.
+`lefthook.yml` устанавливается командой `lefthook install` (хуки живут в глобальном
+пути хуков). Pre-commit прогоняет `gofmt` по застейдженным Go-файлам и пересобирает и
+стейджит `admin/dist` всякий раз, когда застейджен `admin/src`; commit-msg проверяет
+Conventional Commits. Обход: `LEFTHOOK=0 git commit`. Тесты, линт и race остаются в CI.
 
-## API contract
+## Контракт API
 
-Base path `/admin/api`, JSON, bearer token (`Authorization: Bearer <ADMIN_TOKEN>`).
-The embedded SPA itself is served by `GET /admin/` (`handleSPA` in `server.go`),
-outside the JSON API below.
+Базовый путь `/admin/api`, JSON, bearer-токен (`Authorization: Bearer <ADMIN_TOKEN>`).
+Сама встроенная SPA раздаётся `GET /admin/` (`handleSPA` в `server.go`), вне JSON API
+ниже.
 
-| Method | Path | Body | Response |
+| Метод | Путь | Тело | Ответ |
 |---|---|---|---|
-| GET | `/admin/api/session` | — | `{"ok":true}` (token check) |
+| GET | `/admin/api/session` | — | `{"ok":true}` (проверка токена) |
 | GET | `/admin/api/overview` | — | агрегаты экрана «Состояние» |
 | POST | `/admin/api/subscriptions/{id}/sync` | — | `200` + `{"subscription":{...},"warning":"..."}` |
 | POST | `/admin/api/broadcasts/preview` | broadcast | `200` + предпросмотр (ничего не создаёт) |
@@ -167,102 +168,102 @@ outside the JSON API below.
 | PUT | `/admin/api/plans/{id}` | plan | `200` + updated plan |
 | DELETE | `/admin/api/plans/{id}` | — | `200` + deleted plan |
 
-Every list answers `{"items":[…],"total":N}`, even when it is not paginated.
-Growing tables (`subscriptions`, `orders`, `audit_log`) take `?limit=` (default
-50, max 200), `?offset=`, `?q=`, `?sort=&order=`; allowed sort fields are
-whitelisted per handler.
+Каждый список отвечает `{"items":[…],"total":N}`, даже когда он не пагинирован.
+Растущие таблицы (`subscriptions`, `orders`, `audit_log`) принимают `?limit=` (по
+умолчанию 50, максимум 200), `?offset=`, `?q=`, `?sort=&order=`; допустимые поля
+сортировки забелены в каждом хэндлере.
 
-Payloads use **bytes** for traffic (`0` = unlimited), **days** for durations,
-RFC3339 **UTC** for time, and **minor units** for money: RUB — kopecks
-(1 RUB = 100 minor units), XTR — whole Telegram Stars (1 Star = 1 minor unit,
-no scaling). Conversion (`toMinorUnits`/`fromMinorUnits`/`formatMoney`) happens
-only in `src/lib/format.js`. One value carries its currency from the row
-(`currency` field); currencies are never mixed in one aggregate.
+Payload'ы используют **байты** для трафика (`0` = безлимит), **дни** для длительностей,
+RFC3339 **UTC** для времени и **minor units** для денег: RUB — копейки
+(1 RUB = 100 minor units), XTR — целые Telegram Stars (1 Star = 1 minor unit,
+без масштабирования). Конвертация (`toMinorUnits`/`fromMinorUnits`/`formatMoney`)
+происходит только в `src/lib/format.js`. Одно значение несёт свою валюту из строки
+(поле `currency`); валюты никогда не смешиваются в одном агрегате.
 
-Errors: `{"code":str,"message":str,"details":{…}}` with codes `unauthorized`,
-`bad_request`, `validation`, `not_found`, `name_taken`, `protected`, `in_use`,
-`stale`, `internal`. The SPA maps codes to Russian text in `src/lib/format.js`;
-never render `message` directly. `validation` carries `details` as
-`{field: reason}` for inline form errors.
+Ошибки: `{"code":str,"message":str,"details":{…}}` с кодами `unauthorized`,
+`bad_request`, `unsupported_media_type`, `validation`, `conflict`, `rate_limited`,
+`not_found`, `name_taken`, `protected`, `in_use`, `stale`, `internal`. SPA сопоставляет
+коды с русским текстом в `src/lib/format.js`; никогда не рендери напрямую `message`.
+`validation` несёт `details` как `{field: reason}` для inline-ошибок формы.
 
-`PUT` replaces all editable fields; unknown JSON keys are rejected (`400`).
-Secrets never appear in responses — expose `has_<secret>: bool` instead.
+`PUT` заменяет все редактируемые поля; неизвестные JSON-ключи отклоняются (`400`).
+Секреты никогда не появляются в ответах — вместо них отдаётся `has_<secret>: bool`.
 
-Responses are `200` with a JSON body, not `204`: Chromium logs body-less `204`
-replies to PUT/DELETE as `net::ERR_ABORTED`, which looks like a failure.
+Ответы — `200` с JSON-телом, а не `204`: Chromium логирует ответы без тела `204`
+на PUT/DELETE как `net::ERR_ABORTED`, что выглядит как ошибка.
 
-## Session expiry and screen chrome (cross-screen)
+## Истечение сессии и оболочка экрана (межэкранное)
 
-- **401 → login.** `src/lib/api.js` clears the token on any `401` and dispatches
-  a single DOM event `admin-unauthorized`; `src/App.svelte` switches back to
-  `Login`. `403`, `500` and network errors never reset the session.
-- **Freshness.** Every list screen shows «Обновлено в HH:MM» (`formatTime` from
-  `src/lib/format.js`) next to its refresh control; the timestamp is set only
-  after a successful load.
-- **Global search** (`src/lib/GlobalSearch.svelte`): `order:42` / `#order/42`
-  jumps to the order filtered by exact id (`GET /admin/api/orders?id=`),
-  `sub:42` / `#sub/42` opens the subscription card, a bare number ≤ 6 digits
-  offers a «Подписка / Заказ» choice, ≥ 5 digits searches by `telegram_id`,
-  a UUID by `provider_payment_id`. The preset travels through the one-shot
-  `sessionStorage['admin_search']` key (`{screen, q, id?}`).
-- **Audit links.** The order, subscription and invite cards open the audit log
-  pre-filtered via the same `admin_search` key (`entity_type` + `entity_id`;
-  for invites the entity id is the code). The log itself stays read-only.
-- **Route registry.** The full list of 47 API routes is pinned by
-  `TestAPI_RouteRegistry` (`contract_test.go`); adding a screen extends it.
+- **401 → вход.** `src/lib/api.js` очищает токен при любом `401` и шлёт одно DOM-событие
+  `admin-unauthorized`; `src/App.svelte` возвращает на экран `Login`. `403`, `500` и
+  сетевые ошибки никогда не сбрасывают сессию.
+- **Свежесть.** Каждый экран-список показывает «Обновлено в HH:MM» (`formatTime` из
+  `src/lib/format.js`) рядом с контролом обновления; метка времени ставится только
+  после успешной загрузки.
+- **Глобальный поиск** (`src/lib/GlobalSearch.svelte`): `order:42` / `#order/42`
+  переходит к заказу, отфильтрованному по точному id (`GET /admin/api/orders?id=`),
+  `sub:42` / `#sub/42` открывает карточку подписки, голое число ≤ 6 цифр предлагает
+  выбор «Подписка / Заказ», ≥ 5 цифр ищет по `telegram_id`, UUID — по
+  `provider_payment_id`. Пресет передаётся через одноразовый ключ
+  `sessionStorage['admin_search']` (`{screen, q, id?}`).
+- **Ссылки на аудит.** Карточки заказа, подписки и инвайта открывают журнал аудита
+  предварительно отфильтрованным через тот же ключ `admin_search` (`entity_type` +
+  `entity_id`; для инвайтов entity id — это код). Сам журнал остаётся только для чтения.
+- **Реестр маршрутов.** Полный список 51 API-маршрута закреплён `TestAPI_RouteRegistry`
+  (`contract_test.go`); добавление экрана расширяет его.
 
-## Write scope (safety rule)
+## Область записи (правило безопасности)
 
-The panel MUST NOT mutate state machines. Full matrix in ADR-0002 §2.
+Панель НЕ ДОЛЖНА мутировать автоматы состояний. Полная матрица — в ADR-0002 §2.
 
-| Entity | Panel access |
+| Сущность | Доступ панели |
 |---|---|
-| `plans` | full CRUD (guards below) |
-| `products`, `nodes`, `plan_nodes`, `invites` | full CRUD via repository methods (`api_token` is write-only) |
-| `subscriptions` | read + 3 service calls: `AdminSetPlan`, new `RevokeSubscription`, `DeleteByID` |
-| `orders`, `subscription_nodes`, `audit_log` | **read-only** |
-| `broadcasts` | create/edit scheduled, cancel, delete — the bot worker sends; the panel never posts to Telegram |
+| `plans` | полный CRUD (с guard'ами ниже) |
+| `products`, `nodes`, `plan_nodes`, `invites` | полный CRUD через методы репозитория (`api_token` — только на запись) |
+| `subscriptions` | чтение + 5 операций через `SubscriptionService`: `plan` (`AdminSetPlan`), `revoke` (`RevokeSubscription`), `reset-traffic`, `sync`, `delete` (`DeleteByID`) |
+| `orders`, `subscription_nodes`, `audit_log` | **только чтение** |
+| `broadcasts` | создать/редактировать запланированную, отменить, удалить — отправляет worker бота; панель никогда не постит в Telegram |
 
-Every panel mutation writes an audit event with `actor_type=admin` and
-`actor_id=0` (0 means "the panel"; Telegram IDs are always positive) through
-`service.WithAuditAdmin(ctx, 0)`. New events: one constant + one constructor in
-`internal/database/audit_log.go`, no migration.
+Каждая мутация панели пишет событие аудита с `actor_type=admin` и `actor_id=0`
+(0 означает «панель»; Telegram ID всегда положительные) через
+`service.WithAuditAdmin(ctx, 0)`. Новое событие: одна константа + один конструктор в
+`internal/database/audit_log.go`, без миграции.
 
-Guards enforced in `internal/database/plans_admin.go`, mirrored by disabled
-buttons in the UI:
+Guard'ы, обеспеченные в `internal/database/plans_admin.go` и зеркалируемые
+отключёнными кнопками в UI:
 
-- `free`/`trial` plans cannot be renamed or deleted (`ErrPlanProtected`);
-- `trial` cannot be deactivated — `GetPlanByName("trial")` filters inactive plans,
-  so deactivation breaks trial provisioning;
-- a plan referenced by products or subscriptions cannot be deleted
-  (`ErrPlanInUse`); products cascade on plan delete, so a silent delete would
-  erase catalogue rows;
-- plan names are unique (`ErrPlanNameTaken`), trimmed, ≤ 50 chars.
+- планы `free`/`trial` нельзя переименовать или удалить (`ErrPlanProtected`);
+- `trial` нельзя деактивировать — `GetPlanByName("trial")` фильтрует неактивные планы,
+  поэтому деактивация ломает провизионирование триала;
+- план, на который ссылаются продукты или подписки, нельзя удалить (`ErrPlanInUse`);
+  продукты каскадно удаляются вместе с планом, поэтому молчаливое удаление стёрло бы
+  строки каталога;
+- имена планов уникальны (`ErrPlanNameTaken`), обрезаются по пробелам, ≤ 50 символов.
 
-## Adding a screen
+## Добавление экрана
 
-1. Add DB methods in `internal/database/<entity>_admin.go` with sentinel errors
-   for every refusal (never a bare `fmt.Errorf`).
-2. Add a narrow interface + handlers in `admin/<entity>.go`, mount the route in
+1. Добавь методы БД в `internal/database/<entity>_admin.go` с sentinel-ошибками для
+   каждого отказа (никогда не голый `fmt.Errorf`).
+2. Добавь узкий интерфейс + хэндлеры в `admin/<entity>.go`, смонтируй маршрут в
    `Handler()`.
-3. Add `src/views/<Entity>.svelte` and one entry in the `routes` map in
+3. Добавь `src/views/<Entity>.svelte` и одну запись в карту `routes` в
    `src/App.svelte`.
-4. Extend `admin/server_test.go` with the guard cases.
-5. `npm run build` and commit `dist/`.
-6. Tick the checklist at the end of ADR-0002.
+4. Расширь `admin/server_test.go` кейсами guard'ов.
+5. `npm run build` и закоммить `dist/`.
+6. Отметь пункт в чек-листе в конце ADR-0002.
 
-## Verifying
+## Проверка
 
 ```bash
 go test ./admin/ ./internal/database/ -run 'Plan|Admin' -count=1
 go test -race ./admin/ -count=1
 ```
 
-Manual: set `ADMIN_TOKEN=…`, run the bot, open `http://127.0.0.1:8881/admin/`,
-enter the token, exercise list → create → edit → delete. Dev mode with HMR:
-`npm run dev` (proxies `/admin/api` to `127.0.0.1:8881`).
+Вручную: выставь `ADMIN_TOKEN=…`, запусти бота, открой `http://127.0.0.1:8881/admin/`,
+введи токен, пройди список → создание → редактирование → удаление. Dev-режим с HMR:
+`npm run dev` (проксирует `/admin/api` на `127.0.0.1:8881`).
 
-## Manual checklist: Журнал аудита (spec 07)
+## Ручной чек-лист: Журнал аудита (spec 07)
 
 1. Первый запрос экрана — `sort=created_at&order=desc`: свежие события сверху
    без ручного переключения.
@@ -279,7 +280,7 @@ enter the token, exercise list → create → edit → delete. Dev mode with HMR
    карточки заказа/подписки/инвайта открывают журнал предустановкой
    `admin_search` — фильтр уже применён при первом рендере.
 
-## Manual checklist: Рассылки (spec 06)
+## Ручной чек-лист: Рассылки (spec 06)
 
 1. «Новая рассылка» → форма. Кнопка в подвале — «Просмотр», не «Сохранить».
 2. «Просмотр» открывает превью и **ничего не создаёт**: список рассылок

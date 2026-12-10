@@ -29,10 +29,14 @@
    - `internal/scheduler/subscription_expire_worker.go` → `interfaces.SubscriptionRepository`
    - Широкие модули (`SubscriptionService`, bot-`Handler`, `SyncService`, `OrderService`) оставлены
      на составном `DatabaseService` (им реально нужно большинство срезов).
-2. Сам `interfaces.DatabaseService` сохранён как composition root в `cmd/bot/main.go`; в бизнес-модулях
-   как тип параметра он больше не используется. Структурная типизация Go гарантирует, что
-   `*database.Service` и `*testutil.DatabaseService` удовлетворяют любому узкому срезу — изменение
-   compile-checked, тесты остаются зелёными.
+2. Изначально `interfaces.DatabaseService` оставался как composition root в `cmd/bot/main.go`;
+   в бизнес-модулях как тип параметра он больше не используется. По состоянию на 2026-12-10
+   composition root (`cmd/bot/main.go`) держит конкретный `*database.Service` и сам вызывает
+   на нём `Ping`/`Close`, а `interfaces.DatabaseService` как тип параметра не используется
+   нигде: он остаётся составным контрактом с compile-time-проверкой
+   (`internal/interfaces/interfaces.go`: `var _ DatabaseService = (*database.Service)(nil)`).
+   Структурная типизация Go гарантирует, что `*database.Service` удовлетворяет любому узкому
+   срезу — изменение compile-checked, тесты остаются зелёными.
 3. В `internal/testutil/db_slice_fakes.go` добавлены пер-срезовые фейки (`*...Fake`, по одному на
    под-интерфейс) + конструкторы `NewSubscriptionRepository()`, `NewTrialRepository()` и т.д.
    для узких тестов. Плоский `DatabaseService` в `testutil.go` оставлен нетронутым.
@@ -83,6 +87,14 @@ invite/referral-методы, которые handler прокидывает в `
 `Ping`/`Close` выведены из интерфейса — composition root держит concrete `*database.Service`
 и вызывает их на нём, отдельный `DatabaseLifecycle`-интерфейс не нужен. Мёртвые члены фейка
 (plan-admin, `SeedDefaultData`, `GetSubscription`, lifecycle) удалены вместе с плоским фейком.
+
+Составной `interfaces.DatabaseService` при этом не удалён: он по-прежнему объединяет
+под-интерфейсы репозиториев (`SubscriptionNodeRepository`, `SubscriptionRepository`,
+`TrialRepository`, `InviteRepository`, `NodeRepository`, `PlanRepository`,
+`ProductRepository`, `OrderRepository`, `BroadcastRepository`, `AuditLogWriter`) и
+проверяется compile-time ассертом `var _ DatabaseService = (*database.Service)(nil)`
+(`internal/interfaces/interfaces.go`), но как тип параметра не используется ни в одном
+модуле — composition root работает с конкретным `*database.Service`.
 
 Плоский фейк `testutil.DatabaseService` (2185 строк, зеркалил доменную логику: bitmask-claim,
 broadcast state-машину, CAS с расчётом expiry) заменён per-consumer фейками — plain-структуры
