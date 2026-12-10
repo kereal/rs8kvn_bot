@@ -85,7 +85,7 @@ Unqualified names resolve (`function_name="markRevokedSub"` works); `qn` is
   ranges may be absent, so grep them instead of trusting a graph miss — that JSON
   template is the Xray profile template, a hot spot in this repo;
 - `not_indexed` paths (`.env`, `bot`, `rs8kvn_bot`, `coverage.out`, `mcp.json`,
-  `admin/dist`, `admin/node_modules`, `data`, `tmp`, `.planning`, `.serena/cache`, images) —
+  `admin/dist`, `admin/node_modules`, `data`, `tmp`, `.planning`, images) —
   by design, not an error.
 
 ### Verify before you act on a graph answer
