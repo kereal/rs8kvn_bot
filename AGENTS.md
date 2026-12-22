@@ -1,172 +1,67 @@
-# Instructions for AI Agents
+# Инструкции для AI-агентов
 
-## Before starting work
+## Общие правила
 
-1. Activate the project in Serena:
-   ```bash
-   serena_activate_project(project="rs8kvn_bot")
-   ```
-2. Read the relevant Serena memories for context (architecture, code_style, test-info, etc.)
-3. Отвечай всегда на русском
-4. После окончания работы, если это требуется, обновляй документацию и память
-5. Выбирай и применяй подходящие skills
-6. Используй подходящие mcp-инструменты
+- Отвечай на русском; при необходимости обновляй документацию и память.
+- Выбирай подходящие skills и MCP-инструменты.
+- Коммиты — Conventional Commits (`feat:`, `fix:`, `docs:` и т. п.), без автофутеров и `Co-Authored-By`.
+- Shell-команды запускай через `rtk`.
 
+## Память проекта (Hindsight)
 
-## Git commits
+Hindsight self-hosted: `localhost:8888`. Банк репозитория — `omp-rs8kvn_bot`, маппинг — `~/.hindsight/coding-agent.json`. Можно искать и записывать данные.
 
-- Коммит-сообщения — Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`, `chore:` и т.п.
-- НИКОГДА не добавлять авто-футеры вида «Generated with Codebuff» / «Co-Authored-By: …»
-  в сообщения коммитов — только описание изменения.
+## Codebase Knowledge Graph
 
+Проект: `home-kereal-rs8kvn_bot`. Индекс обновляется автоматически; не запускай `index_repository`.
 
-## RTK - Rust Token Killer
+- Структурные вопросы (вызовы, реализации, влияние изменений) — сначала codebase-memory-mcp; текст, SQL, конфиги и документация — grep/glob.
+- Для анализа влияния используй `trace_path` с `include_tests=true`. Читай исходники для подтверждения результатов графа.
+- Перед выводом об отсутствии вызовов проверь покрытие индекса через `check_index_coverage`; для неполно разобранных или неиндексируемых файлов используй текстовый поиск.
+- При сомнениях проверяй свежесть через `index_status`; учитывай `has_more` и `next_cursor`.
 
-**Usage**: Token-optimized CLI proxy for shell commands.
+## Документы вне работы
 
-### Rule
+Не читать и не изменять:
 
-Always prefix shell commands with `rtk` to minimize token consumption.
+- `bypass_clients_comparison.md`
+- `bypass_research.md`
+- `marketing_strategy.md`
+- `nginx-xhttp-hysteria2-architecture.md`
+- `task-bot-integration.md`
 
-Examples:
+## Подписки и обработка ошибок
 
-```bash
-rtk git status
-rtk ls src/
-rtk grep "pattern" src/
-rtk find "*.rs" .
-rtk docker ps
-rtk gh pr list
-```
+- Физически удалять подписки можно только через admin `/del` (`DeleteByID`) или при очистке истёкших анонимных trial. Остальные операции меняют статус или план.
+- Каждый revoke проходит через `markRevokedSub` и `deprovisionSub` в `internal/service/subscription.go`: одного изменения статуса недостаточно для снятия VPN-доступа.
+- Пользовательские операции возвращают ошибки. При provisioning ошибки DB-setup возвращаются вызывающему коду; внешняя `SyncSubscription` — best-effort с повтором воркером.
+- При массовой деактивации частичные ошибки агрегируются и возвращаются вместе с результатом; аудит отзыва записывается сразу после смены статуса.
+- Фоновые операции логируют ошибки по элементам и продолжают обработку; `SyncPendingNodes` возвращает агрегированную ошибку. Отмена контекста прерывает сканирование.
+- Не используй panic для control flow. Оборачивай ошибки через `%w`; ожидаемые состояния проверяй через `errors.Is` / `errors.As`.
+- Уведомления о трафике — best-effort; не включай клиента с исчерпанной квотой. Повторное включение допустимо после сброса счётчика ниже лимита.
 
-## Codebase Knowledge Graph (codebase-memory-mcp)
+## Журнал аудита
 
-This project uses codebase-memory-mcp to maintain a knowledge graph of the codebase.
-ALWAYS prefer MCP graph tools over grep/glob/file-search for code discovery.
+- Константы и конструкторы событий определяются в `internal/database/audit_log.go`; новая миграция для события не нужна.
+- По умолчанию аудит best-effort. В платёжных транзакциях используй `InsertAuditLogInTx`; отдельный best-effort INSERT внутри SQLite-транзакции может вызвать deadlock.
+- Одна мутация создаёт событие для каждой затронутой адресуемой сущности. Не логируй touches, per-item retry и пустые технические сканы.
+- Retention не удаляет платёжные события: они нужны для защиты возвратов и расчёта выручки. Админский actor ID передаётся через `service.WithAuditAdmin`.
+- Подробности — в `doc/audit-log.md`.
 
-Project name in the graph: **`home-kereal-rs8kvn_bot`** (auto-generated from repo path).
+## Навигация в Telegram
 
-### Priority Order
-1. `search_graph` — find functions, classes, routes, variables by pattern
-2. `trace_path` — trace who calls a function or what it calls
-3. `get_code_snippet` — read specific function/class source code
-4. `query_graph` — run Cypher queries for complex patterns
-5. `get_architecture` — high-level project summary
+Для QR и invite QR, открываемых отдельным сообщением: Open оставляет карточку под новым сообщением, Back удаляет только это сообщение и не отправляет карточку заново. Регрессия: `TestNavigation_OpenAndBack` в `internal/bot/repro_qr_test.go`.
 
-### When to fall back to grep/glob
-- Searching for string literals, error messages, config values
-- Searching non-code files (Dockerfiles, shell scripts, configs)
-- When MCP tools return insufficient results
+## Xray JSON
 
-### Examples
-- Find a handler: `search_graph(project="home-kereal-rs8kvn_bot", name_pattern=".*Handler.*")`
-- Who calls it: `trace_path(project="home-kereal-rs8kvn_bot", function_name="NewHandler", direction="inbound")`
-- Read source: `get_code_snippet(project="home-kereal-rs8kvn_bot", qualified_name="home-kereal-rs8kvn_bot.internal.bot.handler.NewHandler")`
-- Check architecture: `get_architecture(project="home-kereal-rs8kvn_bot")`
+- Никогда не генерируй `tlsSettings.allowInsecure`: используй `pinnedPeerCertSha256` и `verifyPeerCertByName`. Входные `pcs`/`pinSHA256`/`vcn` нормализуются в `serverConfig.PinSHA256`/`Vcn`. Share-ссылки и поля sing-box/Mihomo этим запретом не затронуты.
+- Публичные VLESS/Trojan outbound без transport security пропускаются с Warn, остальные узлы продолжают конвертироваться; private IP и локальные домены допускаются. Ограничение относится только к Xray.
+- Регрессии: `TestConvertSingleJSONToXray_NoAllowInsecure`, `TestConvertJSONConfigsToXray_PlaintextQuarantine`.
 
+## Админ-панель
 
-## Docs
-
-Don't read and don't write
-  * bypass_clients_comparison.md
-  * bypass_research.md
-  * marketing_strategy.md
-  * nginx-xhttp-hysteria2-architecture.md
-  * task-bot-integration.md
-
-
-## Audit Log (таблица audit_log, миграция 039)
-
-Универсальный append-only журнал аудита системы: `entity_type` + `entity_id`
-адресуют любую сущность (subscription/order/broadcast/plan/node/product/system),
-`actor_type` + `actor_id` — кто инициировал (user/admin/worker/payment_provider/system).
-
-- **Константы событий** (`AuditEvent*`) и **конструкторы** (`AuditSubscriptionCreated`,
-  `AuditPaymentConfirmed`, ...) — только в `internal/database/audit_log.go`.
-  Новое событие = одна константа + один конструктор там; БЕЗ миграции
-  (CHECK-констрейнтов на event/entity_type нет сознательно).
-- **Best-effort по умолчанию**: сервисы пишут через `s.logAudit(ctx, ...)` —
-  ошибка журнала логируется `Warn` и не влияет на бизнес-операцию.
-  Внутри пакета database (где сервисного хелпера нет) — `insertAuditLogBestEffort`.
-- **Исключение — платежные tx**: в `ConfirmOrderPaidCAS` и
-  `CancelPaidOrderAndDowngradeCAS` аудит пишется через `InsertAuditLogInTx(tx, ...)`
-  в той же транзакции — откат tx откатывает и событие. Best-effort INSERT
-  ВНУТРИ tx-замыкания на SQLite дедлочится (write-lock до коммита) —
-  события «по факту коммита» пишите после возврата `Transaction()`
-  (см. `expiredOrder` в `FindOrCreatePendingPaymentOrder`).
-- **Одна мутация = событие в каждой адресуемой сущности**: оплата — это
-  `payment_confirmed` (order) И `subscription_renewed` (subscription).
-- **Сводки за прогон — только при исходе**: `orphaned_clients_revoked`
-  пишется при revoked > 0, нулевые прогоны журнал не засоряют.
-- **Не логировать**: touches при /sub-запросах (devices/ips/last_request),
-  per-item Warn-ретраи воркеров, трафик-сканы без исхода. Технические события —
-  только сводки за прогон (`sync_run_degraded`, `orphaned_clients_revoked`).
-- **Retention не удаляет платёжные события** (`payment_confirmed`,
-  `payment_auto_refunded` — `auditRetentionExemptEvents`): по ним
-  `autoRefundStarsCharge` отличает дубль charge от денег за уже оказанную
-  услугу. Добавляя событие в этот список, помни: журнал для него — рабочее
-  состояние, а не история.
-- **FK нет**: история сущности переживает физическое удаление (admin /del).
-- actor_id админа передаётся через context: `service.WithAuditAdmin(ctx, chatID)`
-  в HandleDel/HandleSetPlan, читается `adminTelegramIDFromCtx(ctx)`.
-- Чтение: `GetAuditLogByEntity` / `GetAuditLogByEvent` / `GetRecentAuditLog`.
-
-
-## Back-button navigation (CRITICAL — was broken once)
-
-Screens with content in a SEPARATE message (QR photo, invite QR) + Back button:
-**Open** = send new message, keep card underneath. **Back** = delete only that
-message (its id comes in the callback), never re-show the card — re-sending
-spawns a stray duplicate. Guard: `TestNavigation_OpenAndBack`
-(`internal/bot/repro_qr_test.go`). Ref: `handleQRCode`/`handleBackToSubscription`.
-
-## Error Handling Conventions
-
-This project distinguishes between user-initiated operations (must be reliable) and background best-effort work (can tolerate partial failure).
-
-**Subscription deletion policy**: subscriptions are NEVER physically deleted, except two cases:
-1. admin `/del` — `SubscriptionService.DeleteByID` (the only product deletion path, backed by `DeleteSubscriptionByID`);
-2. expired anonymous trials — `CleanupExpiredTrials` (trials are not real user subscriptions).
-Everything else only changes subscription status (`revoked`, free-plan downgrade, reanimation). There is no `Delete(telegramID)` anymore — it was a dead duplicate.
-
-**Revocation lifecycle** (`revoked` is not just a DB flag): every revoke MUST go through the shared primitives in `internal/service/subscription.go` — `markRevokedSub` (durable status flip; subserver 404) and `deprovisionSub` (bindings → `pending_remove`, then best-effort `SyncSubscription`). Revoking without deprovisioning leaves the already-imported VPN profile working while the URL 404s. Callers: `DeleteByID` (`/del`) and `DeactivateBlockedBroadcastRecipients` (broadcast cleanup).
-
-- **User-initiated** (`Create`, `BindTrial`, `RenewSubscription`, `DeleteByID`): return errors to the caller. The handler will surface the failure to the user. Do NOT log + continue silently.
-- **Provisioning (two-phase, user-initiated)**: Provisioning splits into a **DB-setup phase** and an **external-sync phase**, with different reliability contracts.
-  - **DB-setup phase** (`GetNodesByPlanID`, `MarkActiveNodesPendingUpdate`, `ReconcilePlanNodes`): pure DB operations that create/update `pending_add`/`pending_remove` records. These are **structural prerequisites** — without them the background worker has nothing to retry — so failures MUST be returned to the caller (the handler surfaces the error to the user). The user sees an error, but the subscription/order row is already committed (status `active`); the state is recoverable via `ReconcileOrphanedClients`/`SyncPendingNodes` once the DB issue is resolved.
-  - **External-sync phase** (`SyncSubscription`): best-effort. Calls the XUI/proxman node API to materialize VPN clients. If this immediate sync fails, the subscription stays `active` and the background `SyncPendingNodes` worker retries with exponential backoff. The user may receive a "success" response before VPN access is fully provisioned; this is the documented trade-off. Sub URL is valid immediately (subserver serves config once the client is provisioned by the background worker).
-  - This two-phase split replaces the previous blanket "provisioning is eventual-consistency" wording: DB-setup is synchronous-must, external-sync is best-effort.
-- **Delete flow** (`DeleteByID` only — admin `/del`): two-phase. Phase 1 marks the subscription `revoked` (so `/sub/{id}` returns 404 immediately). Phase 2 deprovisions VPN access via sync (best-effort; background sync retries on failure). Phase 3 physically deletes the DB row. If deprovision fails, the subscription stays revoked and `SyncPendingNodes` finishes the VPN-client removal in the background.
-- **Broadcast deactivation** (`DeactivateBlockedBroadcastRecipients`): user-initiated admin action. Per-recipient failures are aggregated (`errors.Join`) and returned together with `DeactivationResult{Targets, Revoked, Failed}`, so the handler shows a partial result instead of a false success. `subscription_revoked` is written right after the status flip (before external calls) — the revoke happened even if deprovisioning fails; a failed deprovision returns an error because no `pending_remove` row was created for the worker to retry.
-- **Background sync** (`SyncSubscription` for single-sub, `SyncPendingNodes`, `ReconcilePlanNodes`): per-item failures are logged as `Warn` and processing continues. `ReconcileOrphanedClients` REVOKES orphaned subscriptions (status `revoked`) instead of deleting them — the row stays in the DB, the subserver serves 404. `SyncPendingNodes` returns an aggregate error (`errors.Join`) on partial failures so the caller can observe degraded runs; the scheduler (`SubscriptionSyncWorker`) treats this as best-effort (`logger.Warn`) and does NOT abort or change retry cadence. Only `context.Cancelled`/`DeadlineExceeded` abort the scan early.
-- **Never** use `panic` for control flow in handlers or services. Panic recovery exists only at the top level (`main.go`, `handleUpdateSafely`).
-- Always wrap errors with `%w` to preserve the chain for `errors.Is` / `errors.As` checks.
-- Sentinel errors (`database.ErrSubscriptionNotFound`, `xui.ErrClientNotFound`) are the preferred way to signal expected "not found" states. Callers must use `errors.Is` to distinguish them from infrastructure errors.
-- **Traffic notifications** (`SubscriptionService.ProcessTrafficNotifications` / `SubscriptionTrafficWorker`): best-effort on traffic-limited plans only (`traffic_limit > 0`). Per-node failures are `Warn`-logged and skipped; per-subscription failures are `Warn`-logged and the scan continues. The worker NEVER re-enables a client whose quota is still exceeded — exhausted is a pure revenue CTA. It re-enables (via `UpdateClient(Enable=true)`) only when the counter was reset below the limit but the client is still disabled. Idempotency via `traffic_reminders_sent` bitmask (migration 038).
-
-
-## Xray JSON profiles: allowInsecure is DEAD (Xray-core 26.7.28+)
-
-Новые ядра (happ/v2rayNG после обновления) **отказываются грузить весь
-профиль**, если в любом outbound есть `tlsSettings.allowInsecure: true`
-(«The feature "allowInsecure" has been removed»). Генерация Xray JSON
-(`internal/subserver/xray.go`) НИКОГДА не испускает `allowInsecure`;
-доверие к сертификату — только через `pinnedPeerCertSha256` (pcs/pinSHA256)
-и `verifyPeerCertByName` (vcn), которые старые ядра молча игнорируют.
-Вход: плоский JSON узла с ключами `pcs`/`pinSHA256`/`vcn` (новый 3x-ui их
-уже отдаёт), нормализация в `serverConfig.PinSHA256`/`Vcn`. Share-ссылки
-сохраняют `allowInsecure=1`/`insecure=1` — их конвертируют клиенты сами.
-Sing-box (`tls.insecure`) и Mihomo (`skip-cert-verify`) полем не затронуты.
-Регресс: `TestConvertSingleJSONToXray_NoAllowInsecure`.
-
-## Xray JSON profiles: plaintext VLESS/Trojan — quarantine (2026-11+)
-
-Следующее ограничение новых ядер: `vless`/`trojan` outbound **без transport
-security** ядро собирает только на private IP / локальном домене
-(`requiresTransportSecurity`, ошибка «vless without TLS … is prohibited
-unless the server address is a private IP or domain») — снова падает ВЕСЬ
-профиль. `buildXrayOutbound` возвращает ошибку на такой ноде, батч-конвертер
-её скипает (Warn) — остальные узлы живы. Только Xray-путь: sing-box и Mihomo
-plaintext принимают. Публичные CF-worker узлы (ws на IP Cloudflare без TLS)
-на новых ядрах не работают в принципе — это не баг конвертера.
-Регресс: `TestConvertJSONConfigsToXray_PlaintextQuarantine`.
+- Контракт маршрутов, DTO и guard'ов — `doc/adr/0002-admin-panel-contract.md` и `doc/specs/admin/`.
+- SQL к доменным таблицам из `admin` запрещён: доступ — через `internal/database/*_admin.go`. Мутации проходят через `internal/service`, аудит — с `actor_type=admin`. В панели запрещены `tgbotapi`, отправка сообщений и второй воркер рассылок.
+- Выручка — gross/refund/net по валютам; возвраты читаются из `audit_log` и не удаляются retention.
+- После правок `admin/src/**` выполни `cd admin && npm run build`: `admin/dist` коммитится и встраивается в бинарь. Для ручной проверки доступен `go run ./tools/adminserve`.
+- Во view используй `onMount(load)`; сохраняй ключ маршрута в `App.svelte`. `bind:value` у числового input возвращает число; секреты не возвращаются в GET.

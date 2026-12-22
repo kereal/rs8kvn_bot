@@ -5,7 +5,7 @@
 > а не по именам файлов/функций. Если углубляемый модуль назван понятием, которого здесь нет — добавь
 > термин; если формулировка размыта — уточни её прямо здесь.
 >
-> ADR: решения, которые не стоит переоткрывать будущим обзорам, фиксируются в `docs/adr/`
+> ADR: решения, которые не стоит переоткрывать будущим обзорам, фиксируются в `doc/adr/`
 > (см. `0001-narrow-database-service-seam.md`). Новые кандидаты отмечай в разделе «Открытые вопросы».
 
 ## Продукт
@@ -16,7 +16,8 @@ Telegram-бот для раздачи VPN-подписок (VLESS+Reality+Vision
 ## Сущности домена
 
 - **Subscription** — подписка пользователя: связь Telegram-ID с клиентом на нодах, лимитами и сроком.
-  Состояния: `active` / `revoked` / `expired`. Поля `Devices` и `Ips` — JSON-массивы для аналитики клиентов.
+  Состояния: `active` / `revoked` / `expired`; `paused` зарезервирован в модели, но в коде не используется,
+  `canceled` зарезервирован аналогично (см. `internal/database/models.go`). Поля `Devices` и `Ips` — JSON-массивы для аналитики клиентов.
 - **Plan** — тарифный план (Free, Trial, платные). Определяет лимиты трафика/устройств и срок.
 - **Product** — платный продукт, привязанный к Plan (имя, цена, `DurationDays`).
 - **Order** — событие покупки с трекингом оплаты. Состояния: `pending` / `paid` / `expired` / `canceled`.
@@ -35,8 +36,10 @@ Telegram-бот для раздачи VPN-подписок (VLESS+Reality+Vision
   асинхронно через Sync → отдача ссылки. Двухфазное удаление: `revoked` → депровизионировать → физически удалить.
 - **Subscription aggregation** — `subserver` собирает конфиги с активных нод параллельно (bounded concurrency),
   детектит формат (JSON/Clash/Base64/Plain), агрегирует трафик и `subscription-userinfo`, кэширует по `subID`.
-- **SyncMachine** — фоновая сверка состояния подписок на нодах: `Reconcile` (структурная фаза, синхронно-обязательна),
-  `SyncPendingNodes` / `SyncSubscription` (best-effort, retry с эксп. откатом), `ReconcileOrphanedClients`.
+- **SyncService** (`internal/service/sync.go`) — фоновая сверка состояния подписок на нодах:
+  `ReconcilePlanNodes` (структурная фаза, синхронно-обязательна),
+  `SyncPendingNodes` / `SyncSubscription` (best-effort, retry с эксп. откатом);
+  `ReconcileOrphanedClients` — на `SubscriptionService`.
 - **Order lifecycle** — `Create` → `Activate` (привязка/продление подписки) → `Expire`.
 
 ## Инфраструктурные понятия (тоже часть домена)
@@ -47,6 +50,9 @@ Telegram-бот для раздачи VPN-подписок (VLESS+Reality+Vision
   Чтение трафика клиента пока не является первоклассной возможностью этой абстракции.
 - **XUIClient** (`internal/xui`) — доменный адаптер к панели 3x-ui: аутентификация, повторы с jitter
   и классификация ошибок панели в `classify.go`.
+- **Админ-панель** (`package admin` + SPA `admin/src`) — веб-интерфейс оператора над тем же сервисным
+  слоем: тарифы, товары, ноды, подписки, заказы, рассылки, аудит, очередь синхронизации, триалы.
+  Мутации — только через сервисы (ADR-0002); включается `ADMIN_TOKEN`, по умолчанию слушает loopback.
 - **SubserverCache / SubscriptionCache / ReferralCache** — слои кэша (TTL/LRU). Инвалидируются при
   создании/удалении/привязке подписки и смене конфига.
 
