@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kereal/rs8kvn_bot/internal/database"
 	"github.com/kereal/rs8kvn_bot/internal/service"
@@ -152,14 +153,21 @@ func TestAPI_BroadcastsCreate_PlannedAtNormalizedToUTC(t *testing.T) {
 	seedBroadcastAudience(t, db, 710001, 1)
 
 	// P15: time in the API is RFC3339 UTC. The client sends a +03:00 offset — the
-	// server stores and returns the same moment in UTC.
+	// server stores and returns the same moment in UTC. The planned moment is
+	// always built in the future: the handler rejects scheduled broadcasts in
+	// the past (broadcasts.go validates planned_at).
+	moscow := time.FixedZone("UTC+3", 3*60*60)
+	planned := time.Now().UTC().Add(30 * time.Minute).Truncate(time.Minute)
+	input := planned.In(moscow).Format(time.RFC3339)
+	expected := planned.Format(time.RFC3339)
+
 	rec := doCreateBroadcast(t, srv, "planned-utc",
-		broadcastPayloadJSON("utc", "Текст", "{}", "2026-12-10T14:30:00+03:00"))
+		broadcastPayloadJSON("utc", "Текст", "{}", input))
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 
 	var created map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
-	assert.Equal(t, "2026-12-10T11:30:00Z", created["planned_at"])
+	assert.Equal(t, expected, created["planned_at"])
 }
 
 func TestAPI_BroadcastsCreate_IdempotencyKey(t *testing.T) {
