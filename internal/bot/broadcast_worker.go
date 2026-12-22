@@ -25,17 +25,26 @@ import (
 // worker picks the campaign up again on the next pass.
 var errBroadcastIncomplete = errors.New("broadcast has unfinished recipients")
 
+// AuditEventReader is the audit-read seam of BroadcastWorker's resume path:
+// the worker checks whether a broadcast_started event already exists before
+// backfilling it. Declared here (consumer side, ADR-0001) instead of growing
+// the broadcast repository with an audit concern.
+type AuditEventReader interface {
+	GetAuditLogByEntity(ctx context.Context, entityType database.EntityType, entityID string, limit int) ([]database.AuditLog, error)
+}
+
+var _ AuditEventReader = (*database.Service)(nil)
+
 // BroadcastWorker processes durable broadcast campaigns independently from the
 // Telegram update loop. A process restart resumes scheduled/running campaigns.
 type BroadcastWorker struct {
-	h        *Handler
-	mu       sync.Mutex
-	activeMu sync.Mutex
-	active   map[uint]context.CancelFunc
+	h           *Handler
+	auditReader AuditEventReader
+	mu          sync.Mutex
 }
 
 func NewBroadcastWorker(h *Handler) *BroadcastWorker {
-	return &BroadcastWorker{h: h, active: make(map[uint]context.CancelFunc)}
+	return &BroadcastWorker{h: h, auditReader: h.db}
 }
 
 func (w *BroadcastWorker) Run(ctx context.Context) {
@@ -101,15 +110,7 @@ func (w *BroadcastWorker) processCampaign(ctx context.Context, campaign *databas
 	}()
 
 	campaignCtx, cancel := context.WithTimeout(ctx, broadcastTimeout)
-	w.activeMu.Lock()
-	w.active[campaign.ID] = cancel
-	w.activeMu.Unlock()
-	defer func() {
-		cancel()
-		w.activeMu.Lock()
-		delete(w.active, campaign.ID)
-		w.activeMu.Unlock()
-	}()
+	defer cancel()
 
 	fresh, err := w.h.db.GetBroadcast(campaignCtx, campaign.ID)
 	if err != nil {
@@ -120,6 +121,8 @@ func (w *BroadcastWorker) processCampaign(ctx context.Context, campaign *databas
 	}
 	campaign = fresh
 
+	claimedNow := false
+
 	if campaign.Status == string(database.BroadcastStatusScheduled) {
 		claimed, err := w.h.db.ClaimBroadcast(campaignCtx, campaign.ID, time.Now().UTC())
 		if err != nil {
@@ -129,12 +132,49 @@ func (w *BroadcastWorker) processCampaign(ctx context.Context, campaign *databas
 			return nil
 		}
 		logger.Info("Broadcast campaign started", zap.Uint("broadcast_id", campaign.ID))
+		claimedNow = true
+	}
+
+	// The "started" event is written after the snapshot: the audience size is
+	// only known then, and emitting it at claim time recorded recipients_total=0
+	// for every campaign. A snapshot failure still writes the event (total 0)
+	// before returning, because the campaign is already running and the trail
+	// must show the start.
+	//
+	// Idempotency across a crash: if this worker claimed the campaign, the event
+	// is written right here. If the claim happened in a previous process and the
+	// process died between ClaimBroadcast and the first snapshot, the event
+	// would be lost forever — so on the resume path we backfill it when no
+	// broadcast_started exists for this campaign yet. The audit trail must show
+	// a start for every running campaign, even if the snapshot never completed.
+	emitStarted := func() {
+		if claimedNow {
+			w.auditLog(ctx, database.AuditBroadcastStarted(campaign))
+			return
+		}
+		if campaign.Status != string(database.BroadcastStatusRunning) {
+			return
+		}
+		events, err := w.auditReader.GetAuditLogByEntity(ctx, database.EntityBroadcast,
+			fmt.Sprintf("%d", campaign.ID), 10)
+		if err != nil {
+			// A read failure must not fail the campaign; the start just stays lost.
+			logger.Warn("Failed to check broadcast audit trail", zap.Uint("broadcast_id", campaign.ID), zap.Error(err))
+			return
+		}
+		for i := range events {
+			if events[i].Event == database.AuditEventBroadcastStarted {
+				return
+			}
+		}
 		w.auditLog(ctx, database.AuditBroadcastStarted(campaign))
 	}
 
 	// Snapshot is idempotent and also covers a crash between claim and snapshot.
 	filter, err := database.ParseBroadcastFilter(campaign.Filters)
 	if err != nil {
+		emitStarted()
+
 		parseErr := fmt.Errorf("parse broadcast filter: %w", err)
 		markErr := w.markCampaignFailed(campaignCtx, campaign.ID, parseErr)
 		if markErr != nil {
@@ -144,9 +184,12 @@ func (w *BroadcastWorker) processCampaign(ctx context.Context, campaign *databas
 	}
 	total, err := w.h.db.SnapshotBroadcastRecipients(campaignCtx, campaign.ID, filter)
 	if err != nil {
+		emitStarted()
+
 		return fmt.Errorf("snapshot broadcast recipients: %w", err)
 	}
 	campaign.RecipientsTotal = total
+	emitStarted()
 
 	err = w.h.db.RecoverStaleBroadcastRecipients(campaignCtx, campaign.ID, time.Now().UTC().Add(-2*time.Minute))
 	if err != nil {
@@ -521,33 +564,4 @@ func (w *BroadcastWorker) sendAdminReport(ctx context.Context, campaign *databas
 	}
 	text := fmt.Sprintf("%s\n\n📦 Рассылка #%d: %s\n\n📤 Отправлено: %d\n🚫 Заблокировали бота: %d\n⚠️ Недоступны: %d\n❌ Ошибок: %d", statusText, campaign.ID, campaign.Name, sent, blocked, unreachable, failed)
 	w.h.sendBroadcastReport(ctx, w.h.cfg.TelegramAdminID, text, campaign.ID)
-}
-
-// Cancel cancels a running/scheduled campaign and prevents pending recipients
-// from being claimed by the next worker pass. The bool reports whether the
-// campaign was actually transitioned; (false, nil) means it was already
-// terminal and there was nothing to cancel.
-func (w *BroadcastWorker) Cancel(ctx context.Context, id uint) (bool, error) {
-	canceled, err := w.h.db.CancelBroadcast(ctx, id, time.Now().UTC())
-	if err != nil {
-		return false, fmt.Errorf("cancel broadcast %d: %w", id, err)
-	}
-	w.activeMu.Lock()
-	cancel := w.active[id]
-	w.activeMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	return canceled, nil
-}
-
-// RetryFailed makes failed recipients eligible again and reopens the campaign.
-func (w *BroadcastWorker) RetryFailed(ctx context.Context, id uint) error {
-	w.activeMu.Lock()
-	cancel := w.active[id]
-	w.activeMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	return w.h.db.ResetBroadcastFailedRecipients(ctx, id, time.Now().UTC())
 }

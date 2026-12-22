@@ -1,223 +1,191 @@
-# Telegram Bot for 3x-ui VLESS Subscription Distribution
+# Биллинговая платформа VPN-подписок в Telegram
 
 [![GitHub release](https://img.shields.io/github/v/release/kereal/rs8kvn_bot?logo=github)](https://github.com/kereal/rs8kvn_bot/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/kereal/rs8kvn_bot/docker.yml?branch=main)](https://github.com/kereal/rs8kvn_bot/actions)
-[![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go)](https://go.dev/)
-[![Coverage](https://img.shields.io/badge/coverage-66.2%25-green)](https://github.com/kereal/rs8kvn_bot/actions)
-[![Docker](https://img.shields.io/badge/Docker-ghcr.io%2Fkereal%2Frs8kvn_bot-blue?logo=docker)](https://github.com/kereal/rs8kvn_bot/actions)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%203.0-blue.svg)](LICENSE)
 
-Нужен VPN? » telegram: [@kereal](https://t.me/kereal)  
-По всем вопросам пишите в telegram: [@kereal](https://t.me/kereal)  
-Ставьте звездочки! =)
+> **Self-hosted платформа, которая превращает Telegram в канал продаж, выдачи и сопровождения VPN-подписок.**
 
-## Features
+`rs8kvn_bot` объединяет каталог тарифов, заказы, оплату, управление доступом, уведомления, рассылки и аудит в одном приложении. Пользователь получает и продлевает подписку в Telegram, а владелец сервиса сохраняет контроль над данными, платежами и VPN-инфраструктурой.
 
-- 📥 Get subscription on demand with QR code import
-- 🔗 Invite/trial landing page (`/i/{code}`) with one-click Happ setup
-- 👥 Referral system — users generate invite codes with in-memory cache + periodic sync
-- 📊 Plans & pricing — plan-based traffic/device limits, products, orders, multi-node via `nodes`/`plan_nodes` schema
-- 💳 **Platega payments** — in-bot purchase flow (💎 Купить Premium), provider payment links, authenticated webhook (`X-MerchantId`/`X-Secret`) with atomic confirmation, renewals, and chargeback auto-downgrade to the free plan
-- ⭐ **Telegram Stars payments** — alternative provider selected by `PAYMENT_PROVIDER=telegram_stars`: the bot issues the invoice itself (`pre_checkout_query` + `successful_payment`), renewals and full refunds via `/refund <order_id>`
-- 🔗 Subscription server endpoint (`/sub/{subID}`) with multi-source aggregation, devices/IPs tracking, and profile headers, node-state synchronization via subscription_nodes table
-- 🌐 Multi-node VPN abstraction — `internal/vpn/` with `Client` interface, 3x-ui, proxman, and fetch support, per-node client provisioning
-- 📈 Prometheus metrics — `/metrics` endpoint with HTTP, bot, XUI, DB, cache, subscription metrics
-- 🗄️ Daily database backups with rotation, embedded SQLite migrations
-- 🐛 Sentry error tracking (+ performance traces)
-- 🐳 Docker support with health checks, non-root user, UPX compression
-- 🧪 Unit + E2E tests (66.2% aggregate coverage, race-safe, fuzzing)
-- 🔒 Security hardening — X-Forwarded-For rightmost IP (S2), URL scheme allowlist http/https (S3), web↔bot dependency isolation (A1)
+Проект рассчитан не только на запуск собственного VPN-сервиса, но и на интеграции, партнёрства и совместные проекты вокруг подписочного доступа. Если вы строите такой продукт, разворачиваете VPN-сервис или ищете технического партнёра — [напишите мне в Telegram](https://t.me/kereal).
 
-## Quick Start
+## Как это выглядит
 
-```bash
-docker pull ghcr.io/kereal/rs8kvn_bot:2.4.0
+<table>
+  <tr>
+    <td><img src="assets/readme/bot.webp" alt="Telegram-бот с активной VPN-подпиской" /></td>
+    <td><img src="assets/readme/overview.webp" alt="Главный экран админ-панели" /></td>
+    <td><img src="assets/readme/orders.webp" alt="Список заказов в админ-панели" /></td>
+  </tr>
+  <tr>
+    <td align="center">Ответ в Telegram</td>
+    <td align="center">Операционная панель</td>
+    <td align="center">Заказы и платежи</td>
+  </tr>
+</table>
 
-docker run -d \
-  --name rs8kvn_bot \
-  --restart unless-stopped \
-  -v $(pwd)/.env:/app/.env:ro \
-  -v $(pwd)/data:/app/data \
-  -p 127.0.0.1:8880:8880 \
-  ghcr.io/kereal/rs8kvn_bot:2.4.0
+## Что это за продукт
+
+Это единый контур **«продажа → оплата → доступ → сопровождение»**
+
+- **Для владельца VPN-сервиса** — каталог, заказы, платежи, подписки, несколько VPN-источников и инструменты ежедневных операций.
+- **Для пользователя** — понятный путь от получения пробного или платного доступа до продления, без отдельного личного кабинета.
+- **Для разработчика и интегратора** — открытый self-hosted проект с HTTP-интерфейсами, фоновой синхронизацией, аудитом и документацией по архитектуре.
+
+## Почему rs8kvn_bot
+
+- **Telegram-native.** Продажа и обслуживание происходят там, где пользователь уже общается.
+- **Self-hosted.** Приложение, база, секреты и VPN-панели размещаются под контролем владельца.
+- **Не только витрина.** Оплата, продление, выдача доступа, уведомления и операционная работа связаны в одну систему.
+- **Готовность к росту продукта.** Несколько VPN-источников, trial по приглашениям, реферальные ссылки, рассылки и аудит уже входят в контур.
+- **Честная модель.** Ограничения SQLite, ручного продления и одиночного экземпляра описаны явно — проект не выдаёт себя за облачную кластерную платформу.
+
+## Возможности
+
+### Продажи и биллинг
+
+- каталог планов и товаров;
+- заказы и подтверждение оплаты;
+- платежи через Platega и Telegram Stars;
+- возвраты и обработка спорных платёжных ситуаций.
+
+### Подписки и клиентский опыт
+
+- создание и продление подписок;
+- ссылка подписки и QR-код для подключения;
+- trial по инвайт-ссылке и реферальная механика;
+- отображение тарифа, срока, трафика и состояния доступа;
+- напоминания в telegram о сроке и квоте.
+
+### Управление сервисом
+
+- веб-панель администратора;
+- планы, товары, ноды, подписки, заказы и выручка;
+- рассылки сразу или по расписанию с фильтрами аудитории;
+- очередь фоновой синхронизации и повтор ошибок доставки;
+- аудит изменений и контроль состояния сервиса.
+
+## Пользовательский путь
+
+1. Пользователь открывает бота или получает пробный доступ по инвайт-ссылке (опционально).
+2. Бот показывает подписку, ссылку для подключения и доступные действия.
+3. Пользователь выбирает тариф и оплачивает его прямо из Telegram.
+4. Сервис подтверждает заказ, продлевает доступ и синхронизирует VPN-клиентов.
+5. Дальше бот напоминает о сроке и квоте, а оператор работает с аудиторией из панели.
+
+## Архитектура в одном взгляде
+
+```mermaid
+flowchart LR
+    U["Пользователь"] --> T["Telegram-бот"]
+    T --> B["Тарифы и заказы"]
+    B --> P["Platega / Telegram Stars"]
+    B --> S["Подписка и доступ"]
+    S --> N["3x-ui"]
+    T --> D["Сервер подписок"]
+    D --> C["Xray / sing-box / Clash/Mihomo"]
+    W["Фоновые задачи"] --> B
+    W --> S
+    B --> DB[("SQLite")]
+    S --> DB
 ```
 
-> The registry provides a `latest` tag as well as SemVer (`2.4.0`, `2.4`) and commit SHA tags. Pin a concrete SemVer or SHA tag when reproducible deployments are required.
+## Быстрый старт
 
-See **[Installation Guide](doc/installation.md)** for:
-- All 4 installation methods (Docker, Docker Compose, Build from Source, Air hot reload)
-- Full configuration table (all env vars)
-- 3x-ui panel setup instructions
-- Database migrations and backups
-
-## Usage
-
-1. Start the bot with `/start`
-2. Use the inline buttons:
-   - **For users with subscription:**
-     - **🚀 Подписка** — View subscription info (traffic usage, subscription link)
-       - **📱 QR-код** — Generate QR code for Happ app import
-       - **🏠 В начало** — Return to main menu
-     - **💎 Купить Premium** — Buy or renew a paid plan (shown when `PAYMENT_ENABLED=true`)
-     - **☕ Донат** — View donation info
-     - **📖 Помощь** — View VPN setup instructions
-     - **📑 Документы** — Documents / legal menu
-   - **For users without subscription:**
-     - **📥 Получить подписку** — Create a new subscription
-3. Admin users also see **📊 Стат** — View bot statistics
-
-> All menu buttons are inline (shown under the message). Each submenu has a "🏠 В начало" button to return.
-
-## User Commands
-
-| Command | Description |
-|---------|-------------|
-| `/start` | Start working with the bot / main menu |
-| `/mysub` | Show your subscription info (traffic usage, subscription link) |
-| `/help` | Show bot help |
-| `/invite` | Get your referral link |
-| `/paysupport` | Payment support FAQ (required for Telegram Stars) |
-| `/terms` | Show the user agreement |
-
-## Admin Commands
-
-| Command | Description |
-|---------|-------------|
-| `/lastreg` | Show the last 10 registered users |
-| `/del <id>` | Delete a subscription by database ID |
-| `/setplan <subscription_id> <plan_id> [days]` | Change a subscription's plan through the service layer (reconciles VPN nodes, extends expiry; defaults to 30 days when none given) |
-| `/broadcast` | Start an asynchronous broadcast: name → message → filters → preview → confirm |
-| `/broadcasts` | Show recent broadcasts; open details, cancel active campaigns, or retry failed recipients |
-| `/send <id or @username> <message>` | Send a message to a specific user |
-| `/refstats` | Show referral statistics (count per user from cache) |
-| `/refund <order_id>` | Refund a Telegram Stars order (full refund; idempotent) |
-
-**Examples:**
-
-```text
-/del 5                                    # Delete subscription with DB ID 5
-/setplan 5 3 30                            # Change subscription 5 to plan 3 for 30 days
-/broadcast                                 # Start a broadcast (name → message → preview → confirm)
-/send 123456789 Привет!                   # Private message by Telegram ID
-/send @username Привет!                   # Private message by username
-```
-
-**Broadcast flow:** `/broadcast` collects a name, message, filters, and confirmation.
-The campaign sends immediately or can be scheduled in Moscow time. Its audience and
-per-recipient state are persisted, so delivery is resumable after restarts without
-duplicates. MarkdownV2 is preserved; transient failures retry with backoff, and
-results are classified as `blocked`, `unreachable`, or other errors. Use `/broadcasts`
-to view details, cancel active campaigns, or retry failed recipients.
-
-## Health Check & Web Endpoints
-
-The bot exposes HTTP endpoints on port 8880:
-
-| Endpoint | Description | Status Codes |
-|----------|-------------|--------------|
-| `GET /healthz` | Basic health (process alive, DB status) | 200/503 |
-| `GET /readyz` | Ready state (accepting requests after init) | 200/503 |
-| `GET /i/{code}` | Trial invites landing page | 200/404/429/500 |
-| `GET /metrics` | Prometheus metrics endpoint | 200 |
-| `GET /sub/{subID}` | Subscription server | 200/404/502/405 |
-| `GET /static/logo.png` | Logo image (mobile-optimized PNG) | 200/404 |
-| `POST /payment/callback` | Platega payment webhook (X-MerchantId / X-Secret) | 200/400/401/405/503 |
-
-### Invite/Trial Landing Page (`/i/{code}`)
-
-Referral-based trial flow: validates the invite code, applies IP rate limiting, creates a trial subscription, and renders a mobile-friendly landing page with Happ download links, one-click deep-link import, copy-to-clipboard URL, and Telegram activation.
-
-### Subscription Server (`/sub/{subID}`)
-
-Serves merged subscriptions from all active nodes (3x-ui, proxman, fetch) with a 240s singleflight cache. Optional access logging is enabled via `SUBSERVER_ACCESS_LOG`.
-
-The response body is a JSON **array** of complete Xray-core client configs (`application/json; charset=utf-8`), one element per node, following the XTLS Subscription Standards body shape. Each element carries `remarks` (the node name clients display), local socks/http inbounds, one proxy outbound plus `direct`/`block`, DNS settings, and routing whose catch-all rule targets that element's own outbound. Validated with `xray -test -config`.
-
-## Traffic and Expiry
-
-- Free subscriptions on 3x-ui use the v3.7.0-compatible rolling configuration: `reset=30`, `resetDay=0`, `resetMax=0`, `trafficReset=monthly`, `trafficResetDay=1`.
-- `reset=30` extends the expiry by 30 days; `resetDay=0` deliberately keeps rolling renewal rather than calendar-day renewal.
-- `resetMax=0` means unlimited renewals. `trafficReset=monthly` with `trafficResetDay=1` resets the traffic counter on the first day of each month.
-- Trials explicitly use `reset=0` and do not auto-renew.
-- The bot also repairs an already expired free-client expiry during synchronization; this is a recovery fallback, not a replacement for the panel's scheduled renewal.
-- Existing clients do not need to be recreated. Save the above values once for legacy clients, then let the bot preserve them on subsequent add/update requests.
-- **Source**: [3x-ui inbound_traffic.go - autoRenewClients()](https://github.com/mhsanaei/3x-ui/blob/main/internal/web/service/inbound_traffic.go)
-
-### Payment Providers
-
-In-bot payments support two providers, selected by `PAYMENT_PROVIDER` when `PAYMENT_ENABLED=true`:
-
-| Variable | Values | Default | Purpose |
-|----------|--------|---------|---------|
-| `PAYMENT_ENABLED` | `true` / `false` | `false` | Enable in-bot payments |
-| `PAYMENT_PROVIDER` | `platega`, `telegram_stars` | `platega` | Active payment provider |
-| `PLATEGA_CALLBACK_ENABLED` | `true` / `false` | `false` | Keep the legacy Platega webhook enabled to settle old orders after switching to Stars |
-| `STARS_INVOICE_TTL` | Go duration (`15m`, `30m`, `1h`) | `15m` | Local lifetime of a Stars invoice |
-
-- `platega` — payment links plus the authenticated HTTP callback described below.
-- `telegram_stars` — the bot issues the invoice itself (`pre_checkout_query` + `successful_payment`); tariffs come from products with `currency='XTR'` (price in Stars), refunds are issued with `/refund <order_id>`.
-
-Switchover, rollback and the pre-launch checklist are described in **[doc/operations.md — Telegram Stars](doc/operations.md#8-telegram-stars)**.
-
-### Payment Callback (`/payment/callback`)
-
-Receives Platega payment notifications on port 8880. Guard chain: POST-only → readiness (503) → `X-MerchantId`/`X-Secret` constant-time auth (401) → body ≤ 256 KiB, single JSON object → UUID `id` and amount/currency/status validation (400).
-
-- `CONFIRMED` → atomic `pending → paid` (or `expired → paid` within 5 minutes after `PaymentExpiresAt`); plan sync is prepared in the same DB transaction. Duplicate callbacks are idempotent no-ops.
-- `CANCELED|CHARGEBACKED` → order cancellation; a chargeback on a paid order auto-downgrades the subscription to the free plan unless another paid order exists.
-- Mismatches, unknown statuses and other issues alert the admin (`NotifyPaymentIssue`).
-
-Expose it at `https://<domain>/payment/callback`: locally via `ngrok http 8880`, in production via nginx (see [doc/operations.md](doc/operations.md)). Enabled when Platega is in use: `PAYMENT_ENABLED=true` with `PAYMENT_PROVIDER=platega`, or `PLATEGA_CALLBACK_ENABLED=true` (settling old orders after a switch to Stars); requires `PLATEGA_MERCHANT_ID` and `PLATEGA_SECRET`.
-
-## Releases
-
-Current release: **[v2.4.0](https://github.com/kereal/rs8kvn_bot/releases/tag/v2.4.0)**
-
-Releases are fully automated:
-
-1. Tag `main` with a SemVer tag and push it (e.g. `git tag -a v2.4.1 -m "Release v2.4.1" && git push origin v2.4.1`).
-2. CI/CD Pipeline runs tests, `go vet`, `go build`, golangci-lint and the **gosec** security scan.
-3. The Docker image is built and pushed to `ghcr.io/kereal/rs8kvn_bot` (tags: `latest`, SemVer, and commit SHA).
-4. A GitHub Release is created with an auto-generated changelog.
-
-## Development
-
-### Test & Lint
+Для первого запуска нужны Docker, токен Telegram-бота, Telegram ID администратора и публичный HTTPS-адрес для ссылок подписок. VPN-источник можно подключить после запуска приложения.
 
 ```bash
-# Run all tests
+cp .env.example .env
+# Заполните TELEGRAM_BOT_TOKEN, TELEGRAM_ADMIN_ID и GLOBAL_SUB_URL
+
+mkdir -p data
+sudo chown -R 1000:1000 data
+chmod 600 .env
+
+docker compose pull
+docker compose up -d
+```
+
+Проверка состояния:
+
+```bash
+curl -fsS http://127.0.0.1:8880/healthz
+curl -fsS http://127.0.0.1:8880/readyz
+docker compose logs -f rs8kvn_bot
+```
+
+После запуска подключите VPN-источник и свяжите его с планом через описанный в [руководстве по установке](doc/installation.md) сценарий. Там же находятся полная конфигурация, настройка нод, миграции и резервные копии.
+
+> По умолчанию HTTP-сервер слушает `8880` и публикуется только на localhost. Для внешнего доступа используйте reverse proxy с HTTPS.
+>
+> Каталог `data/` должен быть доступен UID `1000`; рядом с SQLite создаются файлы `-wal` и `-shm`.
+>
+> Штатная модель — один экземпляр приложения, одна SQLite-база и один Telegram-токен. Не запускайте два процесса с одной базой.
+>
+> Для воспроизводимых развёртываний замените `latest` в Compose на конкретный SemVer- или SHA-тег.
+
+Для локальной сборки используйте [docker-compose.local.yml](docker-compose.local.yml).\
+Запуск без Docker описан в [руководстве по установке](doc/installation.md).
+
+## Конфигурация
+
+Минимальные параметры:
+
+| Переменная | Назначение |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | Токен бота от @BotFather. |
+| `TELEGRAM_ADMIN_ID` | Telegram ID администратора. |
+| `GLOBAL_SUB_URL` | Публичная базовая ссылка для URL подписок, например `https://vpn.example.com/sub/`. |
+
+Платежи, уведомления, админ-панель, метрики и Sentry настраиваются дополнительными переменными. Полный список и значения по умолчанию — в [`.env.example`](.env.example) и [руководстве по установке](doc/installation.md).
+
+## Надёжность и ограничения
+
+- Подтверждение заказа, продление, аудит и подготовка синхронизации согласованы в базе.
+- Внешняя синхронизация VPN-клиентов повторяется фоновым воркером при временных сбоях.
+- Перед резервным копированием SQLite проверяется целостность базы; миграции применяются при старте.
+- Доступны health/readiness-проверки, Prometheus-метрики, журналы приложения и необязательный Sentry.
+- Для production нужны HTTPS, закрытый reverse proxy, защищённые токены и резервные копии вне основного хоста.
+
+Текущая модель не включает автоматические повторные списания, кластер из нескольких экземпляров, автоматическое копирование резервных копий за пределы сервера и обновление без краткого перерыва. Для этих требований нужен отдельный архитектурный контур.
+
+## Техническая база
+
+Приложение запускается одним процессом и использует общую SQLite-базу для бота, HTTP-интерфейсов, подписок и фоновых задач. Оно может работать с управляемыми VPN-источниками и read-only источниками внешних подписок.
+
+Подписки агрегируют доступные конфигурации для поддерживаемых клиентов. Подробности об источниках, форматах и эндпоинтах вынесены в [архитектуру](doc/architecture.md), [руководство по установке](doc/installation.md) и [HTTP API](doc/api.md).
+
+## Документация
+
+| Документ | Для чего нужен |
+|---|---|
+| **[Установка и настройка](doc/installation.md)** | Docker, локальный запуск, переменные окружения, VPN-источники, миграции и бэкапы. |
+| **[Архитектура](doc/architecture.md)** | Слои приложения, модель данных, синхронизация и фоновые процессы. |
+| **[HTTP API](doc/api.md)** | Эндпоинты, форматы ответов, коды ошибок и rate limits. |
+| **[Эксплуатация](doc/operations.md)** | Мониторинг, обновление, откат, восстановление и Telegram Stars. |
+| **[Админ-панель](doc/specs/admin/00-common.md)** | Контракт панели, экраны, API, права и ограничения. |
+| **[Рассылки](doc/broadcast.md)** | Фильтры, планирование, доставка и повтор ошибок. |
+| **[Журнал аудита](doc/audit-log.md)** | События, история сущностей и правила записи. |
+| **[Политика безопасности](doc/security.md)** | Hardening, секреты, webhook и эксплуатационные ограничения. |
+| **[Диаграммы](doc/diagrams/README.md)** | Визуальная карта компонентов и пользовательских потоков. |
+
+## Разработка
+
+Требуется Go **1.27.4+**.
+
+```bash
 go test ./...
-
-# Run with coverage
-go test -coverprofile=coverage.out ./...
-go tool cover -func=coverage.out
-
-# Run specific package
-go test ./internal/database/... -v
-
-# Lint
+go test -race ./...
+go vet ./...
+go build -o rs8kvn_bot ./cmd/bot
 golangci-lint run ./...
-gosec ./...
 ```
 
-Test suite: 66.2% aggregate coverage in the latest documented run (generated with `go test -coverprofile`), race-safe, fuzzing, table-driven tests, integration tests with mock HTTP server.
+В проекте есть unit-, интеграционные, E2E-, smoke- и fuzz-тесты. Команды CI и локальной разработки собраны в [Makefile](Makefile). Docker-образы публикуются в [GitHub Container Registry](https://github.com/kereal/rs8kvn_bot/pkgs/container/rs8kvn_bot), релизы — на [GitHub](https://github.com/kereal/rs8kvn_bot/releases).
 
-### Build
+## Лицензия
 
-```bash
-go build -ldflags="-s -w" -o rs8kvn_bot ./cmd/bot
-```
+Проект распространяется по лицензии **[GNU AGPL-3.0](LICENSE)**.
 
-### Project Documentation
-
-- **[Diagrams](doc/diagrams/README.md)** — Interactive HTML diagrams: project map, sequences, state machines, CI/release workflows, data flows
-- **[Installation & Configuration](doc/installation.md)** — All setup methods, env vars, and 3x-ui instructions
-- **[Architecture](doc/architecture.md)** — System architecture, data model, component deep dives, sync pipeline
-- **[Handover](doc/handover.md)** — Architecture overview, stack, current state, nuances
-- **[Security Policy](doc/security.md)** — Security measures, hardening checklist, incident response
-- **[API Reference](doc/api.md)** — HTTP endpoints, error codes, rate limits
-- **[Operations Guide](doc/operations.md)** — Monitoring, troubleshooting, scaling, backup/restore
-- **[Broadcast](doc/broadcast.md)** — Admin broadcast flow, filters, delivery worker
-- **[Audit log](doc/audit-log.md)** — Universal append-only audit journal: schema, event catalog, write/read contracts
-- **[Traffic notifications](doc/architecture.md)** — `SubscriptionTrafficWorker`: 90%/exhausted warnings with Premium CTA and auto-re-enable after traffic reset
-- **[.serena/instructions.md](.serena/instructions.md)** — AI assistant workflow and memory structure
+Если вы строите VPN-сервис, разворачиваете подписочную инфраструктуру или хотите обсудить интеграцию и совместный проект — [свяжитесь со мной в Telegram](https://t.me/kereal).

@@ -32,7 +32,7 @@
 ```sql
 CREATE TABLE audit_log (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    entity_type TEXT NOT NULL,   -- subscription | order | broadcast | plan | node | product | system
+    entity_type TEXT NOT NULL,   -- subscription | order | broadcast | plan | node | product | invite | system
     entity_id   TEXT,            -- строковый ID сущности; NULL для системных событий
     event       TEXT NOT NULL,   -- 'payment_confirmed', 'plan_changed', ...
     actor_type  TEXT NOT NULL,   -- user | admin | worker | payment_provider | system
@@ -49,10 +49,12 @@ CREATE TABLE audit_log (
 
 ### Ключевые решения
 
-- **Append-only.** Только INSERT и SELECT. Никто и никогда не обновляет и
-  не удаляет записи — enforced только дисциплиной кода (запрещающих
-  триггеров нет), поэтому при ревью PR-ов, трогающих эту таблицу, это
-  надо проверять вручную.
+- **Append-only.** Для бизнес-кода — только INSERT и SELECT: никто никогда
+  не обновляет и не изменяет записи. Единственное исключение — суточная
+  ротация по сроку хранения (`DailyMaintenance`, раздел «Рост таблицы»):
+  удаляются только старые записи, кроме платёжных событий. Enforced только
+  дисциплиной кода (запрещающих триггеров нет), поэтому при ревью PR-ов,
+  трогающих эту таблицу, это надо проверять вручную.
 - **Нет FK.** `entity_id` — просто строка. История подписки остаётся
   доступной после её физического удаления (`admin /del` — единственный
   путь физического удаления в системе).
@@ -89,16 +91,17 @@ CREATE TABLE audit_log (
 | `plan_changed` | admin | `/setplan` (old/new: plan_id, expires_at, status) |
 | `subscription_expired` | worker | Истёк срок (expire-воркер) |
 | `downgraded_to_free` | worker | Понижение до free (причина в details: `expiry` / `chargeback`) |
-| `subscription_revoked` | worker | Orphan-ревокия: нет живых node-биндингов |
+| `subscription_revoked` | worker / admin | Отзыв доступа: orphan-ревокия воркером (нет живых node-биндингов) — `actor=worker`; отзыв из панели (`POST /admin/api/subscriptions/{id}/revoke`, кнопка «Отключить заблокировавших» в рассылках) — `actor=admin` |
 | `subscription_deleted` | admin | Физическое удаление `/del` (снапшот строки в old_state) |
 | `trial_deleted` | worker | Удаление истёкшей анонимной trial |
 
 ### Уведомления (entity_type = subscription)
 
-| Событие | Когда |
-|---|---|
-| `reminder_sent` | Отправлено напоминание об истечении (окно в details: `3d`/`1d`/`3h`) |
-| `traffic_notified` | Трафик-уведомление (kind: `ninety`/`exhausted`/`reset`) |
+| Событие | Кто | Когда |
+|---|---|---|
+| `reminder_sent` | worker | Отправлено напоминание об истечении (окно в details: `3d`/`1d`/`3h`) |
+| `traffic_notified` | worker | Трафик-уведомление (kind: `ninety`/`exhausted`/`reset`) |
+| `traffic_reset` | admin | Сброс счётчика трафика из админ-панели (`POST /admin/api/subscriptions/{id}/reset-traffic`); details несут `nodes_ok`/`nodes_failed` — пишется даже при частичном успехе |
 
 ### Оплата (entity_type = order)
 
@@ -109,13 +112,62 @@ CREATE TABLE audit_log (
 | `order_expired` | worker | Неоплаченный заказ истёк |
 | `order_canceled` | payment_provider | Заказ отменён (user-cancel или провайдер) |
 | `chargeback_received` | payment_provider | Чарджбэк; details.downgraded = была ли подписка понижена |
+| `payment_refunded` | payment_provider | Возврат средств выполнен ботом; details.downgraded — понизилась ли подписка. Факт возврата панель читает только отсюда (gross/refund/net) |
+| `payment_auto_refunded` | payment_provider | Автовозврат дубля оплаты Stars (reason в details); без заказа событие адресуется system |
 | `payment_creation_uncertain` | system | Неопределённый исход запроса к провайдеру, нужна ручная сверка |
 
 ### Рассылки (entity_type = broadcast)
 
-`broadcast_started` / `broadcast_completed` / `broadcast_failed` /
-`broadcast_canceled` (actor_id — telegram_id админа). Сводная статистика
-(sent/blocked/unreachable/failed) — в details завершающих событий.
+| Событие | Кто | Когда |
+|---|---|---|
+| `broadcast_created` | admin | Рассылка создана из панели (new_state — снапшот кампании) |
+| `broadcast_updated` | admin | Правка черновика (old/new — только изменившиеся поля: name, filters, planned_at; message_text — длина и хэш) |
+| `broadcast_started` | system | Воркер заклеймил кампанию (`scheduled → running`) |
+| `broadcast_completed` | system | Все получатели исчерпаны |
+| `broadcast_failed` | system | Инфраструктурный/персистентный сбой доставки |
+| `broadcast_canceled` | admin | `POST /admin/api/broadcasts/{id}/cancel` (actor_id — telegram_id инициировавшего, из панели `0`) |
+| `broadcast_retried` | admin | Повтор провалившейся рассылки (details: `retry_count`) |
+| `broadcast_deleted` | admin | Удаление рассылки (снапшот в old_state — строка удалена) |
+
+Сводная статистика (sent/blocked/unreachable/failed) — в details завершающих
+событий. Панельные события (`created`/`updated`/`retried`/`deleted`/`canceled`)
+пишутся с `actor_type=admin` (из панели `actor_id="0"`, ADR-0002 P20);
+`started`/`completed`/`failed` — с `actor_type=system` (доставка воркером).
+
+### Планы и привязки нод (entity_type = plan)
+
+| Событие | Когда |
+|---|---|
+| `plan_created` | План создан из панели (new_state — снапшот) |
+| `plan_updated` | План изменён (old/new — только изменившиеся поля) |
+| `plan_deleted` | План удалён (снапшот → nil; FK нет — история переживает удаление) |
+| `plan_nodes_changed` | Замена набора нод плана: old/new — наборы `node_ids`, details — `added`/`removed` |
+
+### Ноды (entity_type = node)
+
+| Событие | Когда |
+|---|---|
+| `node_created` | Нода создана из панели (new_state — снапшот, `api_token` заменён на `has_api_token`) |
+| `node_updated` | Нода изменена (снимок до и после) |
+| `node_deleted` | Нода удалена (снапшот → nil) |
+
+### Продукты (entity_type = product)
+
+| Событие | Когда |
+|---|---|
+| `product_created` | Продукт каталога создан (new_state — снапшот значимых полей) |
+| `product_updated` | Продукт изменён (old/new — только изменившиеся поля) |
+| `product_deleted` | Продукт удалён (снапшот в old_state) |
+
+### Инвайты (entity_type = invite)
+
+| Событие | Когда |
+|---|---|
+| `invite_created` | Инвайт создан из панели (details: `origin` = `generated` \| `manual`) |
+| `invite_deleted` | Неиспользованный инвайт удалён (снапшот в old_state) |
+
+Все события этого раздела — панельные мутации: `actor_type=admin`,
+`actor_id="0"` (ADR-0002 P20).
 
 ### Технические агрегаты (entity_type = system)
 
@@ -286,11 +338,24 @@ ORDER BY created_at DESC;
 напоминания и трафик-уведомления, но они ограничены битмасками
 (`reminders_sent`, `traffic_reminders_sent`) — каждое срабатывает не
 более одного раза за цикл. Опасных «пишем на каждый запрос» источников
-в журнале нет. Если объём всё же станет проблемой, порядок действий:
+в журнале нет.
+
+Ротация уже реализована, а не остаётся гипотезой. Суточный планировщик
+(после бэкапа) вызывает `DailyMaintenance` (`internal/database/maintenance.go`),
+которая удаляет события старше `AUDIT_LOG_RETENTION_DAYS` (по умолчанию 180 дней;
+`0` означает «взять дефолт», верхняя граница — 3650). Удаление идёт пачками
+по 1000 записей, чтобы DELETE не держал write-lock на всю таблицу. Четыре
+платёжных события не удаляются никогда — `payment_confirmed`,
+`payment_auto_refunded`, `payment_refunded`, `chargeback_received`
+(`auditRetentionExemptEvents`): для автовозврата и выручки панели журнал —
+рабочее состояние, а не история. Файл БД после удалений не уменьшается
+(SQLite переиспользует страницы); сжатие — ручной VACUUM (см. `operations.md`).
+
+Если объём всё же станет проблемой, порядок действий:
 
 1. Считать строки по типам: `SELECT event, COUNT(*) FROM audit_log GROUP BY event;`
-2. Самые объёмные типы вынести в ротацию (например архивировать события
-   старше N месяцев в отдельную таблицу/файл) — SELECT-путь журнала это
-   позволяет, так как старые события почти никогда не нужны горячо.
+2. Пересмотреть срок хранения (`AUDIT_LOG_RETENTION_DAYS`) или расширить
+   exempt-список — SELECT-путь журнала это позволяет, так как старые события
+   почти никогда не нужны горячо.
 3. Не добавлять per-item технические события — это единственный реальный
    риск переполнения.

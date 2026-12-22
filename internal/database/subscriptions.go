@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // GetByTelegramID retrieves an active subscription by Telegram ID.
@@ -147,6 +148,122 @@ func (s *Service) DeleteSubscriptionByID(ctx context.Context, id uint) (*Subscri
 	}
 
 	return &deleted, nil
+}
+
+// MarkSubscriptionRevokedCAS flips the subscription to revoked only when the
+// current status allows it. The transition rewrites status and updated_at and
+// nothing else: the previous full-row UPDATE could overwrite a paid activation
+// that ConfirmOrderPaidCAS committed between the read and the write.
+//
+// applied=false means the row was already revoked/canceled (or gone); the caller
+// treats that as "nothing to revoke" instead of reporting a false success.
+func (s *Service) MarkSubscriptionRevokedCAS(ctx context.Context, id uint) (bool, error) {
+	result := s.db.WithContext(ctx).Model(&Subscription{}).
+		Where("id = ? AND status NOT IN ?", id, []string{
+			string(SubscriptionStatusRevoked),
+			string(SubscriptionStatusCanceled),
+		}).
+		Updates(map[string]any{
+			"status":     string(SubscriptionStatusRevoked),
+			"updated_at": time.Now().UTC(),
+		})
+	if result.Error != nil {
+		return false, fmt.Errorf("mark subscription %d revoked: %w", id, result.Error)
+	}
+
+	return result.RowsAffected > 0, nil
+}
+
+// UpdateSubscriptionAdminPlanParams carries exactly the fields an admin plan
+// override owns. Fields absent here (PricePaidCents, Currency, ProductID) are
+// never touched by the write, so a payment that commits between the admin's
+// read and the write keeps its money fields.
+type UpdateSubscriptionAdminPlanParams struct {
+	SubscriptionID uint
+	PlanID         uint
+	Status         string
+	ExpiresAt      *time.Time
+	StartedAt      *time.Time
+	// ClearPaidState zeroes product/price/currency (free-plan downgrade).
+	ClearPaidState bool
+}
+
+// UpdateSubscriptionAdminPlan atomically applies an admin plan override to the
+// subscription row. The read-modify-write runs in one transaction that takes
+// the same row lock ConfirmOrderPaidCAS takes: a payment confirmed concurrently
+// either lands before the lock (the admin write then starts from the paid row)
+// or after the commit (the payment wins and the admin write cannot resurrect
+// the pre-payment snapshot). What is permanently gone is the round-trip where
+// the admin's pre-payment read-model overwrote plan/expiry/price committed by
+// a payment callback.
+//
+// Payment-owned fields (price_paid_cents, currency, product_id) are preserved
+// from the locked row unless ClearPaidState explicitly resets them (free plan).
+// Returns the subscription as it stands after the write.
+func (s *Service) UpdateSubscriptionAdminPlan(ctx context.Context, p UpdateSubscriptionAdminPlanParams) (*Subscription, error) {
+	var updated Subscription
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current Subscription
+
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, p.SubscriptionID).Error
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("subscription %d: %w", p.SubscriptionID, ErrSubscriptionNotFound)
+			}
+
+			return fmt.Errorf("load subscription %d for admin plan update: %w", p.SubscriptionID, err)
+		}
+
+		updates := map[string]any{
+			"plan_id":        p.PlanID,
+			"status":         p.Status,
+			"expires_at":     p.ExpiresAt,
+			"started_at":     p.StartedAt,
+			"reminders_sent": 0,
+		}
+
+		if p.ClearPaidState {
+			updates["product_id"] = nil
+			updates["price_paid_cents"] = 0
+			updates["currency"] = nil
+		}
+
+		err = tx.Model(&Subscription{}).Where("id = ?", p.SubscriptionID).Updates(updates).Error
+		if err != nil {
+			return fmt.Errorf("admin plan update subscription %d: %w", p.SubscriptionID, err)
+		}
+
+		err = tx.First(&updated, p.SubscriptionID).Error
+		if err != nil {
+			return fmt.Errorf("reload subscription %d after admin plan update: %w", p.SubscriptionID, err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &updated, nil
+}
+
+// ListActiveSubscriptionIDsByPlan returns the IDs of active subscriptions on
+// the plan. The admin panel calls it after replacing a plan's node set so the
+// DB-setup phase can move every affected subscription onto the new nodes.
+func (s *Service) ListActiveSubscriptionIDsByPlan(ctx context.Context, planID uint) ([]uint, error) {
+	var ids []uint
+
+	err := s.db.WithContext(ctx).
+		Model(&Subscription{}).
+		Where("plan_id = ? AND status = ?", planID, string(SubscriptionStatusActive)).
+		Order("id ASC").
+		Pluck("id", &ids).Error
+	if err != nil {
+		return nil, fmt.Errorf("list active subscriptions for plan %d: %w", planID, err)
+	}
+
+	return ids, nil
 }
 
 // GetLatestSubscriptions retrieves the latest N subscriptions ordered by creation date.

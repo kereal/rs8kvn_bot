@@ -5,7 +5,6 @@ package database
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -144,10 +143,13 @@ func TestBroadcastRecipientSnapshotIsImmutableAndStoredOnBroadcast(t *testing.T)
 
 	stored, err := svc.GetBroadcast(ctx, b.ID)
 	require.NoError(t, err)
-	assert.NotEmpty(t, stored.RecipientsState)
-	var raw map[string]any
-	require.NoError(t, json.Unmarshal([]byte(stored.RecipientsState), &raw))
-	assert.Equal(t, true, raw["snapshot"])
+	assert.NotEmpty(t, stored.RecipientsState, "snapshot state must be persisted on the broadcast")
+	assert.True(t, BroadcastSnapshotTaken(stored), "second snapshot must not change the publicly observed snapshot flag")
+
+	rows, _, err := svc.ListBroadcastOverviews(ctx, "", 10, 0)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.True(t, rows[0].SnapshotTaken, "list overview must report the taken snapshot")
 }
 
 func TestBroadcastRecipientClaimIsAtomic(t *testing.T) {
@@ -418,4 +420,54 @@ func TestBroadcastRecipientConcurrentFinalizationsAllPersist(t *testing.T) {
 	assert.Empty(t, report.NotProcessed, "no recipient may remain sending or pending")
 	require.Len(t, report.Delivered, recipientsCount)
 	assert.Equal(t, string(BroadcastStatusRunning), storedRecipients.Status, "a DB-only test never runs finishCampaign: the worker transition is asserted through the recipient statistics instead")
+}
+
+// Критерий приёмки 06-3: число получателей видно в `recipients_total` сразу
+// после старта, а не только после завершения рассылки. До этой проверки воркер
+// держал total в памяти (broadcast_worker.go: `campaign.RecipientsTotal = total`)
+// и панель показывала 0 всю кампанию.
+func TestSnapshotBroadcastRecipients_PublishesTotalWhileRunning(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc := newTestService(t)
+	b := createBroadcastForStateTest(t, svc)
+
+	freePlanID := testFreePlanID(t, svc)
+
+	for _, telegramID := range []int64{720001, 720002} {
+		require.NoError(t, svc.db.Create(&Subscription{
+			TelegramID: telegramID, Username: "user", ClientID: fmt.Sprintf("total-client-%d", telegramID),
+			SubscriptionID: fmt.Sprintf("total-sub-%d", telegramID),
+			Status:         string(SubscriptionStatusActive), PlanID: freePlanID,
+		}).Error)
+	}
+
+	claimed, err := svc.ClaimBroadcast(ctx, b.ID, time.Now().UTC())
+	require.NoError(t, err)
+	require.True(t, claimed)
+
+	total, err := svc.SnapshotBroadcastRecipients(ctx, b.ID, BroadcastFilter{})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), total)
+
+	running, err := svc.GetBroadcast(ctx, b.ID)
+	require.NoError(t, err)
+	assert.Equal(t, string(BroadcastStatusRunning), running.Status)
+	assert.Equal(t, int64(2), running.RecipientsTotal, "total must be readable while the campaign runs")
+
+	// Последующие мутации (аренды, завершение получателей, повторный снимок)
+	// не должны обнулять опубликованное число.
+	recipients, err := svc.ClaimBroadcastRecipients(ctx, b.ID, time.Now().UTC(), 10)
+	require.NoError(t, err)
+	require.Len(t, recipients, 2)
+	require.NoError(t, svc.FinishBroadcastRecipient(ctx, b.ID, recipients[0].ID, recipients[0].Attempts, BroadcastRecipientSent, "", time.Now().UTC()))
+	require.NoError(t, svc.RecoverStaleBroadcastRecipients(ctx, b.ID, time.Now().UTC()))
+
+	repeated, err := svc.SnapshotBroadcastRecipients(ctx, b.ID, BroadcastFilter{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), repeated, "resume must return the frozen snapshot size")
+
+	after, err := svc.GetBroadcast(ctx, b.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), after.RecipientsTotal)
 }

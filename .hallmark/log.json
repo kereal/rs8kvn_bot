@@ -1,0 +1,22 @@
+[
+ {
+  "mode": "redesign",
+  "depth": "restyle",
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "Console",
+  "axes": "light/grotesk-sans/chromatic-amber",
+  "nav": "kept sidebar",
+  "signature": "the reading, figures in IBM Plex Mono",
+  "hero": null,
+  "footer": "kept sidebar-footer",
+  "imagery": "none, app screen",
+  "photos": null,
+  "sections": null,
+  "waived": [],
+  "entry": "2026-12-07 06:50:00",
+  "fingerprint": "omp",
+  "prompt": "панель администратора VPN-бота: состояние, подписки, заказы, очередь синхронизации, журнал аудита",
+  "date": "2026-12-07"
+ }
+]

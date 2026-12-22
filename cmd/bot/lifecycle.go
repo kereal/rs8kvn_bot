@@ -63,6 +63,12 @@ func initLogger(cfg *config.Config) (*logger.Service, error) {
 type runtimeDeps struct {
 	nodes   []database.Node
 	clients service.NodeClients
+	// removalClients — клиенты удаления для всех нод, включая отключённые:
+	// revoke должен доходить до сервера выключенной из провижининга ноды.
+	removalClients service.RemovalClients
+	// runtime — общий атомарный снимок конфигурации нод: его обновляют
+	// сервисы, воркеры и админ-панель без рестарта.
+	runtime *service.NodeRuntime
 }
 
 // initDatabase initializes the database service and loads runtime node clients.
@@ -86,7 +92,7 @@ func initDatabase(cfg *config.Config) (dbService *database.Service, deps *runtim
 		return nil, nil, fmt.Errorf("no nodes configured")
 	}
 
-	runtimeNodes, clients, err := buildRuntimeNodeClients(nodes, defaultOptions())
+	runtimeNodes, clients, removal, err := buildRuntimeNodeClients(nodes, defaultOptions())
 	if err != nil {
 		_ = dbService.Close()
 		return nil, nil, fmt.Errorf("initialize node clients: %w", err)
@@ -104,8 +110,10 @@ func initDatabase(cfg *config.Config) (dbService *database.Service, deps *runtim
 	}
 
 	return dbService, &runtimeDeps{
-		nodes:   runtimeNodes,
-		clients: clients,
+		nodes:          runtimeNodes,
+		clients:        clients,
+		removalClients: removal,
+		runtime:        service.NewNodeRuntime(runtimeNodes, clients, removal),
 	}, nil
 }
 
@@ -123,6 +131,10 @@ type appServices struct {
 func initServices(cfg *config.Config, dbService *database.Service, deps *runtimeDeps, botAPI *tgbotapi.BotAPI, botConfig *bot.BotConfig) *appServices {
 	syncSvc := service.NewSyncService(dbService, deps.clients, deps.nodes)
 	subService := service.NewSubscriptionService(dbService, deps.clients, deps.nodes, cfg)
+	// Живой реестр нод: мутации панели применяются без рестарта.
+	syncSvc.SetNodeRuntime(deps.runtime)
+	syncSvc.SetRemovalClients(deps.removalClients)
+	subService.SetNodeRuntime(deps.runtime)
 	subService.SetBot(botAPI)
 	subService.SetSyncService(syncSvc)
 
