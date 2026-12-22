@@ -187,6 +187,88 @@ func TestOrderService_ActivatesExpiredPaymentWithinSettlementGrace(t *testing.T)
 	assert.Equal(t, 1, casCalls)
 }
 
+// TestOrderService_NotifiesAdminForPaymentOnRevokedSubscription: a Platega
+// callback for a subscription revoked before the callback keeps the order paid
+// but grants no entitlement — the operator must get an alert, otherwise the
+// money-vs-service gap is visible only by manually browsing orders. A benign
+// duplicate callback (order already paid, subscription healthy) stays silent.
+func TestOrderService_NotifiesAdminForPaymentOnRevokedSubscription(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		subStatus   string
+		wantAlert   bool
+		wantEventIn string
+	}{
+		{name: "revoked subscription alerts", subStatus: string(database.SubscriptionStatusRevoked), wantAlert: true, wantEventIn: "Event: payment_for_revoked_subscription"},
+		{name: "canceled subscription alerts", subStatus: string(database.SubscriptionStatusCanceled), wantAlert: true, wantEventIn: "Event: payment_for_revoked_subscription"},
+		{name: "duplicate callback stays silent", subStatus: string(database.SubscriptionStatusActive), wantAlert: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			adminBot := testutil.NewBotAPI()
+			providerID := "550e8400-e29b-41d4-a716-446655440108"
+			expiresAt := time.Now().UTC().Add(-4 * time.Minute)
+			order := &database.Order{
+				ID:                18,
+				SubscriptionID:    9,
+				ProductID:         13,
+				Status:            database.OrderStatusExpired,
+				AmountCents:       2300,
+				Currency:          "RUB",
+				ProviderPaymentID: providerID,
+				PaymentExpiresAt:  &expiresAt,
+			}
+			product := &database.Product{ID: 13, PlanID: 2, Name: "Premium", DurationDays: 30, PriceCents: 2300, Currency: "RUB", IsActive: true}
+			sub := &database.Subscription{ID: 9, TelegramID: 46, PlanID: 1, Status: tt.subStatus}
+
+			mock := &testutil.ServiceStoreFake{
+				GetOrderByProviderPaymentIDFunc: func(context.Context, string, string) (*database.Order, error) {
+					return order, nil
+				},
+				GetProductByIDFunc: func(context.Context, uint) (*database.Product, error) {
+					return product, nil
+				},
+				GetByIDFunc: func(context.Context, uint) (*database.Subscription, error) {
+					return sub, nil
+				},
+				GetPendingBySubscriptionIDFunc: func(context.Context, uint) ([]database.SubscriptionNode, error) {
+					return nil, nil
+				},
+				ConfirmOrderPaidCASFunc: func(context.Context, database.ConfirmPaidOrderParams) (bool, error) {
+					// Зеркалит revoked-ветку реального CAS: заказ paid, активации нет.
+					order.Status = database.OrderStatusPaid
+
+					return false, nil
+				},
+			}
+			o := NewOrderService(mock, nil, NewSyncService(mock, nil, nil), &funcPaymentProvider{}, "", &config.Config{TelegramAdminID: 999, PaymentEnabled: true})
+			o.SetAdminBot(adminBot)
+
+			confirmation, err := o.ConfirmPayment(context.Background(), providerID, "", json.Number("23.00"), "RUB")
+			require.NoError(t, err)
+			assert.False(t, confirmation.Activated)
+
+			messages := adminBot.GetAllSentMessages()
+			if !tt.wantAlert {
+				assert.Empty(t, messages, "benign duplicate callback must not alert the admin")
+
+				return
+			}
+
+			require.Len(t, messages, 1)
+			assert.Contains(t, messages[0].Text, tt.wantEventIn)
+			assert.Contains(t, messages[0].Text, fmt.Sprintf("subscription %d is %s", order.SubscriptionID, tt.subStatus))
+			assert.Contains(t, messages[0].Text, "refund or reconcile manually")
+			assert.Contains(t, messages[0].Text, "Order ID: 18")
+		})
+	}
+}
+
 func TestOrderService_NotifiesAdminForProviderRejection(t *testing.T) {
 	adminBot := testutil.NewBotAPI()
 	order := &database.Order{ID: 15, SubscriptionID: 6, ProductID: 10, Status: database.OrderStatusPending, AmountCents: 2300, Currency: "RUB"}

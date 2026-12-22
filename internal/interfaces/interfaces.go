@@ -50,6 +50,9 @@ type SubscriptionNodeRepository interface {
 type SubscriptionCRUD interface {
 	CreateSubscription(ctx context.Context, sub *database.Subscription, inviteCode string) error
 	UpdateSubscription(ctx context.Context, sub *database.Subscription) error
+	// MarkSubscriptionRevokedCAS — атомарный переход в revoked только из
+	// не-revoked/canceled состояния (защита от гонки с оплатой).
+	MarkSubscriptionRevokedCAS(ctx context.Context, id uint) (bool, error)
 	DeleteSubscriptionByID(ctx context.Context, id uint) (*database.Subscription, error)
 }
 
@@ -272,12 +275,19 @@ type DatabaseService interface {
 type SubscriptionStore interface {
 	CreateSubscription(ctx context.Context, sub *database.Subscription, inviteCode string) error
 	UpdateSubscription(ctx context.Context, sub *database.Subscription) error
+	// UpdateSubscriptionAdminPlan — атомарная запись полей AdminSetPlan под
+	// row-lock транзакции (см. database.UpdateSubscriptionAdminPlan): панельный
+	// сетплан не затирает поля оплаты конкурентного ConfirmOrderPaidCAS.
+	UpdateSubscriptionAdminPlan(ctx context.Context, p database.UpdateSubscriptionAdminPlanParams) (*database.Subscription, error)
+	MarkSubscriptionRevokedCAS(ctx context.Context, id uint) (bool, error)
 	DeleteSubscriptionByID(ctx context.Context, id uint) (*database.Subscription, error)
 	GetByTelegramID(ctx context.Context, telegramID int64) (*database.Subscription, error)
 	GetAnyByTelegramID(ctx context.Context, telegramID int64) (*database.Subscription, error)
 	GetByID(ctx context.Context, id uint) (*database.Subscription, error)
 	GetAllSubscriptions(ctx context.Context) ([]database.Subscription, error)
 	GetBySubscriptionID(ctx context.Context, subscriptionID uint) ([]database.SubscriptionNode, error)
+	// GetActiveByNodeID feeds the node detail page live read (SetNodeLiveSource).
+	GetActiveByNodeID(ctx context.Context, nodeID uint) ([]database.SubscriptionNode, error)
 	CountActiveSubscriptions(ctx context.Context) (int64, error)
 	CountPremiumSubscriptions(ctx context.Context) (int64, error)
 	CountFreeSubscriptions(ctx context.Context) (int64, error)
@@ -314,6 +324,8 @@ type SyncStore interface {
 	GetPendingBySubscriptionID(ctx context.Context, subscriptionID uint) ([]database.SubscriptionNode, error)
 	GetNodeByID(ctx context.Context, id uint) (*database.Node, error)
 	GetNodesByPlanID(ctx context.Context, planID uint) ([]database.Node, error)
+	// ListActiveSubscriptionIDsByPlan питает reconcile после смены нод плана.
+	ListActiveSubscriptionIDsByPlan(ctx context.Context, planID uint) ([]uint, error)
 	GetPlanByID(ctx context.Context, planID uint) (*database.Plan, error)
 	GetByTelegramID(ctx context.Context, telegramID int64) (*database.Subscription, error)
 	GetInviteByCode(ctx context.Context, code string) (*database.Invite, error)
@@ -322,6 +334,9 @@ type SyncStore interface {
 	DeleteSubscriptionNodesBySubscriptionID(ctx context.Context, subID uint) error
 	UpdateSubscriptionNodeStatus(ctx context.Context, subID, nodeID uint, status database.SyncStatus) error
 	UpsertSubscriptionNode(ctx context.Context, sn *database.SubscriptionNode) error
+	// MarkAllSubscriptionNodesPendingRemove — один атомарный UPDATE всех
+	// привязок подписки (депровизия при отзыве/удалении).
+	MarkAllSubscriptionNodesPendingRemove(ctx context.Context, subscriptionID uint) error
 	MarkActiveNodesPendingUpdate(ctx context.Context, subID uint, targetNodeIDs []uint) error
 	UpdateRetry(ctx context.Context, subID, nodeID uint, retryCount int, retryAt *time.Time, lastErr *string) error
 	// Parked-node recovery: парковка снимается, когда нода снова отвечает.
@@ -378,6 +393,9 @@ type BotStore interface {
 	GetInviteByReferrer(ctx context.Context, referrerTGID int64) (*database.Invite, error)
 	GetAllReferralCounts(ctx context.Context) (map[int64]int64, error)
 	InsertAuditLog(ctx context.Context, e *database.AuditLog) error
+	// GetAuditLogByEntity читает события аудита; бот-воркер рассылок
+	// использует её, чтобы идемпотентно дописать broadcast_started на resume.
+	GetAuditLogByEntity(ctx context.Context, entityType database.EntityType, entityID string, limit int) ([]database.AuditLog, error)
 }
 
 // ReferralCountSource feeds bot.ReferralCache with referral counters.

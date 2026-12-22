@@ -1,0 +1,912 @@
+{
+  "version": 1,
+  "targets": [
+    "admin/src/app.css",
+    "admin/src/App.svelte",
+    "admin/src/lib/Modal.svelte",
+    "admin/src/lib/GlobalSearch.svelte",
+    "admin/src/views/Plans.svelte",
+    "admin/src/views/Orders.svelte",
+    "admin/src/views/Subscriptions.svelte",
+    "admin/src/views/Nodes.svelte",
+    "admin/src/views/Invites.svelte",
+    "admin/src/views/AuditLog.svelte",
+    "admin/src/views/BroadcastDetail.svelte"
+  ],
+  "items": [
+    {
+      "kind": "file",
+      "value": "admin/src/app.css",
+      "file": "admin/src/app.css",
+      "line": 1
+    },
+    {
+      "kind": "file",
+      "value": "admin/src/App.svelte",
+      "file": "admin/src/App.svelte",
+      "line": 1
+    },
+    {
+      "kind": "handler",
+      "value": "onclick go",
+      "line": 117,
+      "file": "admin/src/App.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick logout",
+      "line": 123,
+      "file": "admin/src/App.svelte"
+    },
+    {
+      "kind": "file",
+      "value": "admin/src/lib/Modal.svelte",
+      "file": "admin/src/lib/Modal.svelte",
+      "line": 1
+    },
+    {
+      "kind": "handler",
+      "value": "oncancel handleCancel",
+      "line": 22,
+      "file": "admin/src/lib/Modal.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick handleClick",
+      "line": 22,
+      "file": "admin/src/lib/Modal.svelte"
+    },
+    {
+      "kind": "file",
+      "value": "admin/src/lib/GlobalSearch.svelte",
+      "file": "admin/src/lib/GlobalSearch.svelte",
+      "line": 1
+    },
+    {
+      "kind": "field",
+      "value": "query",
+      "line": 80,
+      "file": "admin/src/lib/GlobalSearch.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onsubmit submit",
+      "line": 75,
+      "file": "admin/src/lib/GlobalSearch.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onkeydown if",
+      "line": 81,
+      "file": "admin/src/lib/GlobalSearch.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick choose",
+      "line": 87,
+      "file": "admin/src/lib/GlobalSearch.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick choose",
+      "line": 90,
+      "file": "admin/src/lib/GlobalSearch.svelte"
+    },
+    {
+      "kind": "file",
+      "value": "admin/src/views/Plans.svelte",
+      "file": "admin/src/views/Plans.svelte",
+      "line": 1
+    },
+    {
+      "kind": "field",
+      "value": "query",
+      "line": 175,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "form.name",
+      "line": 243,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "form.traffic_gb",
+      "line": 252,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "form.devices_limit",
+      "line": 257,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "form.is_active",
+      "line": 261,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick openCreate",
+      "line": 162,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 187,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 188,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 190,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 191,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 192,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 193,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick openEdit",
+      "line": 219,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick remove",
+      "line": 224,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick save",
+      "line": 273,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "id",
+      "value": "plan-name",
+      "line": 240,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "id",
+      "value": "plan-traffic",
+      "line": 252,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "id",
+      "value": "plan-devices",
+      "line": 257,
+      "file": "admin/src/views/Plans.svelte"
+    },
+    {
+      "kind": "file",
+      "value": "admin/src/views/Orders.svelte",
+      "file": "admin/src/views/Orders.svelte",
+      "line": 1
+    },
+    {
+      "kind": "field",
+      "value": "qInput",
+      "line": 215,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "status",
+      "line": 218,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "uncertain",
+      "line": 224,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "from",
+      "line": 229,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "to",
+      "line": 231,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "limit",
+      "line": 288,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick load",
+      "line": 198,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick load",
+      "line": 205,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "oninput scheduleSearch",
+      "line": 216,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange resetAndLoad",
+      "line": 218,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange resetAndLoad",
+      "line": 224,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange resetAndLoad",
+      "line": 229,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange resetAndLoad",
+      "line": 231,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick resetFilters",
+      "line": 240,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 246,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 251,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 254,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 255,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick prevPage",
+      "line": 286,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick nextPage",
+      "line": 287,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange resetAndLoad",
+      "line": 288,
+      "file": "admin/src/views/Orders.svelte"
+    },
+    {
+      "kind": "file",
+      "value": "admin/src/views/Subscriptions.svelte",
+      "file": "admin/src/views/Subscriptions.svelte",
+      "line": 1
+    },
+    {
+      "kind": "field",
+      "value": "qInput",
+      "line": 204,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "status",
+      "line": 207,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "planID",
+      "line": 213,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "expiring",
+      "line": 221,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "limit",
+      "line": 295,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick load",
+      "line": 187,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick load",
+      "line": 194,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "oninput scheduleSearch",
+      "line": 205,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange resetAndLoad",
+      "line": 207,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange resetAndLoad",
+      "line": 213,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange resetAndLoad",
+      "line": 221,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick resetFilters",
+      "line": 241,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 247,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 251,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 252,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick offset",
+      "line": 293,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick offset",
+      "line": 294,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange resetAndLoad",
+      "line": 295,
+      "file": "admin/src/views/Subscriptions.svelte"
+    },
+    {
+      "kind": "file",
+      "value": "admin/src/views/Nodes.svelte",
+      "file": "admin/src/views/Nodes.svelte",
+      "line": 1
+    },
+    {
+      "kind": "field",
+      "value": "query",
+      "line": 350,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "typeFilter",
+      "line": 351,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "onlyActive",
+      "line": 358,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "form.name",
+      "line": 467,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "form.type",
+      "line": 471,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "form.host",
+      "line": 482,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "form.subscription_url",
+      "line": 491,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "form.inbounds",
+      "line": 496,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "form.api_token",
+      "line": 506,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "form.is_active",
+      "line": 513,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "bindingChecks[plan.id]",
+      "line": 538,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick checkAll",
+      "line": 326,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick openCreate",
+      "line": 329,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick openCreate",
+      "line": 370,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 377,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 378,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick openBindings",
+      "line": 420,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick checkHealth",
+      "line": 443,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick openEdit",
+      "line": 447,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick remove",
+      "line": 452,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick save",
+      "line": 522,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick saveBindings",
+      "line": 550,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "id",
+      "value": "node-name",
+      "line": 467,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "id",
+      "value": "node-type",
+      "line": 471,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "id",
+      "value": "node-host",
+      "line": 482,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "id",
+      "value": "node-sub-url",
+      "line": 491,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "id",
+      "value": "node-inbounds",
+      "line": 496,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "id",
+      "value": "node-token",
+      "line": 502,
+      "file": "admin/src/views/Nodes.svelte"
+    },
+    {
+      "kind": "file",
+      "value": "admin/src/views/Invites.svelte",
+      "file": "admin/src/views/Invites.svelte",
+      "line": 1
+    },
+    {
+      "kind": "field",
+      "value": "query",
+      "line": 193,
+      "file": "admin/src/views/Invites.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "form.referrer_tg_id",
+      "line": 261,
+      "file": "admin/src/views/Invites.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "form.code",
+      "line": 265,
+      "file": "admin/src/views/Invites.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick openCreate",
+      "line": 177,
+      "file": "admin/src/views/Invites.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick load",
+      "line": 187,
+      "file": "admin/src/views/Invites.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick openCreate",
+      "line": 202,
+      "file": "admin/src/views/Invites.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 210,
+      "file": "admin/src/views/Invites.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick sortBy",
+      "line": 212,
+      "file": "admin/src/views/Invites.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick copyCode",
+      "line": 223,
+      "file": "admin/src/views/Invites.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick openAudit",
+      "line": 238,
+      "file": "admin/src/views/Invites.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick remove",
+      "line": 246,
+      "file": "admin/src/views/Invites.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick save",
+      "line": 273,
+      "file": "admin/src/views/Invites.svelte"
+    },
+    {
+      "kind": "id",
+      "value": "invite-tgid",
+      "line": 261,
+      "file": "admin/src/views/Invites.svelte"
+    },
+    {
+      "kind": "id",
+      "value": "invite-code",
+      "line": 265,
+      "file": "admin/src/views/Invites.svelte"
+    },
+    {
+      "kind": "file",
+      "value": "admin/src/views/AuditLog.svelte",
+      "file": "admin/src/views/AuditLog.svelte",
+      "line": 1
+    },
+    {
+      "kind": "field",
+      "value": "filterEvent",
+      "line": 288,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "filterEntityType",
+      "line": 294,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "filterActorType",
+      "line": 300,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "filterEntityId",
+      "line": 309,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "fromDate",
+      "line": 313,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "toDate",
+      "line": 314,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "newestFirst",
+      "line": 315,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "field",
+      "value": "limit",
+      "line": 450,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick load",
+      "line": 282,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange applyFilters",
+      "line": 288,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange applyFilters",
+      "line": 294,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange applyFilters",
+      "line": 300,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onkeydown e.key",
+      "line": 310,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange applyFilters",
+      "line": 313,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange applyFilters",
+      "line": 314,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange applyFilters",
+      "line": 315,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick load",
+      "line": 320,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick resetFilters",
+      "line": 328,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick toggleRow",
+      "line": 344,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick copyState",
+      "line": 374,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick copyState",
+      "line": 389,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick copyState",
+      "line": 404,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick offset",
+      "line": 433,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick offset",
+      "line": 443,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onchange applyFilters",
+      "line": 450,
+      "file": "admin/src/views/AuditLog.svelte"
+    },
+    {
+      "kind": "file",
+      "value": "admin/src/views/BroadcastDetail.svelte",
+      "file": "admin/src/views/BroadcastDetail.svelte",
+      "line": 1
+    },
+    {
+      "kind": "link",
+      "value": "#/broadcasts",
+      "line": 117,
+      "file": "admin/src/views/BroadcastDetail.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick load",
+      "line": 124,
+      "file": "admin/src/views/BroadcastDetail.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick cancelBroadcast",
+      "line": 138,
+      "file": "admin/src/views/BroadcastDetail.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick retryBroadcast",
+      "line": 141,
+      "file": "admin/src/views/BroadcastDetail.svelte"
+    },
+    {
+      "kind": "handler",
+      "value": "onclick deactivateBlocked",
+      "line": 274,
+      "file": "admin/src/views/BroadcastDetail.svelte"
+    }
+  ]
+}

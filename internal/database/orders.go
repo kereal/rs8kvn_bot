@@ -8,6 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kereal/rs8kvn_bot/internal/logger"
+
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -470,17 +473,48 @@ func (s *Service) ConfirmOrderPaidCAS(ctx context.Context, p ConfirmPaidOrderPar
 			return nil
 		}
 
-		result = tx.Model(&Subscription{}).Where("id = ?", p.Subscription.ID).Updates(map[string]any{
-			"plan_id": p.Product.PlanID, "status": string(SubscriptionStatusActive),
-			"expires_at": newExpiry, "product_id": p.Product.ID, "started_at": p.ActivatedAt,
-			"price_paid_cents": p.Product.PriceCents, "currency": p.Product.Currency, "reminders_sent": 0,
-		})
+		// Revoked/canceled — терминальный отказ от обслуживания: поздняя оплата
+		// деньгами не реактивирует подписку (transition-таблица W5). Заказ
+		// остаётся paid — деньги получены и видны в выручке, — но entitlement
+		// не выдаётся, а activated=false говорит вызывающему не синкать VPN.
+		if currentSub.Status == string(SubscriptionStatusRevoked) ||
+			currentSub.Status == string(SubscriptionStatusCanceled) {
+			logger.Warn("payment for revoked subscription: order kept paid, no activation",
+				zap.Uint("order_id", p.OrderID),
+				zap.Uint("subscription_id", p.Subscription.ID),
+				zap.String("status", currentSub.Status))
+
+			// Оплата — факт: заказ уже переведён в paid выше, поэтому событие
+			// payment_confirmed пишется в той же транзакции (заказ paid без
+			// единого финансового события в журнале — потеря для выручки и
+			// сверки). activated=false и статус подписки идут в details.
+			order.Status = OrderStatusPaid
+
+			err = InsertAuditLogInTx(tx, AuditPaymentConfirmedWithoutActivation(&order, p.Product, currentSub.Status))
+			if err != nil {
+				return fmt.Errorf("audit payment confirmation without activation: %w", err)
+			}
+
+			return nil
+		}
+
+		result = tx.Model(&Subscription{}).
+			Where("id = ? AND status NOT IN ?", p.Subscription.ID, []string{
+				string(SubscriptionStatusRevoked), string(SubscriptionStatusCanceled),
+			}).
+			Updates(map[string]any{
+				"plan_id": p.Product.PlanID, "status": string(SubscriptionStatusActive),
+				"expires_at": newExpiry, "product_id": p.Product.ID, "started_at": p.ActivatedAt,
+				"price_paid_cents": p.Product.PriceCents, "currency": p.Product.Currency, "reminders_sent": 0,
+			})
 		if result.Error != nil {
 			return fmt.Errorf("update subscription after payment: %w", result.Error)
 		}
 
 		if result.RowsAffected == 0 {
-			return fmt.Errorf("update subscription after payment: %w", ErrSubscriptionNotFound)
+			// Строка исчезла или конкурентно стала revoked/canceled: оплата
+			// записана, активации нет.
+			return nil
 		}
 
 		// Состояние, фактически сохранённое апдейтом выше: единственный

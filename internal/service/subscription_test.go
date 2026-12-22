@@ -1059,14 +1059,14 @@ func TestSubscriptionService_DeleteByID_MarkRevokedBeforeDBDelete(t *testing.T) 
 		GetByIDFunc: func(ctx context.Context, id uint) (*database.Subscription, error) {
 			return &database.Subscription{ID: 1, ClientID: "c", SubscriptionID: "s", TelegramID: 1, Username: "u", Status: "active"}, nil
 		},
-		UpdateSubscriptionFunc: func(ctx context.Context, sub *database.Subscription) error {
-			updatedStatus = sub.Status
-			// Record that Update happened before Delete by checking the flag.
+		MarkSubscriptionRevokedCASFunc: func(context.Context, uint) (bool, error) {
+			updatedStatus = "revoked"
+			// Record that the status flip happened before Delete by checking the flag.
 			if !deleteCalled {
 				updateBeforeDelete = true
 			}
 
-			return nil
+			return true, nil
 		},
 		DeleteSubscriptionByIDFunc: func(ctx context.Context, id uint) (*database.Subscription, error) {
 			deleteCalled = true
@@ -1099,8 +1099,8 @@ func TestSubscriptionService_DeleteByID_RevokeFailureKeepsSubscription(t *testin
 		GetByIDFunc: func(context.Context, uint) (*database.Subscription, error) {
 			return &database.Subscription{ID: 5, ClientID: "c", SubscriptionID: "s", TelegramID: 5, Username: "u", Status: "active"}, nil
 		},
-		UpdateSubscriptionFunc: func(context.Context, *database.Subscription) error {
-			return errors.New("database unavailable")
+		MarkSubscriptionRevokedCASFunc: func(context.Context, uint) (bool, error) {
+			return false, errors.New("database unavailable")
 		},
 		DeleteSubscriptionByIDFunc: func(ctx context.Context, id uint) (*database.Subscription, error) {
 			hardDeleteCalled = true
@@ -1115,6 +1115,49 @@ func TestSubscriptionService_DeleteByID_RevokeFailureKeepsSubscription(t *testin
 	assert.Contains(t, err.Error(), "mark revoked")
 	assert.Nil(t, deleted)
 	assert.False(t, hardDeleteCalled, "physical delete must not run when phase 1 fails")
+}
+
+// TestSubscriptionService_DeleteByID_AlreadyRevokedOrCanceledDeletes: the
+// cleanup flow is "revoke, then delete", so a CAS no-op on an already
+// revoked/canceled row must not block the hard delete (ErrAlreadyRevoked is
+// fatal only for RevokeSubscription's 409).
+func TestSubscriptionService_DeleteByID_AlreadyRevokedOrCanceledDeletes(t *testing.T) {
+	tests := []struct {
+		name   string
+		status string
+	}{
+		{name: "already revoked", status: string(database.SubscriptionStatusRevoked)},
+		{name: "canceled by chargeback", status: string(database.SubscriptionStatusCanceled)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			hardDeleteCalled := false
+			db := &testutil.ServiceStoreFake{
+				GetByIDFunc: func(context.Context, uint) (*database.Subscription, error) {
+					return &database.Subscription{ID: 5, ClientID: "c", SubscriptionID: "s", TelegramID: 5, Username: "u", Status: tt.status}, nil
+				},
+				// CAS no-op: the row is already in a terminal state.
+				MarkSubscriptionRevokedCASFunc: func(context.Context, uint) (bool, error) {
+					return false, nil
+				},
+				DeleteSubscriptionByIDFunc: func(ctx context.Context, id uint) (*database.Subscription, error) {
+					hardDeleteCalled = true
+
+					return &database.Subscription{ID: id}, nil
+				},
+			}
+			svc := NewSubscriptionService(db, nil, nil, &config.Config{})
+
+			deleted, err := svc.DeleteByID(context.Background(), 5)
+
+			require.NoError(t, err, "already-revoked subscription must be deletable")
+			require.NotNil(t, deleted)
+			assert.True(t, hardDeleteCalled, "physical delete must run when the row is already revoked/canceled")
+		})
+	}
 }
 
 // ==================== InvalidateSubscription Tests ====================
@@ -1692,7 +1735,7 @@ func TestSubscriptionService_AdminSetPlan_ExpirySemantics(t *testing.T) {
 				ExpiresAt:      tt.existing,
 			}
 
-			var captured *database.Subscription
+			var captured *database.UpdateSubscriptionAdminPlanParams
 
 			db := &testutil.ServiceStoreFake{
 				GetByIDFunc: func(context.Context, uint) (*database.Subscription, error) {
@@ -1701,9 +1744,22 @@ func TestSubscriptionService_AdminSetPlan_ExpirySemantics(t *testing.T) {
 				GetPlanByIDFunc: func(context.Context, uint) (*database.Plan, error) {
 					return &database.Plan{ID: 2, Name: tt.planName}, nil
 				},
-				UpdateSubscriptionFunc: func(_ context.Context, updated *database.Subscription) error {
-					captured = updated
-					return nil
+				UpdateSubscriptionAdminPlanFunc: func(_ context.Context, p database.UpdateSubscriptionAdminPlanParams) (*database.Subscription, error) {
+					captured = &p
+
+					updated := *sub
+					updated.PlanID = p.PlanID
+					updated.Status = p.Status
+					updated.ExpiresAt = p.ExpiresAt
+					updated.StartedAt = p.StartedAt
+					updated.RemindersSent = 0
+					if p.ClearPaidState {
+						updated.ProductID = nil
+						updated.PricePaidCents = 0
+						updated.Currency = nil
+					}
+
+					return &updated, nil
 				},
 			}
 
@@ -1711,7 +1767,7 @@ func TestSubscriptionService_AdminSetPlan_ExpirySemantics(t *testing.T) {
 
 			updated, err := svc.AdminSetPlan(context.Background(), sub.ID, 2, tt.days)
 			require.NoError(t, err)
-			require.NotNil(t, captured, "UpdateSubscription must be called")
+			require.NotNil(t, captured, "UpdateSubscriptionAdminPlan must be called")
 
 			assert.Equal(t, uint(2), updated.PlanID)
 			assert.Equal(t, string(database.SubscriptionStatusActive), updated.Status)
@@ -1784,8 +1840,10 @@ func TestSubscriptionService_AdminSetPlan_Errors(t *testing.T) {
 			GetPlanByIDFunc: func(context.Context, uint) (*database.Plan, error) {
 				return &database.Plan{ID: 2, Name: "premium-errors"}, nil
 			},
-			UpdateSubscriptionFunc: func(context.Context, *database.Subscription) error {
-				return nil
+			UpdateSubscriptionAdminPlanFunc: func(context.Context, database.UpdateSubscriptionAdminPlanParams) (*database.Subscription, error) {
+				updated := *sub
+
+				return &updated, nil
 			},
 			GetNodesByPlanIDFunc: func(context.Context, uint) ([]database.Node, error) {
 				return nil, applyErr
@@ -1824,7 +1882,7 @@ func TestSubscriptionService_AdminSetPlan_FreePlanClearsPaidState(t *testing.T) 
 		Currency:       &currency,
 	}
 
-	var captured *database.Subscription
+	var captured *database.UpdateSubscriptionAdminPlanParams
 
 	db := &testutil.ServiceStoreFake{
 		GetByIDFunc: func(context.Context, uint) (*database.Subscription, error) {
@@ -1833,9 +1891,22 @@ func TestSubscriptionService_AdminSetPlan_FreePlanClearsPaidState(t *testing.T) 
 		GetPlanByIDFunc: func(context.Context, uint) (*database.Plan, error) {
 			return &database.Plan{ID: 2, Name: database.FreePlanName}, nil
 		},
-		UpdateSubscriptionFunc: func(_ context.Context, updated *database.Subscription) error {
-			captured = updated
-			return nil
+		UpdateSubscriptionAdminPlanFunc: func(_ context.Context, p database.UpdateSubscriptionAdminPlanParams) (*database.Subscription, error) {
+			captured = &p
+
+			updated := *sub
+			updated.PlanID = p.PlanID
+			updated.Status = p.Status
+			updated.ExpiresAt = p.ExpiresAt
+			updated.StartedAt = p.StartedAt
+			updated.RemindersSent = 0
+			if p.ClearPaidState {
+				updated.ProductID = nil
+				updated.PricePaidCents = 0
+				updated.Currency = nil
+			}
+
+			return &updated, nil
 		},
 	}
 
@@ -1843,15 +1914,16 @@ func TestSubscriptionService_AdminSetPlan_FreePlanClearsPaidState(t *testing.T) 
 
 	updated, err := svc.AdminSetPlan(context.Background(), sub.ID, 2, 30)
 	require.NoError(t, err)
-	require.NotNil(t, captured, "UpdateSubscription must be called")
+	require.NotNil(t, captured, "UpdateSubscriptionAdminPlan must be called")
 
 	assert.Equal(t, uint(2), updated.PlanID)
 	assert.Equal(t, string(database.SubscriptionStatusActive), updated.Status)
+	assert.True(t, captured.ClearPaidState, "free plan must request the paid-state reset")
 	assert.Nil(t, captured.ExpiresAt, "free plan must clear expiry")
-	assert.Nil(t, captured.ProductID, "free plan must clear product reference")
-	assert.Nil(t, captured.StartedAt, "free plan must clear started_at")
-	assert.Zero(t, captured.PricePaidCents, "free plan must clear paid amount")
-	assert.Nil(t, captured.Currency, "free plan must clear currency")
+	assert.Nil(t, updated.ProductID, "free plan must clear product reference")
+	assert.Nil(t, updated.StartedAt, "free plan must clear started_at")
+	assert.Zero(t, updated.PricePaidCents, "free plan must clear paid amount")
+	assert.Nil(t, updated.Currency, "free plan must clear currency")
 }
 
 func TestSubscriptionService_AdminSetPlan_DaysTooLarge(t *testing.T) {
@@ -1876,9 +1948,10 @@ func TestSubscriptionService_AdminSetPlan_DaysTooLarge(t *testing.T) {
 		GetPlanByIDFunc: func(context.Context, uint) (*database.Plan, error) {
 			return &database.Plan{ID: 2, Name: "premium-days"}, nil
 		},
-		UpdateSubscriptionFunc: func(context.Context, *database.Subscription) error {
+		UpdateSubscriptionAdminPlanFunc: func(context.Context, database.UpdateSubscriptionAdminPlanParams) (*database.Subscription, error) {
 			updateCalled = true
-			return nil
+
+			return nil, nil
 		},
 	}
 

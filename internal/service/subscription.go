@@ -34,11 +34,14 @@ func WithAuditAdmin(ctx context.Context, telegramID int64) context.Context {
 // SubscriptionService coordinates subscription persistence, VPN provisioning,
 // cache invalidation, metrics, and referral/trial lifecycle operations.
 type SubscriptionService struct {
-	db                interfaces.SubscriptionStore
-	reminderRepo      interfaces.SubscriptionReminderBits
-	trafficRepo       interfaces.TrafficReminderRepository
-	clients           NodeClients
-	nodes             []database.Node
+	db           interfaces.SubscriptionStore
+	reminderRepo interfaces.SubscriptionReminderBits
+	trafficRepo  interfaces.TrafficReminderRepository
+	clients      NodeClients
+	nodes        []database.Node
+	// runtime, when set, overrides clients/nodes with the live snapshot the
+	// admin panel refreshes after a node mutation (no restart needed).
+	runtime           *NodeRuntime
 	cfg               *config.Config
 	invalidate        func(telegramID int64)
 	invalidateBySubID func(subID string)
@@ -91,6 +94,30 @@ func NewSubscriptionService(db interfaces.SubscriptionStore, clients NodeClients
 	}
 }
 
+// SetNodeRuntime attaches the live node registry. After this call every
+// provisioning path reads the current snapshot instead of the startup values.
+func (s *SubscriptionService) SetNodeRuntime(runtime *NodeRuntime) {
+	s.runtime = runtime
+}
+
+// nodeSnapshot resolves the node configuration for one operation. The copy is
+// intentional: a concurrent admin edit swaps the registry, never the values a
+// caller already holds.
+func (s *SubscriptionService) nodeSnapshot() ([]database.Node, NodeClients) {
+	if s.runtime != nil {
+		return s.runtime.Snapshot()
+	}
+
+	return s.nodes, s.clients
+}
+
+// nodeClients is the shorthand used on the per-node paths.
+func (s *SubscriptionService) nodeClients() NodeClients {
+	_, clients := s.nodeSnapshot()
+
+	return clients
+}
+
 // SetBot links the Telegram bot client to the subscription service.
 func (s *SubscriptionService) SetBot(bot interfaces.BotAPI) {
 	s.bot = bot
@@ -105,7 +132,8 @@ func (s *SubscriptionService) SetSyncService(svc *SyncService) {
 func (s *SubscriptionService) activeNodes() []database.Node {
 	var result []database.Node
 
-	for _, node := range s.nodes {
+	nodes, _ := s.nodeSnapshot()
+	for _, node := range nodes {
 		if node.IsActive && node.Host != "" {
 			result = append(result, node)
 		}
@@ -394,17 +422,23 @@ func (s *SubscriptionService) DowngradeToFreePlan(ctx context.Context, sub *data
 // markRevokedSub durably flips the subscription to revoked. This is the first
 // phase of every revocation: the subserver answers 404 as soon as the row says
 // revoked, independent of whether the VPN clients were already removed.
+//
+// The write is a CAS on status, not a full-row UPDATE: ConfirmOrderPaidCAS
+// updates the same row (plan, expiry, price) under its own lock, and a stale
+// full-row write from a revoke could silently undo a paid activation. Only
+// status/updated_at change, and only from a state that is still revocable;
+// a row already revoked or canceled reports ErrAlreadyRevoked.
 func (s *SubscriptionService) markRevokedSub(ctx context.Context, sub *database.Subscription) error {
-	previous := sub.Status
-	sub.Status = string(database.SubscriptionStatusRevoked)
-
-	err := s.db.UpdateSubscription(ctx, sub)
+	applied, err := s.db.MarkSubscriptionRevokedCAS(ctx, sub.ID)
 	if err != nil {
-		// Не оставляем в памяти состояние, которого нет в БД.
-		sub.Status = previous
-
 		return fmt.Errorf("mark revoked: %w", err)
 	}
+
+	if !applied {
+		return ErrAlreadyRevoked
+	}
+
+	sub.Status = string(database.SubscriptionStatusRevoked)
 
 	return nil
 }
@@ -460,24 +494,98 @@ func (s *SubscriptionService) deprovisionSub(ctx context.Context, subscriptionID
 	return nil
 }
 
-// revokeAndDeprovisionThenDelete runs the two-phase subscription teardown used by
-// DeleteByID: mark revoked, queue and attempt VPN removal, then physically delete
-// the DB row and invalidate its cache. Remaining node bindings prevent deletion
-// and return an error, preserving the revoked row and removal queue for retry.
-// Database and queueing errors also reach the caller; successful earlier steps
-// are not rolled back. Returns the deleted subscription, or nil on error.
-func (s *SubscriptionService) revokeAndDeprovisionThenDelete(ctx context.Context, sub *database.Subscription) (*database.Subscription, error) {
+// ErrAlreadyRevoked reports that the subscription is already revoked, so a
+// second revoke has nothing to do. Callers map it to a 409 instead of silently
+// reporting success.
+var ErrAlreadyRevoked = errors.New("subscription already revoked")
+
+// ErrDeprovisionIncomplete means the subscription was revoked, but VPN bindings
+// are still queued for removal: deleting the row now would destroy the retry
+// queue and leak working profiles on the panels. Callers should report "not
+// yet" and let SyncPendingNodes finish the removal.
+var ErrDeprovisionIncomplete = errors.New("deprovision incomplete")
+
+// revokeAndDeprovision flips the subscription to revoked and removes its VPN
+// clients. Both phases live here so the panel revoke action and the hard delete
+// share exactly one implementation: without deprovisioning, an already imported
+// profile keeps working while /sub answers 404.
+func (s *SubscriptionService) revokeAndDeprovision(ctx context.Context, sub *database.Subscription) error {
 	// Phase 1: mark revoked before any external effect.
 	err := s.markRevokedSub(ctx, sub)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	// Phase 2: deprovision VPN access (best-effort; background sync reconciles on failure).
+	return s.deprovisionSub(ctx, sub.ID)
+}
+
+// RevokeSubscription revokes a subscription without deleting the row: the
+// subserver answers 404 immediately and the VPN clients are queued for removal.
+// Repeated calls report ErrAlreadyRevoked; there is no idempotent success path
+// because the panel needs to distinguish "just revoked" from "already was".
+func (s *SubscriptionService) RevokeSubscription(ctx context.Context, id uint) (*database.Subscription, error) {
+	sub, err := s.db.GetByID(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("revoke subscription: %w", err)
+	}
+
+	if sub.Status == string(database.SubscriptionStatusRevoked) {
+		return nil, ErrAlreadyRevoked
+	}
+
+	// Снимок ДО мутации: old_state аудита — это состояние, из которого подписка
+	// ушла, а не результат перехода.
+	before := *sub
+
+	// Phase 1: flip the durable status before any external effect, then record
+	// the revocation and drop the cached profile immediately. The audit and the
+	// cache invalidation must not wait for deprovisioning: once the row says
+	// revoked, the revocation is a fact even if the phase below fails and the
+	// worker finishes the VPN removal later.
+	err = s.markRevokedSub(ctx, sub)
+	if err != nil {
+		return nil, fmt.Errorf("revoke subscription: %w", err)
+	}
+
+	s.logAudit(ctx, database.AuditSubscriptionRevokedByAdmin(&before, "admin panel revoke", adminTelegramIDFromCtx(ctx)))
+
+	if s.invalidateBySubID != nil && sub.SubscriptionID != "" {
+		s.InvalidateBySubID(ctx, sub.SubscriptionID)
+	}
+
+	// Phase 2: queue VPN removal and ask the panels to delete the clients.
+	// Queueing errors reach the caller (without pending_remove rows the
+	// background worker has nothing to retry); the sub stays revoked and the
+	// worker reconciles any profile the immediate sync missed.
 	err = s.deprovisionSub(ctx, sub.ID)
 	if err != nil {
 		return nil, err
 	}
+
+	s.RefreshActiveSubscriptionsMetric(ctx)
+
+	return sub, nil
+}
+
+// revokeAndDeprovisionThenDelete runs the two-phase subscription teardown used by
+// DeleteByID: mark revoked, queue and attempt VPN removal, then physically delete
+// the DB row and invalidate its cache. Remaining node bindings prevent deletion
+// and return an error, preserving the revoked row and removal queue for retry.
+// A subscription that is already revoked/canceled (CAS no-op, ErrAlreadyRevoked)
+// proceeds to deprovisioning and deletion: the cleanup flow must delete
+// already-revoked rows, while the 409 for a repeated revoke lives only in
+// RevokeSubscription. Database and queueing errors reach the caller; successful
+// earlier steps are not rolled back. Returns the deleted subscription, or nil on error.
+func (s *SubscriptionService) revokeAndDeprovisionThenDelete(ctx context.Context, sub *database.Subscription) (*database.Subscription, error) {
+	err := s.revokeAndDeprovision(ctx, sub)
+	if err != nil && !errors.Is(err, ErrAlreadyRevoked) {
+		return nil, err
+	}
+	// Already revoked/canceled is a normal state for the delete path: the
+	// operator's cleanup flow is "revoke, then delete", and the CAS that guards
+	// RevokeSubscription's idempotency (409) must not block the hard delete of
+	// that same row. The 409 stays in RevokeSubscription only.
 
 	// SyncSubscription intentionally treats external node failures as best-effort
 	// and may return nil after scheduling a retry. Inspect the durable DB state
@@ -487,7 +595,7 @@ func (s *SubscriptionService) revokeAndDeprovisionThenDelete(ctx context.Context
 		return nil, fmt.Errorf("deprovision: verify node bindings: %w", nodesErr)
 	}
 	if len(nodes) > 0 {
-		return nil, fmt.Errorf("deprovision incomplete: %d node bindings remain", len(nodes))
+		return nil, fmt.Errorf("%w: %d node bindings remain", ErrDeprovisionIncomplete, len(nodes))
 	}
 
 	// Phase 3: remove the now-empty binding set before the parent row. This keeps
@@ -569,43 +677,59 @@ func (s *SubscriptionService) AdminSetPlan(ctx context.Context, subscriptionID, 
 	before := database.SubscriptionAuditState(sub)
 
 	now := time.Now().UTC()
+
+	// Row-lock-tx вместо read-modify-write через UpdateSubscription: панельный
+	// /setplan и ConfirmOrderPaidCAS пишут одни и те же поля (plan, expiry,
+	// price), и полнострочный UPDATE по устаревшему снимку молча затирает
+	// только что подтверждённую оплату. Атомарный метод берёт ту же блокировку
+	// строки, что и платежи; поля оплаты (price/currency/product) он не трогает.
+	var (
+		expiry         *time.Time
+		startedAt      *time.Time
+		clearPaidState bool
+	)
+
 	if plan.Name == database.FreePlanName {
 		// Free plan: clear expiry and paid state, mirroring DowngradeToFreePlan.
 		// Leaving ProductID/PricePaidCents behind would keep the subscription
 		// looking "paid" (renewal vs first-purchase detection in the payment
 		// flow) while it is on the free tier.
-		sub.ExpiresAt = nil
-		sub.ProductID = nil
-		sub.StartedAt = nil
-		sub.PricePaidCents = 0
-		sub.Currency = nil
+		clearPaidState = true
 	} else {
 		switch {
 		case days > 0:
-			expiry := now.AddDate(0, 0, days)
-			sub.ExpiresAt = &expiry
+			expiryValue := now.AddDate(0, 0, days)
+			expiry = &expiryValue
 		case sub.ExpiresAt == nil || !sub.ExpiresAt.After(now):
-			expiry := now.AddDate(0, 0, adminSetPlanDefaultDays)
-			sub.ExpiresAt = &expiry
+			expiryValue := now.AddDate(0, 0, adminSetPlanDefaultDays)
+			expiry = &expiryValue
+		default:
+			expiry = sub.ExpiresAt
 		}
 
-		if sub.StartedAt == nil {
+		if sub.StartedAt != nil {
+			startedAt = sub.StartedAt
+		} else {
 			started := now
-			sub.StartedAt = &started
+			startedAt = &started
 		}
 	}
 
-	sub.PlanID = plan.ID
-	sub.Status = string(database.SubscriptionStatusActive)
-
-	// Reset the reminder bitmask so the expiry-reminder cycle restarts for the
-	// new expiry (mirrors ConfirmOrderPaidCAS).
-	sub.RemindersSent = 0
-
-	err = s.db.UpdateSubscription(ctx, sub)
+	updated, err := s.db.UpdateSubscriptionAdminPlan(ctx, database.UpdateSubscriptionAdminPlanParams{
+		SubscriptionID: sub.ID,
+		PlanID:         plan.ID,
+		Status:         string(database.SubscriptionStatusActive),
+		ExpiresAt:      expiry,
+		StartedAt:      startedAt,
+		ClearPaidState: clearPaidState,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("admin set plan: update subscription: %w", err)
 	}
+
+	// Reset the reminder bitmask so the expiry-reminder cycle restarts for the
+	// new expiry — сделано внутри UpdateSubscriptionAdminPlan (reminders_sent=0).
+	sub = updated
 
 	s.logAudit(ctx, database.AuditPlanChanged(sub, before, days, adminTelegramIDFromCtx(ctx)))
 
@@ -646,12 +770,13 @@ func (s *SubscriptionService) AdminSetPlan(ctx context.Context, subscriptionID, 
 func (s *SubscriptionService) deleteClientFromAllNodes(ctx context.Context, provision vpn.SubscriptionProvision) error {
 	var errs []error
 
-	for _, node := range s.nodes {
+	nodes, clients := s.nodeSnapshot()
+	for _, node := range nodes {
 		if !node.IsActive {
 			continue
 		}
 
-		client, ok := s.clients.Provision(node.ID)
+		client, ok := clients.Provision(node.ID)
 		if !ok {
 			errs = append(errs, fmt.Errorf("delete client on node %d: VPN client is not configured", node.ID))
 			continue
@@ -731,7 +856,8 @@ func (s *SubscriptionService) CreateTrial(ctx context.Context, inviteCode string
 
 	node := trialNodes[0]
 
-	client, ok := s.clients.Provision(node.ID)
+	_, clients := s.nodeSnapshot()
+	client, ok := clients.Provision(node.ID)
 	if !ok {
 		return nil, fmt.Errorf("vpn client not found for trial node %d", node.ID)
 	}
@@ -810,7 +936,9 @@ func (s *SubscriptionService) BindTrial(ctx context.Context, subscriptionID stri
 	}
 
 	node := nodes[0]
-	client, ok := s.clients.Provision(node.ID)
+
+	_, clients := s.nodeSnapshot()
+	client, ok := clients.Provision(node.ID)
 	if !ok {
 		return nil, fmt.Errorf("vpn client not found for trial node %d", node.ID)
 	}

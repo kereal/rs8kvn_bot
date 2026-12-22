@@ -480,6 +480,13 @@ func (o *OrderService) confirmPaidOrderTail(
 		}
 
 		o.notifyAdminPaid(ctx, sub, order, product, isRenewal)
+	} else {
+		// Platega доходит сюда при !activated в двух случаях: дубль колбэка
+		// (заказ уже paid — штатная идемпотентность) и оплата по
+		// revoked/canceled-подписке (деньги взяты, entitlement не выдан).
+		// Различает их только свежий статус подписки. Stars до tail с
+		// !activated не доходит — там авто-возврат раньше.
+		o.notifyNonActivatedPayment(ctx, order, sub, product)
 	}
 
 	if activated && o.syncSvc != nil {
@@ -493,6 +500,53 @@ func (o *OrderService) confirmPaidOrderTail(
 	}
 
 	return &PaymentConfirmation{Order: order, Activated: activated, IsRenewal: isRenewal}, nil
+}
+
+// notifyNonActivatedPayment объясняет оплаченный заказ, по которому entitlement
+// не выдан: подписка была revoked/canceled на момент колбэка, ConfirmOrderPaidCAS
+// оставил заказ paid, но не активировал подписку — деньги без сервиса, провайдеру
+// отдан 200, и без алерта факт видят только ручным просмотром заказов. Дубль
+// колбэка (заказ уже paid, подписка жива) — штатная идемпотентность и остаётся
+// тихим. Ошибка перечитывания подписки тоже алертится: статус неизвестен.
+func (o *OrderService) notifyNonActivatedPayment(ctx context.Context, order *database.Order, sub *database.Subscription, product *database.Product) {
+	current, err := o.db.GetByID(ctx, sub.ID)
+	if err != nil {
+		o.NotifyPaymentIssue(ctx, PaymentIssue{
+			Event:          "payment_non_activated_reread_failed",
+			Reason:         err.Error(),
+			Action:         "verify payment and refund or reconcile manually",
+			OrderID:        order.ID,
+			TelegramID:     sub.TelegramID,
+			ProductID:      order.ProductID,
+			SubscriptionID: order.SubscriptionID,
+			AmountCents:    order.AmountCents,
+			Currency:       order.Currency,
+			ProviderID:     order.ProviderPaymentID,
+			CallbackStatus: "CONFIRMED",
+		})
+
+		return
+	}
+
+	if current.Status != string(database.SubscriptionStatusRevoked) &&
+		current.Status != string(database.SubscriptionStatusCanceled) {
+		return
+	}
+
+	o.NotifyPaymentIssue(ctx, PaymentIssue{
+		Event:          "payment_for_revoked_subscription",
+		Reason:         fmt.Sprintf("subscription %d is %s: payment accepted, no entitlement granted", current.ID, current.Status),
+		Action:         "verify payment and refund or reconcile manually",
+		OrderID:        order.ID,
+		TelegramID:     current.TelegramID,
+		ProductID:      order.ProductID,
+		ProductName:    product.Name,
+		SubscriptionID: order.SubscriptionID,
+		AmountCents:    order.AmountCents,
+		Currency:       order.Currency,
+		ProviderID:     order.ProviderPaymentID,
+		CallbackStatus: "CONFIRMED",
+	})
 }
 
 // SetSyncService wires post-commit VPN synchronization after startup.

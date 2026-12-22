@@ -20,6 +20,21 @@ func (s *Service) GetBySubscriptionID(ctx context.Context, subscriptionID uint) 
 	return rows, nil
 }
 
+// GetActiveByNodeID returns active subscription-node bindings for the given
+// node: клиенты, фактически живущие на ноде (снимок для живых данных панели).
+func (s *Service) GetActiveByNodeID(ctx context.Context, nodeID uint) ([]SubscriptionNode, error) {
+	var rows []SubscriptionNode
+
+	result := s.db.WithContext(ctx).
+		Where("node_id = ? AND status = ?", nodeID, SyncStatusActive).
+		Find(&rows)
+	if result.Error != nil {
+		return nil, fmt.Errorf("failed to get active subscription nodes: %w", result.Error)
+	}
+
+	return rows, nil
+}
+
 // GetPendingSync returns subscription nodes awaiting synchronization, limited by retry window.
 func (s *Service) GetPendingSync(ctx context.Context) ([]SubscriptionNode, error) {
 	var rows []SubscriptionNode
@@ -80,6 +95,26 @@ func (s *Service) UpdateSubscriptionNodeStatus(ctx context.Context, subID, nodeI
 
 	if result.RowsAffected == 0 {
 		return fmt.Errorf("subscription node not found for sub_id=%d node_id=%d: %w", subID, nodeID, ErrSubscriptionNodeNotFound)
+	}
+
+	return nil
+}
+
+// MarkAllSubscriptionNodesPendingRemove moves every binding of the subscription
+// to pending_remove in one UPDATE. Single-statement, so a failure leaves all
+// statuses untouched: a half-marked subscription cannot exist. Retry metadata
+// is reset on every row, which also unparks a previously exhausted removal.
+func (s *Service) MarkAllSubscriptionNodesPendingRemove(ctx context.Context, subscriptionID uint) error {
+	result := s.db.WithContext(ctx).Model(&SubscriptionNode{}).
+		Where("subscription_id = ?", subscriptionID).
+		Updates(map[string]any{
+			"status":      SyncStatusPendingRemove,
+			"retry_count": 0,
+			"retry_at":    nil,
+			"last_error":  nil,
+		})
+	if result.Error != nil {
+		return fmt.Errorf("mark subscription nodes for removal: %w", result.Error)
 	}
 
 	return nil

@@ -105,7 +105,11 @@ func reconcilePlanNodesCore(ctx context.Context, store planNodeStore, subscripti
 			return fmt.Errorf("load subscription: %w", err)
 		}
 		if sub.Status == string(database.SubscriptionStatusRevoked) {
-			return nil
+			// Revoked is a terminal state and the removal must finish, not be
+			// skipped: a failed revoke can leave some bindings active, and the
+			// background reconciler is the retry that eventually deprovisions
+			// them. Every binding is pushed to pending_remove (idempotent).
+			return finishRevokedSubscription(ctx, store, subscriptionID, opt.onNodeError)
 		}
 
 		planID = sub.PlanID
@@ -281,6 +285,49 @@ func reconcilePlanNodesCore(ctx context.Context, store planNodeStore, subscripti
 		logger.Debug("set pending_remove for stale pending_update node",
 			zap.Uint("subscription_id", subscriptionID),
 			zap.Uint("node_id", nodeID))
+	}
+
+	return nil
+}
+
+// finishRevokedSubscription queues every binding of a revoked subscription for
+// removal. It is the revoked-terminal step of the transition table: no plan
+// target is consulted, because a revoked subscription must end with zero
+// active bindings regardless of what the plan currently contains.
+func finishRevokedSubscription(
+	ctx context.Context,
+	store planNodeStore,
+	subscriptionID uint,
+	onNodeError func(operation string, nodeID uint, err error) error,
+) error {
+	currentNodes, err := store.LoadSubscriptionNodes(ctx, subscriptionID)
+	if err != nil {
+		return fmt.Errorf("load current nodes: %w", err)
+	}
+
+	for _, sn := range currentNodes {
+		if sn.Status == database.SyncStatusPendingRemove {
+			continue
+		}
+
+		err := store.SetNodeStatus(ctx, sn.SubscriptionID, sn.NodeID, database.SyncStatusPendingRemove)
+		if err != nil {
+			wrapped := fmt.Errorf("set pending_remove node %d: %w", sn.NodeID, err)
+			if onNodeError != nil {
+				stopErr := onNodeError("set pending_remove (revoked)", sn.NodeID, err)
+				if stopErr != nil {
+					return stopErr
+				}
+
+				continue
+			}
+
+			return wrapped
+		}
+
+		logger.Debug("revoked subscription: binding queued for removal",
+			zap.Uint("subscription_id", subscriptionID),
+			zap.Uint("node_id", sn.NodeID))
 	}
 
 	return nil
