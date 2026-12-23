@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "receiptId": "ec7ff2da-e771-442a-843d-6cf9e104fdea",
+  "receiptId": "ee7e5db0-5df8-4e4c-99dc-14a92aafa60d",
   "status": "current",
   "command": "deliver",
   "type": "tree",
   "input": "/home/kereal/rs8kvn_bot/doc/diagrams/product-catalog.tree.json",
   "output": "/home/kereal/rs8kvn_bot/doc/diagrams/product-catalog.html",
   "specification": {
-    "sha256": "8cfc9864bcc37c0f0073f887f8e4acb44250bf3de5d249053628c9aced004fdf",
-    "bytes": 5605
+    "sha256": "564a8e03213dc30df8a0d5d228064832fc44ecede2c031b07ea94a7c69266290",
+    "bytes": 7382
   },
   "artifact": {
-    "sha256": "b473021318de1f925384560e31b2c28e600dd22856d50a714d38776a79d55f94",
+    "sha256": "74baf3acef48076f1ffae8b1d59d6333132d2ada5fe2b4a39e75a639b8af5dd9",
     "bytes": 960888
   }
 }

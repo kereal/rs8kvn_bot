@@ -7,49 +7,289 @@
     "repository": {
       "url": "https://github.com/kereal/rs8kvn_bot.git",
       "provider": "github",
-      "revision": "300b5646189ef287ff268095da4183ff17858bbe"
+      "revision": "65db09ec3a70860991f59a3fee8976acdbfd3c6a"
     },
     "quality_profile": "showcase",
     "views": [
-      { "id": "db-setup", "label": "Структурная фаза", "focus": ["user", "bot", "subs", "db"], "note": "Резолв плана и запись подписки с pending-связями нод — синхронно и обязательно." },
-      { "id": "external-sync", "label": "Внешний sync", "focus": ["subs", "nodes"], "note": "Создание клиентов на нодах best-effort: сбой дообгонит sync-воркер (5 мин)." }
+      {
+        "id": "db-setup",
+        "label": "Структурная фаза",
+        "focus": [
+          "user",
+          "bot",
+          "subs",
+          "db"
+        ],
+        "note": "Резолв плана и запись подписки с pending-связями нод — синхронно и обязательно."
+      },
+      {
+        "id": "external-sync",
+        "label": "Внешний sync",
+        "focus": [
+          "subs",
+          "nodes"
+        ],
+        "note": "Создание клиентов на нодах best-effort: сбой дообгонит sync-воркер (5 мин)."
+      }
     ]
   },
   "participants": [
-    { "id": "user", "type": "external", "label": "Пользователь", "sublabel": "Telegram" },
-    { "id": "bot", "type": "backend", "label": "Bot Handler", "sublabel": "internal/bot", "sources": [{ "path": "internal/bot/subscription_handler.go", "line": 54, "end_line": 100 }, { "path": "internal/bot/subscription_handler.go", "line": 290, "end_line": 352 }] },
-    { "id": "subs", "type": "backend", "label": "SubSvc", "sublabel": "intake", "sources": [{ "path": "internal/service/subscription.go", "line": 137, "end_line": 252 }, { "path": "internal/service/subscription.go", "line": 253, "end_line": 311 }, { "path": "internal/service/subscription.go", "line": 1257, "end_line": 1310 }] },
-    { "id": "db", "type": "database", "label": "SQLite", "sublabel": "GORM", "sources": [{ "path": "internal/database/subscriptions.go", "line": 73, "end_line": 96 }, { "path": "internal/database/subscription_nodes.go", "line": 90 }] },
-    { "id": "nodes", "type": "cloud", "label": "VPN-ноды", "sublabel": "адаптеры", "sources": [{ "path": "internal/service/sync.go", "line": 227, "end_line": 276 }] },
-    { "id": "tg", "type": "external", "label": "Telegram", "sublabel": "админ", "sources": [{ "path": "internal/bot/admin.go", "line": 614, "end_line": 636 }] }
+    {
+      "id": "user",
+      "type": "external",
+      "label": "Пользователь",
+      "sublabel": "Telegram"
+    },
+    {
+      "id": "bot",
+      "type": "backend",
+      "label": "Bot Handler",
+      "sublabel": "internal/bot",
+      "sources": [
+        {
+          "path": "internal/bot/subscription_handler.go",
+          "line": 54,
+          "end_line": 100
+        },
+        {
+          "path": "internal/bot/subscription_handler.go",
+          "line": 290,
+          "end_line": 352
+        }
+      ]
+    },
+    {
+      "id": "subs",
+      "type": "backend",
+      "label": "SubSvc",
+      "sublabel": "intake",
+      "sources": [
+        {
+          "path": "internal/service/subscription.go",
+          "line": 165,
+          "end_line": 270
+        },
+        {
+          "path": "internal/service/subscription.go",
+          "line": 281,
+          "end_line": 339
+        },
+        {
+          "path": "internal/service/subscription.go",
+          "line": 1385,
+          "end_line": 1438
+        }
+      ]
+    },
+    {
+      "id": "db",
+      "type": "database",
+      "label": "SQLite",
+      "sublabel": "GORM",
+      "sources": [
+        {
+          "path": "internal/database/subscriptions.go",
+          "line": 74,
+          "end_line": 97
+        },
+        {
+          "path": "internal/database/subscription_nodes.go",
+          "line": 125,
+          "end_line": 137
+        }
+      ]
+    },
+    {
+      "id": "nodes",
+      "type": "cloud",
+      "label": "VPN-ноды",
+      "sublabel": "адаптеры",
+      "sources": [
+        {
+          "path": "internal/service/sync.go",
+          "line": 274,
+          "end_line": 316
+        }
+      ]
+    },
+    {
+      "id": "tg",
+      "type": "external",
+      "label": "Telegram",
+      "sublabel": "админ",
+      "sources": [
+        {
+          "path": "internal/bot/admin.go",
+          "line": 629,
+          "end_line": 651
+        }
+      ]
+    }
   ],
   "segments": [
-    { "from": 150, "to": 300, "label": "Запрос" },
-    { "from": 315, "to": 500, "label": "Запись" },
-    { "from": 515, "to": 710, "label": "Ноды" },
-    { "from": 725, "to": 905, "label": "Ответ" }
+    {
+      "from": 150,
+      "to": 300,
+      "label": "Запрос"
+    },
+    {
+      "from": 315,
+      "to": 500,
+      "label": "Запись"
+    },
+    {
+      "from": 515,
+      "to": 710,
+      "label": "Ноды"
+    },
+    {
+      "from": 725,
+      "to": 905,
+      "label": "Ответ"
+    }
   ],
   "messages": [
-    { "id": "cmd", "from": "user", "to": "bot", "y": 190, "label": "/start · «Получить подписку»", "variant": "emphasis" },
-    { "id": "lookup", "from": "bot", "to": "db", "y": 235, "label": "GetByTelegramID", "variant": "default", "note": "double-click guard: inProgressSyncMap" },
-    { "id": "lookup-row", "from": "db", "to": "bot", "y": 310, "label": "найдена / нет", "variant": "return" },
-    { "id": "create", "from": "bot", "to": "subs", "y": 375, "label": "Create(chatID, inviteCode)", "variant": "emphasis" },
-    { "id": "resolve", "from": "subs", "to": "db", "y": 420, "label": "free-план · UUID · subID", "variant": "default", "note": "existing → ensureNodes · revoked → reanimate" },
-    { "id": "insert", "from": "subs", "to": "db", "y": 485, "label": "tx: INSERT подписки + invite", "variant": "emphasis", "note": "синхронно-обязателен: сбой → ошибка пользователю" },
-    { "id": "pending-add", "from": "subs", "to": "db", "y": 555, "label": "pending_add по плану", "variant": "default", "note": "GetNodesByPlanID · UpsertSubscriptionNode" },
-    { "id": "sync", "from": "subs", "to": "nodes", "y": 640, "label": "SyncSubscription", "variant": "dashed", "note": "сразу после pending_add; сбой дообгонит sync-воркер" },
-    { "id": "sync-outcome", "from": "nodes", "to": "subs", "y": 700, "label": "клиенты созданы / retry", "variant": "return" },
-    { "id": "audit", "from": "subs", "to": "db", "y": 735, "label": "audit subscription_created", "variant": "dashed" },
-    { "id": "sub-url", "from": "subs", "to": "bot", "y": 790, "label": "SubURL /sub/{subID}", "variant": "return" },
-    { "id": "admin-note", "from": "bot", "to": "tg", "y": 830, "label": "notifyAdmin (best-effort)", "variant": "dashed" },
-    { "id": "menu", "from": "bot", "to": "user", "y": 890, "label": "ссылка + QR-клавиатура", "variant": "return" }
+    {
+      "id": "cmd",
+      "from": "user",
+      "to": "bot",
+      "y": 190,
+      "label": "/start · «Получить подписку»",
+      "variant": "emphasis"
+    },
+    {
+      "id": "lookup",
+      "from": "bot",
+      "to": "db",
+      "y": 235,
+      "label": "GetByTelegramID",
+      "variant": "default",
+      "note": "double-click guard: inProgressSyncMap"
+    },
+    {
+      "id": "lookup-row",
+      "from": "db",
+      "to": "bot",
+      "y": 310,
+      "label": "найдена / нет",
+      "variant": "return"
+    },
+    {
+      "id": "create",
+      "from": "bot",
+      "to": "subs",
+      "y": 375,
+      "label": "Create(chatID, inviteCode)",
+      "variant": "emphasis"
+    },
+    {
+      "id": "resolve",
+      "from": "subs",
+      "to": "db",
+      "y": 420,
+      "label": "free-план · UUID · subID",
+      "variant": "default",
+      "note": "existing → ensureNodes · revoked → reanimate"
+    },
+    {
+      "id": "insert",
+      "from": "subs",
+      "to": "db",
+      "y": 485,
+      "label": "tx: INSERT подписки + invite",
+      "variant": "emphasis",
+      "note": "синхронно-обязателен: сбой → ошибка пользователю"
+    },
+    {
+      "id": "pending-add",
+      "from": "subs",
+      "to": "db",
+      "y": 555,
+      "label": "pending_add по плану",
+      "variant": "default",
+      "note": "GetNodesByPlanID · UpsertSubscriptionNode"
+    },
+    {
+      "id": "sync",
+      "from": "subs",
+      "to": "nodes",
+      "y": 640,
+      "label": "SyncSubscription",
+      "variant": "dashed",
+      "note": "сразу после pending_add; сбой дообгонит sync-воркер"
+    },
+    {
+      "id": "sync-outcome",
+      "from": "nodes",
+      "to": "subs",
+      "y": 700,
+      "label": "клиенты созданы / retry",
+      "variant": "return"
+    },
+    {
+      "id": "audit",
+      "from": "subs",
+      "to": "db",
+      "y": 735,
+      "label": "audit subscription_created",
+      "variant": "dashed"
+    },
+    {
+      "id": "sub-url",
+      "from": "subs",
+      "to": "bot",
+      "y": 790,
+      "label": "SubURL /sub/{subID}",
+      "variant": "return"
+    },
+    {
+      "id": "admin-note",
+      "from": "bot",
+      "to": "tg",
+      "y": 830,
+      "label": "notifyAdmin (best-effort)",
+      "variant": "dashed"
+    },
+    {
+      "id": "menu",
+      "from": "bot",
+      "to": "user",
+      "y": 890,
+      "label": "ссылка + QR-клавиатура",
+      "variant": "return"
+    }
   ],
   "activations": [
-    { "participant": "bot", "from": 190, "to": 895, "type": "backend" },
-    { "participant": "subs", "from": 375, "to": 795, "type": "backend" },
-    { "participant": "db", "from": 235, "to": 740, "type": "database" },
-    { "participant": "nodes", "from": 635, "to": 705, "type": "cloud" },
-    { "participant": "tg", "from": 825, "to": 840, "type": "external" }
+    {
+      "participant": "bot",
+      "from": 190,
+      "to": 895,
+      "type": "backend"
+    },
+    {
+      "participant": "subs",
+      "from": 375,
+      "to": 795,
+      "type": "backend"
+    },
+    {
+      "participant": "db",
+      "from": 235,
+      "to": 740,
+      "type": "database"
+    },
+    {
+      "participant": "nodes",
+      "from": 635,
+      "to": 705,
+      "type": "cloud"
+    },
+    {
+      "participant": "tg",
+      "from": 825,
+      "to": 840,
+      "type": "external"
+    }
   ],
   "cards": [
     {

@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "receiptId": "37f6958e-e15e-4fda-ace0-63d07d4cd224",
+  "receiptId": "d9059bc9-de8f-4e90-a818-0388eb6bde3f",
   "status": "current",
   "command": "deliver",
   "type": "lifecycle",
   "input": "/home/kereal/rs8kvn_bot/doc/diagrams/referral-lifecycle.lifecycle.json",
   "output": "/home/kereal/rs8kvn_bot/doc/diagrams/referral-lifecycle.html",
   "specification": {
-    "sha256": "f33a1493cfd67ac1b87b6763b17fc7c72de23021b14a349ef8f9f05c661ae89f",
-    "bytes": 7530
+    "sha256": "4d33f05fc6895f2c6a4c8402e4b7579b480d7cadc46e891c7a4b5d2313ce9344",
+    "bytes": 7419
   },
   "artifact": {
-    "sha256": "95ec850d922bea0831d41a218d12c436a028491b2a28913ab31ae233f787361e",
-    "bytes": 943859
+    "sha256": "770ab5a63bc254d42cecb80e322aa3c1cb36e5cd6dec3e1ceae6affee81b04a9",
+    "bytes": 943784
   }
 }

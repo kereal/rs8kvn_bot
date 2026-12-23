@@ -8,56 +8,481 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/kereal/rs8kvn_bot.git",
-      "revision": "300b5646189ef287ff268095da4183ff17858bbe"
+      "revision": "65db09ec3a70860991f59a3fee8976acdbfd3c6a"
     },
     "views": [
-      { "id": "main-path", "label": "Основной путь", "focus": ["tg", "bot", "services", "vpn", "nodes"], "note": "От long-poll Telegram до провизии клиента на ноде через сервисный слой." },
-      { "id": "payments", "label": "Платежи", "focus": ["platega", "web", "services", "stars", "paytg"], "note": "Platega-вебхук и Stars-инстанс сходятся в OrderService." },
-      { "id": "subscription-serving", "label": "Выдача подписки", "focus": ["clients", "web", "subserver", "nodes"], "note": "Агрегация конфигов с активных нод, кэш 240s." },
-      { "id": "background", "label": "Фоновые воркеры", "focus": ["workers", "services", "db"], "note": "Sync, expire, reminders, traffic, backup — под runSupervised." }
+      {
+        "id": "main-path",
+        "label": "Основной путь",
+        "focus": [
+          "tg",
+          "bot",
+          "services",
+          "vpn",
+          "nodes"
+        ],
+        "note": "От long-poll Telegram до провизии клиента на ноде через сервисный слой."
+      },
+      {
+        "id": "payments",
+        "label": "Платежи",
+        "focus": [
+          "platega",
+          "web",
+          "services",
+          "stars",
+          "paytg"
+        ],
+        "note": "Platega-вебхук и Stars-инстанс сходятся в OrderService."
+      },
+      {
+        "id": "subscription-serving",
+        "label": "Выдача подписки",
+        "focus": [
+          "clients",
+          "web",
+          "subserver",
+          "nodes"
+        ],
+        "note": "Агрегация конфигов с активных нод, кэш 240s."
+      },
+      {
+        "id": "background",
+        "label": "Фоновые воркеры",
+        "focus": [
+          "workers",
+          "services",
+          "db"
+        ],
+        "note": "Sync, expire, reminders, traffic, backup — под runSupervised."
+      },
+      {
+        "id": "admin-panel",
+        "label": "Админ-панель",
+        "focus": [
+          "admin",
+          "services",
+          "db"
+        ],
+        "note": "Локальная панель :8881 с Bearer-токеном; читает БД, мутации подписок идут через сервисный слой."
+      }
     ]
   },
-  "layout": { "mode": "auto" },
+  "layout": {
+    "mode": "auto"
+  },
   "components": [
-    { "id": "tg", "type": "external", "label": "Telegram Bot API", "sublabel": "long poll getUpdates · 60s", "sources": [{ "path": "cmd/bot/main.go", "line": 767, "end_line": 770 }] },
-    { "id": "paytg", "type": "external", "label": "Telegram Payment BotAPI", "sublabel": "второй инстанс · HTTP 4s", "tag": "Stars-вызовы", "sources": [{ "path": "cmd/bot/main.go", "line": 45, "end_line": 55 }, { "path": "cmd/bot/main.go", "line": 725, "end_line": 751 }] },
-    { "id": "platega", "type": "external", "label": "Platega", "sublabel": "платежи · вебхук", "sources": [{ "path": "internal/web/web.go", "line": 387, "end_line": 393 }] },
-    { "id": "clients", "type": "external", "label": "VPN-клиенты", "sublabel": "Happ · Clash · Xray", "sources": [{ "path": "internal/web/web.go", "line": 1043, "end_line": 1065 }] },
-    { "id": "bot", "type": "backend", "label": "Bot Handler", "sublabel": "internal/bot", "tag": "fast pre-checkout lane", "sources": [{ "path": "internal/bot/handler.go", "line": 74, "end_line": 88 }, { "path": "cmd/bot/lifecycle.go", "line": 237, "end_line": 256 }] },
-    { "id": "services", "type": "backend", "label": "Service Layer", "sublabel": "internal/service", "tag": "Subscription · Sync · Order", "sources": [{ "path": "internal/service/subscription.go", "line": 1317, "end_line": 1364 }, { "path": "internal/service/order.go", "line": 305, "end_line": 327 }, { "path": "internal/service/sync.go", "line": 227, "end_line": 277 }] },
-    { "id": "stars", "type": "backend", "label": "Stars-провайдер", "sublabel": "internal/service/payment/stars", "tag": "invoice · refund", "sources": [{ "path": "internal/service/payment/stars/refund.go", "line": 17, "end_line": 30 }] },
-    { "id": "workers", "type": "backend", "label": "Фоновые воркеры", "sublabel": "internal/scheduler · runSupervised", "tag": "9 горутин", "sources": [{ "path": "cmd/bot/main.go", "line": 436, "end_line": 461 }, { "path": "cmd/bot/supervisor.go", "line": 14, "end_line": 36 }] },
-    { "id": "web", "type": "backend", "label": "Web Server :8880", "sublabel": "internal/web", "tag": "HTTP edge", "sources": [{ "path": "internal/web/web.go", "line": 225, "end_line": 230 }] },
-    { "id": "subserver", "type": "backend", "label": "Subserver", "sublabel": "internal/subserver", "tag": "кэш 240s", "sources": [{ "path": "internal/subserver/service.go", "line": 40, "end_line": 50 }, { "path": "internal/config/constants.go", "line": 80, "end_line": 84 }] },
-    { "id": "vpn", "type": "backend", "label": "VPN-адаптеры", "sublabel": "internal/vpn · internal/xui", "tag": "Client seam", "sources": [{ "path": "cmd/bot/main.go", "line": 105, "end_line": 112 }] },
-    { "id": "nodes", "type": "cloud", "label": "VPN-ноды", "sublabel": "3x-ui · proxman · fetch", "sources": [{ "path": "cmd/bot/main.go", "line": 105, "end_line": 112 }] },
-    { "id": "db", "type": "database", "label": "SQLite", "sublabel": "internal/database", "tag": "GORM · аудит · миграции", "sources": [{ "path": "internal/database/models.go", "line": 65, "end_line": 77 }, { "path": "internal/database/maintenance.go", "line": 27, "end_line": 29 }] }
+    {
+      "id": "tg",
+      "type": "external",
+      "label": "Telegram Bot API",
+      "sublabel": "long poll getUpdates · 60s",
+      "sources": [
+        {
+          "path": "cmd/bot/main.go",
+          "line": 767,
+          "end_line": 770
+        }
+      ]
+    },
+    {
+      "id": "paytg",
+      "type": "external",
+      "label": "Telegram Payment BotAPI",
+      "sublabel": "второй инстанс · HTTP 4s",
+      "tag": "Stars-вызовы",
+      "sources": [
+        {
+          "path": "cmd/bot/main.go",
+          "line": 45,
+          "end_line": 55
+        },
+        {
+          "path": "cmd/bot/main.go",
+          "line": 725,
+          "end_line": 751
+        }
+      ]
+    },
+    {
+      "id": "platega",
+      "type": "external",
+      "label": "Platega",
+      "sublabel": "платежи · вебхук",
+      "sources": [
+        {
+          "path": "internal/web/web.go",
+          "line": 387,
+          "end_line": 393
+        }
+      ]
+    },
+    {
+      "id": "clients",
+      "type": "external",
+      "label": "VPN-клиенты",
+      "sublabel": "Happ · Clash · Xray",
+      "sources": [
+        {
+          "path": "internal/web/web.go",
+          "line": 1043,
+          "end_line": 1065
+        }
+      ]
+    },
+    {
+      "id": "bot",
+      "type": "backend",
+      "label": "Bot Handler",
+      "sublabel": "internal/bot",
+      "tag": "fast pre-checkout lane",
+      "sources": [
+        {
+          "path": "internal/bot/handler.go",
+          "line": 74,
+          "end_line": 88
+        },
+        {
+          "path": "cmd/bot/lifecycle.go",
+          "line": 237,
+          "end_line": 256
+        }
+      ]
+    },
+    {
+      "id": "services",
+      "type": "backend",
+      "label": "Service Layer",
+      "sublabel": "internal/service",
+      "tag": "Subscription · Sync · Order",
+      "sources": [
+        {
+          "path": "internal/service/subscription.go",
+          "line": 1317,
+          "end_line": 1364
+        },
+        {
+          "path": "internal/service/order.go",
+          "line": 305,
+          "end_line": 327
+        },
+        {
+          "path": "internal/service/sync.go",
+          "line": 227,
+          "end_line": 277
+        }
+      ]
+    },
+    {
+      "id": "stars",
+      "type": "backend",
+      "label": "Stars-провайдер",
+      "sublabel": "internal/service/payment/stars",
+      "tag": "invoice · refund",
+      "sources": [
+        {
+          "path": "internal/service/payment/stars/refund.go",
+          "line": 17,
+          "end_line": 30
+        }
+      ]
+    },
+    {
+      "id": "workers",
+      "type": "backend",
+      "label": "Фоновые воркеры",
+      "sublabel": "internal/scheduler · runSupervised",
+      "tag": "9 горутин",
+      "sources": [
+        {
+          "path": "cmd/bot/main.go",
+          "line": 436,
+          "end_line": 461
+        },
+        {
+          "path": "cmd/bot/supervisor.go",
+          "line": 14,
+          "end_line": 36
+        }
+      ]
+    },
+    {
+      "id": "web",
+      "type": "backend",
+      "label": "Web Server :8880",
+      "sublabel": "internal/web",
+      "tag": "HTTP edge",
+      "sources": [
+        {
+          "path": "internal/web/web.go",
+          "line": 225,
+          "end_line": 230
+        }
+      ]
+    },
+    {
+      "id": "subserver",
+      "type": "backend",
+      "label": "Subserver",
+      "sublabel": "internal/subserver",
+      "tag": "кэш 240s",
+      "sources": [
+        {
+          "path": "internal/subserver/service.go",
+          "line": 40,
+          "end_line": 50
+        },
+        {
+          "path": "internal/config/constants.go",
+          "line": 80,
+          "end_line": 84
+        }
+      ]
+    },
+    {
+      "id": "vpn",
+      "type": "backend",
+      "label": "VPN-адаптеры",
+      "sublabel": "internal/vpn · internal/xui",
+      "tag": "Client seam",
+      "sources": [
+        {
+          "path": "cmd/bot/main.go",
+          "line": 105,
+          "end_line": 112
+        }
+      ]
+    },
+    {
+      "id": "nodes",
+      "type": "cloud",
+      "label": "VPN-ноды",
+      "sublabel": "3x-ui · proxman · fetch",
+      "sources": [
+        {
+          "path": "cmd/bot/main.go",
+          "line": 105,
+          "end_line": 112
+        }
+      ]
+    },
+    {
+      "id": "db",
+      "type": "database",
+      "label": "SQLite",
+      "sublabel": "internal/database",
+      "tag": "GORM · аудит · миграции",
+      "sources": [
+        {
+          "path": "internal/database/models.go",
+          "line": 65,
+          "end_line": 77
+        },
+        {
+          "path": "internal/database/maintenance.go",
+          "line": 27,
+          "end_line": 29
+        }
+      ]
+    },
+    {
+      "id": "admin",
+      "type": "backend",
+      "label": "Admin Panel :8881",
+      "sublabel": "loopback · Bearer · Svelte SPA",
+      "tag": "локальная панель",
+      "sources": [
+        {
+          "path": "cmd/bot/main.go",
+          "line": 495,
+          "end_line": 540
+        },
+        {
+          "path": "admin/server.go",
+          "line": 1,
+          "end_line": 14
+        },
+        {
+          "path": "internal/config/constants.go",
+          "line": 130,
+          "end_line": 133
+        }
+      ]
+    }
   ],
   "boundaries": [
-    { "kind": "region", "label": "Процесс rs8kvn_bot (Go · Docker)", "wraps": ["bot", "services", "stars", "workers", "web", "subserver", "vpn", "db"] }
+    {
+      "kind": "region",
+      "label": "Процесс rs8kvn_bot (Go · Docker)",
+      "wraps": [
+        "bot",
+        "services",
+        "stars",
+        "workers",
+        "web",
+        "subserver",
+        "vpn",
+        "db",
+        "admin"
+      ]
+    }
   ],
   "connections": [
-    { "id": "tg-to-bot", "from": "tg", "to": "bot", "label": "long poll getUpdates", "variant": "emphasis" },
-    { "id": "bot-to-services", "from": "bot", "to": "services", "label": "команды · колбэки" },
-    { "id": "bot-to-paytg", "from": "bot", "to": "paytg", "label": "pre_checkout (fast lane) · successful_payment", "variant": "dashed" },
-    { "id": "stars-to-paytg", "from": "stars", "to": "paytg", "label": "sendInvoice · refundStarPayment", "variant": "dashed" },
-    { "id": "services-to-stars", "from": "services", "to": "stars", "label": "OrderService → stars.Client" },
-    { "id": "platega-to-web", "from": "platega", "to": "web", "label": "POST /payment/callback", "variant": "emphasis" },
-    { "id": "web-to-services", "from": "web", "to": "services", "label": "подтверждение заказа · trial-инвайты" },
-    { "id": "clients-to-web", "from": "clients", "to": "web", "label": "GET /sub/{subID}", "variant": "emphasis" },
-    { "id": "web-to-subserver", "from": "web", "to": "subserver", "label": "агрегация" },
-    { "id": "subserver-to-nodes", "from": "subserver", "to": "nodes", "label": "fetch конфигов · bounded concurrency" },
-    { "id": "services-to-vpn", "from": "services", "to": "vpn", "label": "провизия клиентов", "variant": "emphasis" },
-    { "id": "vpn-to-nodes", "from": "vpn", "to": "nodes", "label": "REST API панелей" },
-    { "id": "services-to-db", "from": "services", "to": "db", "label": "GORM · CAS-переходы · аудит" },
-    { "id": "workers-to-services", "from": "workers", "to": "services", "label": "sync retry · expire · reminders · traffic" },
-    { "id": "workers-to-db", "from": "workers", "to": "db", "label": "бэкапы · maintenance" }
+    {
+      "id": "tg-to-bot",
+      "from": "tg",
+      "to": "bot",
+      "label": "long poll getUpdates",
+      "variant": "emphasis"
+    },
+    {
+      "id": "bot-to-services",
+      "from": "bot",
+      "to": "services",
+      "label": "команды · колбэки"
+    },
+    {
+      "id": "bot-to-paytg",
+      "from": "bot",
+      "to": "paytg",
+      "label": "pre_checkout (fast lane) · successful_payment",
+      "variant": "dashed"
+    },
+    {
+      "id": "stars-to-paytg",
+      "from": "stars",
+      "to": "paytg",
+      "label": "sendInvoice · refundStarPayment",
+      "variant": "dashed"
+    },
+    {
+      "id": "services-to-stars",
+      "from": "services",
+      "to": "stars",
+      "label": "OrderService → stars.Client"
+    },
+    {
+      "id": "platega-to-web",
+      "from": "platega",
+      "to": "web",
+      "label": "POST /payment/callback",
+      "variant": "emphasis"
+    },
+    {
+      "id": "web-to-services",
+      "from": "web",
+      "to": "services",
+      "label": "подтверждение заказа · trial-инвайты"
+    },
+    {
+      "id": "clients-to-web",
+      "from": "clients",
+      "to": "web",
+      "label": "GET /sub/{subID}",
+      "variant": "emphasis"
+    },
+    {
+      "id": "web-to-subserver",
+      "from": "web",
+      "to": "subserver",
+      "label": "агрегация"
+    },
+    {
+      "id": "subserver-to-nodes",
+      "from": "subserver",
+      "to": "nodes",
+      "label": "fetch конфигов · bounded concurrency"
+    },
+    {
+      "id": "services-to-vpn",
+      "from": "services",
+      "to": "vpn",
+      "label": "провизия клиентов",
+      "variant": "emphasis"
+    },
+    {
+      "id": "vpn-to-nodes",
+      "from": "vpn",
+      "to": "nodes",
+      "label": "REST API панелей"
+    },
+    {
+      "id": "services-to-db",
+      "from": "services",
+      "to": "db",
+      "label": "GORM · CAS-переходы · аудит"
+    },
+    {
+      "id": "workers-to-services",
+      "from": "workers",
+      "to": "services",
+      "label": "sync retry · expire · reminders · traffic"
+    },
+    {
+      "id": "workers-to-db",
+      "from": "workers",
+      "to": "db",
+      "label": "бэкапы · maintenance"
+    },
+    {
+      "id": "admin-services",
+      "from": "admin",
+      "to": "services",
+      "label": "продление · отзыв · рассылки"
+    },
+    {
+      "id": "admin-db",
+      "from": "admin",
+      "to": "db",
+      "label": "чтение · CRUD планов/нод/продуктов"
+    }
   ],
   "cards": [
-    { "dot": "cyan", "title": "Входные точки", "items": ["Long-poll getUpdates: message, callback_query, pre_checkout_query", "HTTP :8880 — /healthz /readyz /payment/callback /i/{code} /sub/{subID}", "pre_checkout идёт вне очереди обработчиков (окно Telegram 10s), successful_payment — через financial mailbox"] },
-    { "dot": "violet", "title": "Два Telegram-инстанса", "items": ["Основной BotAPI: long-poll до 60s", "Payment BotAPI: отдельный HTTP-клиент 4s для sendInvoice/refund/getStarTransactions", "Инстанс поднимается при PAYMENT_PROVIDER=telegram_stars или при наличии Stars-заказов в БД; сбой — деградация, фоновый ретрай подключит клиент"] },
-    { "dot": "emerald", "title": "Ядро", "items": ["Service Layer: SubscriptionService · SyncService · OrderService", "Двухфазная провизия: DB-статусы pending_* синхронно, внешний sync — best-effort с retry", "Subserver агрегирует конфиги нод (bounded concurrency) с кэшем 240s"] },
-    { "dot": "slate", "title": "Данные", "items": ["SQLite через GORM, встроенные миграции", "Подписки: active|revoked (expired/paused/canceled зарезервированы); ноды: pending_add/update/remove → active", "Аудит-лог с ретеншном в DailyMaintenance; ежедневные бэкапы с ротацией"] },
-    { "dot": "amber", "title": "Надёжность", "items": ["Стартап: web → main BotAPI → payment BotAPI → 9 воркеров", "Воркеры под runSupervised: перезапуск после паники с backoff 5s → 2m", "Graceful shutdown: financial mailbox дренируется до выхода; Sentry + Prometheus /metrics"] }
+    {
+      "dot": "cyan",
+      "title": "Входные точки",
+      "items": [
+        "Long-poll getUpdates: message, callback_query, pre_checkout_query",
+        "HTTP :8880 — /healthz /readyz /payment/callback /i/{code} /sub/{subID}",
+        "pre_checkout идёт вне очереди обработчиков (окно Telegram 10s), successful_payment — через financial mailbox",
+        "Admin panel :8881 — loopback, Bearer ADMIN_TOKEN, встроенный Svelte dist, 11 экранов"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Два Telegram-инстанса",
+      "items": [
+        "Основной BotAPI: long-poll до 60s",
+        "Payment BotAPI: отдельный HTTP-клиент 4s для sendInvoice/refund/getStarTransactions",
+        "Инстанс поднимается при PAYMENT_PROVIDER=telegram_stars или при наличии Stars-заказов в БД; сбой — деградация, фоновый ретрай подключит клиент"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Ядро",
+      "items": [
+        "Service Layer: SubscriptionService · SyncService · OrderService",
+        "Двухфазная провизия: DB-статусы pending_* синхронно, внешний sync — best-effort с retry",
+        "Subserver агрегирует конфиги нод (bounded concurrency) с кэшем 240s"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Данные",
+      "items": [
+        "SQLite через GORM, встроенные миграции",
+        "Подписки: active|revoked (expired/paused/canceled зарезервированы); ноды: pending_add/update/remove → active",
+        "Аудит-лог с ретеншном в DailyMaintenance; ежедневные бэкапы с ротацией"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Надёжность",
+      "items": [
+        "Стартап: web → main BotAPI → payment BotAPI → 9 воркеров",
+        "Воркеры под runSupervised: перезапуск после паники с backoff 5s → 2m",
+        "Graceful shutdown: financial mailbox дренируется до выхода; Sentry + Prometheus /metrics"
+      ]
+    }
   ]
 }

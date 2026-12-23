@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "receiptId": "a737b865-caab-4657-8dc8-12c358d38bde",
+  "receiptId": "fdcf247a-bee4-4bd9-8235-5c0d9f78f5d9",
   "status": "current",
   "command": "deliver",
   "type": "sequence",
   "input": "/home/kereal/rs8kvn_bot/doc/diagrams/platega-payment-lifecycle.sequence.json",
   "output": "/home/kereal/rs8kvn_bot/doc/diagrams/platega-payment-lifecycle.html",
   "specification": {
-    "sha256": "5d34756a86ec7754d3b8ca45c34505976e9df9239f353b228f1a6e4a94ee0a82",
-    "bytes": 9784
+    "sha256": "ce193db7cbbaa8e739fde443d94e111ba0c2dc341d651ecab4246b1257f6f28d",
+    "bytes": 12278
   },
   "artifact": {
-    "sha256": "e09159b549f22ebde3fd3c659c0efc9aa70905d2b33beecee93220393f81df4b",
+    "sha256": "24d1723df945b12e4c63918f0a1921b18824db4d8f9986d0f426aa8e7c210192",
     "bytes": 961058
   }
 }

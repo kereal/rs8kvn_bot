@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/kereal/rs8kvn_bot.git",
-      "revision": "300b5646189ef287ff268095da4183ff17858bbe"
+      "revision": "65db09ec3a70860991f59a3fee8976acdbfd3c6a"
     },
     "views": [
       {
@@ -80,14 +80,12 @@
         {
           "path": "internal/web/web.go",
           "line": 727,
-          "end_line": 868,
-          "label": "HandleInvite"
+          "end_line": 868
         },
         {
           "path": "internal/service/subscription.go",
-          "line": 703,
-          "end_line": 780,
-          "label": "CreateTrial"
+          "line": 828,
+          "end_line": 906
         }
       ]
     },
@@ -101,14 +99,12 @@
         {
           "path": "internal/database/trials.go",
           "line": 163,
-          "end_line": 179,
-          "label": "bind → free"
+          "end_line": 179
         },
         {
           "path": "internal/service/subscription.go",
-          "line": 137,
-          "end_line": 242,
-          "label": "Create"
+          "line": 165,
+          "end_line": 270
         }
       ]
     },
@@ -190,9 +186,8 @@
       "sources": [
         {
           "path": "internal/service/subscription.go",
-          "line": 1138,
-          "end_line": 1178,
-          "label": "CleanupExpiredTrials"
+          "line": 1266,
+          "end_line": 1307
         }
       ]
     },
@@ -205,14 +200,12 @@
         {
           "path": "internal/service/subscription_deactivate.go",
           "line": 42,
-          "end_line": 70,
-          "label": "деактивация"
+          "end_line": 70
         },
         {
           "path": "internal/service/subscription.go",
-          "line": 469,
-          "end_line": 529,
-          "label": "/del teardown"
+          "line": 580,
+          "end_line": 637
         }
       ]
     }

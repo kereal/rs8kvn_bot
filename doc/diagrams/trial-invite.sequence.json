@@ -11,7 +11,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/kereal/rs8kvn_bot.git",
-      "revision": "300b5646189ef287ff268095da4183ff17858bbe"
+      "revision": "65db09ec3a70860991f59a3fee8976acdbfd3c6a"
     },
     "views": [
       {
@@ -83,7 +83,7 @@
       "sources": [
         {
           "path": "internal/database/trials.go",
-          "line": 256,
+          "line": 257,
           "end_line": 285,
           "label": "rate-limit + request"
         }
@@ -97,8 +97,8 @@
       "sources": [
         {
           "path": "internal/service/subscription.go",
-          "line": 703,
-          "end_line": 780,
+          "line": 828,
+          "end_line": 906,
           "label": "CreateTrial"
         }
       ]
@@ -111,8 +111,8 @@
       "sources": [
         {
           "path": "internal/service/subscription.go",
-          "line": 734,
-          "end_line": 753,
+          "line": 857,
+          "end_line": 879,
           "label": "panel provision"
         }
       ]

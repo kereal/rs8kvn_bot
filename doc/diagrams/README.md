@@ -6,15 +6,15 @@
 Файлы открываются в браузере без сервера.
 
 Набор пересобран по коду репозитория на revision
-`300b5646189ef287ff268095da4183ff17858bbe`. JSON-спецификации лежат рядом с HTML;
+`65db09ec3a70860991f59a3fee8976acdbfd3c6a`. JSON-спецификации лежат рядом с HTML;
 ссылки на исходники в них проверяются против зафиксированного revision.
 
 ## Система и эксплуатация
 
 | Файл | Тип | Что показывает |
 |---|---|---|
-| [project-map.html](project-map.html) | architecture | Компоненты и границы: Telegram/HTTP, service layer, workers, SQLite, VPN-адаптеры, внешние платёжные системы |
-| [runtime-supervision.html](runtime-supervision.html) | architecture | Runtime-контур: fast-lane pre-checkout, financial mailbox, bounded handlers, отдельный payment BotAPI и supervisor воркеров |
+| [project-map.html](project-map.html) | architecture | Компоненты и границы: Telegram/HTTP, админ-панель (HTTP API + Svelte SPA), service layer, workers, SQLite, VPN-адаптеры, внешние платёжные системы |
+| [runtime-supervision.html](runtime-supervision.html) | architecture | Runtime-контур: fast-lane pre-checkout, financial mailbox, bounded handlers, отдельный payment BotAPI, secondary admin panel и supervisor воркеров |
 | [ci-pipeline.html](ci-pipeline.html) | workflow | PR/tag pipeline: race-тесты, vet, build, golangci-lint, gosec, Docker и публикация в GHCR |
 | [release-flow.html](release-flow.html) | workflow | Фактический релиз по SemVer-тегу: проверки → образ → GitHub Release |
 | [audit-log.html](audit-log.html) | dataflow | Append-only журнал: entity/actor/event, old/new state, best-effort и транзакционные исключения, retention |
@@ -49,7 +49,7 @@
 | [marketing-funnel.html](marketing-funnel.html) | workflow | Код-подтверждённая воронка: invite/referral → trial → free → premium → renewal/upsell |
 | [customer-journey.html](customer-journey.html) | lifecycle | Путь клиента от первого контакта до активации, использования, напоминаний и реактивации |
 | [referral-lifecycle.html](referral-lifecycle.html) | lifecycle | Invite-код, переход по ссылке, trial request, привязка к Telegram и очистка |
-| [broadcast.html](broadcast.html) | sequence | `/broadcast`: таргетинг, snapshot аудитории, claim/retry, resume, отчёт и отмена |
+| [broadcast.html](broadcast.html) | sequence | Админ-панель → BroadcastWorker: создание/расписание, snapshot аудитории, claim/retry, отчёт, отмена, retry и деактивация заблокировавших |
 | [trial-invite.html](trial-invite.html) | sequence | `/i/{code}`: валидация, rate-limit, лендинг, deep link и race-safe привязка триала |
 
 ## Регенерация

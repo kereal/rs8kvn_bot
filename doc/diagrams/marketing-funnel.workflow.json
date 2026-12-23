@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/kereal/rs8kvn_bot.git",
-      "revision": "300b5646189ef287ff268095da4183ff17858bbe"
+      "revision": "65db09ec3a70860991f59a3fee8976acdbfd3c6a"
     },
     "views": [
       {
@@ -175,8 +175,8 @@
         },
         {
           "path": "internal/service/subscription.go",
-          "line": 703,
-          "end_line": 780,
+          "line": 828,
+          "end_line": 906,
           "label": "CreateTrial"
         }
       ],
@@ -193,8 +193,8 @@
       "sources": [
         {
           "path": "internal/service/subscription.go",
-          "line": 786,
-          "end_line": 892,
+          "line": 912,
+          "end_line": 1020,
           "label": "BindTrial"
         },
         {
@@ -223,8 +223,8 @@
         },
         {
           "path": "internal/service/subscription.go",
-          "line": 137,
-          "end_line": 242,
+          "line": 165,
+          "end_line": 270,
           "label": "Create"
         }
       ],
@@ -340,19 +340,25 @@
       "col": 5,
       "type": "cloud",
       "label": "Рассылка",
-      "sublabel": "BroadcastWorker",
+      "sublabel": "Admin API → воркер",
       "tag": "фильтр аудитории",
       "sources": [
         {
-          "path": "internal/bot/broadcast_flow.go",
-          "line": 527,
-          "end_line": 619,
-          "label": "startBroadcast"
+          "path": "admin/broadcasts.go",
+          "line": 224,
+          "end_line": 301,
+          "label": "handleCreateBroadcast"
+        },
+        {
+          "path": "internal/bot/broadcast_worker.go",
+          "line": 50,
+          "end_line": 87,
+          "label": "BroadcastWorker.Run/process"
         },
         {
           "path": "internal/database/broadcasts.go",
-          "line": 10,
-          "end_line": 42,
+          "line": 16,
+          "end_line": 41,
           "label": "BroadcastFilter"
         }
       ],
@@ -494,7 +500,7 @@
       "dot": "rose",
       "title": "Рассылка (возврат аудитории)",
       "items": [
-        "Админская кампания таргетирует аудиторию фильтром: план, статус подписки, даты регистрации, неактивность, история оплат",
+        "Админская кампания (админ-панель: POST /admin/api/broadcasts) таргетирует аудиторию фильтром: план, статус подписки, даты регистрации, неактивность, история оплат",
         "Доставка с восстановлением после рестарта; получатели блок/недоступны фиксируются для деактивации",
         "Реферальный бонус в коде НЕ начисляется: есть только атрибуция, уведомление рефереру и счётчик"
       ]

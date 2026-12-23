@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "receiptId": "d7aad9a2-2fbf-4599-9c9d-67011cb221a4",
+  "receiptId": "25ce3804-7d30-461e-81c6-4513c9e01e81",
   "status": "current",
   "command": "deliver",
   "type": "dataflow",
   "input": "/home/kereal/rs8kvn_bot/doc/diagrams/config-aggregation.dataflow.json",
   "output": "/home/kereal/rs8kvn_bot/doc/diagrams/config-aggregation.html",
   "specification": {
-    "sha256": "c9d371af2707274460f874050bc52b56ec3dc7929f61c1be00cd212fadebeae4",
-    "bytes": 9270
+    "sha256": "a4d9ed1e1fc50c772b8afe28aaba789baf01922723f09b45c2496b1e4c3505ba",
+    "bytes": 9296
   },
   "artifact": {
-    "sha256": "3e12534709697a6a163595678b242e574cea005914edb478254ffd1b3f318285",
-    "bytes": 946625
+    "sha256": "e8740e7d5d47f3a988f908b5a7987d09426f37f04b7f9b4bed8b80b5391f38fc",
+    "bytes": 946642
   }
 }

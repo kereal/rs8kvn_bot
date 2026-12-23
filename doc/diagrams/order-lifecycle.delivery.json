@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "receiptId": "e51ea9ad-2086-48c0-95bf-958e778860df",
+  "receiptId": "04e05388-4ad2-4df4-a86b-f848385366ba",
   "status": "current",
   "command": "deliver",
   "type": "lifecycle",
   "input": "/home/kereal/rs8kvn_bot/doc/diagrams/order-lifecycle.json",
   "output": "/home/kereal/rs8kvn_bot/doc/diagrams/order-lifecycle.html",
   "specification": {
-    "sha256": "a4d264d8db5aaa729be1e3a6c1c2db82a172ba8d33848bb05fc6e5947ebfed8c",
-    "bytes": 4678
+    "sha256": "001ec313fb9a00db73c41faa34a8834e2bcb6da4523f811b0c6a2c4df2a29e28",
+    "bytes": 4881
   },
   "artifact": {
-    "sha256": "7b133e3d15525c01e7f7ead18c72b8bff65e61b8e3429b58e9422da186c57e2b",
-    "bytes": 949435
+    "sha256": "31fff0c92931b93c369aeb5a840caa2aa5b338456a02be1c18371365911c7055",
+    "bytes": 949646
   }
 }
