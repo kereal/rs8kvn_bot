@@ -688,6 +688,7 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 		zap.Uint("node_id", sn.NodeID))
 
 	alreadyExists := false
+	reconciledAfterFailedUpdate := false
 
 	err = client.CreateSubscription(ctx, provision)
 	if err != nil {
@@ -706,12 +707,30 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 	// downgraded client receives the current plan's limits and profile.
 	err = client.UpdateSubscription(ctx, provision)
 	if err != nil {
-		s.handleSyncError(ctx, sn, err)
+		reconciled, verifyErr := s.reconcilePanelProvision(ctx, sn.NodeID, provision)
+		if verifyErr == nil && reconciled {
+			logger.Warn("update VPN subscription failed, panel already has matching provision; marking active",
+				zap.Uint("subscription_id", sub.ID),
+				zap.Uint("node_id", sn.NodeID),
+				zap.Error(err))
 
-		return fmt.Errorf("update VPN subscription node %d: %w", sn.NodeID, err)
+			reconciledAfterFailedUpdate = true
+			err = nil
+		} else {
+			handledErr := err
+			if verifyErr != nil && isRetryableSyncError(verifyErr) && !isRetryableSyncError(err) {
+				// Панель ответила отказом, но подтвердить/отвергнуть провизию
+				// не удалось из-за транзиентной ошибки чтения: ретрай позже
+				// осмыслен, ошибка уходит в ладдер, а не в парковку.
+				handledErr = errors.Join(err, verifyErr)
+			}
+			s.handleSyncError(ctx, sn, handledErr)
+
+			return fmt.Errorf("update VPN subscription node %d: %w", sn.NodeID, err)
+		}
 	}
 
-	if alreadyExists {
+	if alreadyExists && !reconciledAfterFailedUpdate {
 		logger.Info("client already exists on node, configuration updated/synchronized",
 			zap.Uint("subscription_id", sub.ID),
 			zap.Uint("node_id", sn.NodeID))
@@ -750,6 +769,126 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 	}
 
 	return nil
+}
+
+// reconcilePanelProvision проверяет состояние клиента на панели после сбоя
+// UpdateSubscription. Add мог применить provision целиком (свежее создание),
+// а у v3.13 add возвращает success у уже привязанного клиента, ничего не
+// переписав. Если клиент уже несёт именно тот конфиг, который должен был
+// записать update, привязка активируется без повтора отказавшей операции:
+// восстановление согласовано с уже выполненной записью на панели.
+// Нода без читаемой панели (proxman/fetch — update no-op и не падает)
+// возвращает false без ошибки. ErrClientNotFound означает, что клиента нет —
+// активировать нельзя.
+func (s *SyncService) reconcilePanelProvision(ctx context.Context, nodeID uint, provision vpn.SubscriptionProvision) (bool, error) {
+	reader, ok := s.nodeClients().Reader(nodeID)
+	if !ok {
+		return false, nil
+	}
+
+	record, err := reader.GetClientByEmail(ctx, provision.Username)
+	if err != nil {
+		return false, err
+	}
+
+	if !clientConfigMatchesProvision(record.Client, provision) {
+		return false, nil
+	}
+
+	for _, node := range s.runtimeNodes() {
+		if node.ID != nodeID {
+			continue
+		}
+
+		expected := node.ResolveInboundIDs()
+		if len(expected) > 0 && !inboundSetEquals(expected, record.InboundIDs) {
+			return false, nil
+		}
+		break
+	}
+
+	return true, nil
+}
+
+// clientConfigMatchesProvision проверяет, что клиент на панели уже несёт тот
+// конфиг, который SyncService собирался записать update'ом. Сверка применяет
+// те же нормализации, что и update: пустой trafficReset считается "never"
+// (панель нормализует пустое значение), прошедший expiry при resetDays > 0
+// совпадением не считается (doUpdateClient перенёс бы его на следующий цикл).
+// comment на сверку не влияет: add/update пишут его поверх, и он не участвует
+// в провизии.
+func clientConfigMatchesProvision(c xui.ClientConfig, p vpn.SubscriptionProvision) bool {
+	if c.Email != p.Username || c.SubID != p.SubID {
+		return false
+	}
+	if p.ClientID != "" && c.ID != p.ClientID {
+		return false
+	}
+	if c.TotalGB != p.TrafficBytes || !c.Enable {
+		return false
+	}
+	if c.ExpiresAt != provisionExpiryMillis(p.ExpiryTime) {
+		return false
+	}
+	if p.ResetDays > 0 && !p.ExpiryTime.IsZero() && p.ExpiryTime.Before(time.Now().UTC()) {
+		return false
+	}
+	if c.Reset != p.ResetDays || c.ResetDay != p.ResetDay || c.ResetMax != p.ResetMax {
+		return false
+	}
+
+	expected := p.TrafficReset
+	if expected == "" {
+		expected = "never"
+	}
+	actual := c.TrafficReset
+	if actual == "" {
+		actual = "never"
+	}
+	if actual != expected {
+		return false
+	}
+	if expected != "never" && c.TrafficResetDay != p.TrafficResetDay {
+		return false
+	}
+	if p.TgID != 0 && c.TgID != p.TgID {
+		return false
+	}
+
+	return true
+}
+
+// provisionExpiryMillis воспроизводит конвертацию expiry в миллисекунды,
+// которую панель видит в payload add/update (getExpiresAtMillis в internal/xui).
+func provisionExpiryMillis(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+
+	return t.UnixMilli()
+}
+
+// inboundSetEquals сравнивает членство клиента в инбаундах с целевым набором
+// ноды (ResolveInboundIDs) как множества: порядок внутри набора не значим.
+func inboundSetEquals(expected []int, actual []int) bool {
+	if len(expected) != len(actual) {
+		return false
+	}
+	if len(expected) == 0 {
+		return true
+	}
+
+	actualSet := make(map[int]struct{}, len(actual))
+	for _, id := range actual {
+		actualSet[id] = struct{}{}
+	}
+	for _, id := range expected {
+		if _, ok := actualSet[id]; !ok {
+			return false
+		}
+	}
+
+	return true
 }
 
 // processPendingRemove deletes a VPN subscription from the target node.
@@ -865,6 +1004,23 @@ func (s *SyncService) dropBindingForInactiveNode(ctx context.Context, sn *databa
 	return nil
 }
 
+// isRetryableSyncError reports whether a sync operation failure should climb
+// the retry ladder instead of parking. Network-level errors (utils.IsRetryable),
+// transient node unavailability (errNodeUnavailable), a partially-applied
+// inbound fan-out (xui.ErrIncompleteFanout) and SQLite write-lock contention
+// all clear on their own or on a later attempt; anything the panel answered
+// with stays terminal.
+func isRetryableSyncError(err error) bool {
+	// Lock contention is only retried when the request never reached a
+	// decision point: a non-200 front response may quote "database is locked"
+	// in its body, and a refused request stays refused on retry.
+	// ErrIncompleteFanout = клиент записан не на все инбаунды: повтор приводит
+	// его к полному членству, парковка оставила бы подписку полурабочей.
+	return utils.IsRetryable(err) || errors.Is(err, errNodeUnavailable) ||
+		errors.Is(err, xui.ErrIncompleteFanout) ||
+		(!errors.Is(err, utils.ErrNon200Response) && isTransientDBError(err))
+}
+
 // handleSyncError updates retry metadata for a failed sync operation.
 //
 // Policy:
@@ -895,14 +1051,7 @@ func (s *SyncService) handleSyncError(ctx context.Context, sn *database.Subscrip
 	}
 
 	errMsg := err.Error()
-	// Lock contention is only retried when the request never reached a
-	// decision point: a non-200 front response may quote "database is locked"
-	// in its body, and a refused request stays refused on retry.
-	// ErrIncompleteFanout = клиент записан не на все инбаунды: повтор приводит
-	// его к полному членству, парковка оставила бы подписку полурабочей.
-	retryable := utils.IsRetryable(err) || errors.Is(err, errNodeUnavailable) ||
-		errors.Is(err, xui.ErrIncompleteFanout) ||
-		(!errors.Is(err, utils.ErrNon200Response) && isTransientDBError(err))
+	retryable := isRetryableSyncError(err)
 
 	if !retryable || sn.RetryCount >= maxSyncRetries {
 		switch {
@@ -1179,6 +1328,13 @@ var syncStatusGauges = []database.SyncStatus{
 // парковка ставится сразу; но после восстановления панели или ротации токена
 // повод повторять уже есть. Без этого запаркованные подписки оставались без
 // провизии до смены плана или оплаты, то есть навсегда.
+//
+// Освобождаются только биндинги, запаркованные после исчерпания лестницы
+// ретраебельных ошибок (retry_count == maxSyncRetries). Терминальный отказ
+// панели (retry_count < maxSyncRetries, см. handleSyncError) Ping не
+// воскрешает: доступность ноды сама по себе не подтверждает, что повтор update
+// исправит отказ, а повторный ретрай детерминированного отказа лишь зациклил
+// бы парковку.
 func (s *SyncService) releaseRecoveredNodes(ctx context.Context) {
 	parkedAfter := time.Now().UTC().Add(parkedRetryThreshold)
 
@@ -1212,7 +1368,7 @@ func (s *SyncService) releaseRecoveredNodes(ctx context.Context) {
 			continue
 		}
 
-		released, relErr := s.db.ReleaseParkedNodesOnNode(ctx, nodeID, parkedAfter)
+		released, relErr := s.db.ReleaseParkedNodesOnNode(ctx, nodeID, parkedAfter, maxSyncRetries)
 		if relErr != nil {
 			logger.Warn("sync: failed to release parked bindings",
 				zap.Uint("node_id", nodeID),

@@ -1157,6 +1157,150 @@ func TestSyncService_SyncSubscription_PendingAdd_AlreadyExistsUpdateFails(t *tes
 	assert.True(t, mockVPN.updateCalled)
 }
 
+// TestSyncService_SyncSubscription_PendingAdd_UpdateFailsPanelMatchesMarksActive
+// — add действительно создал клиента, обязательный update отказал, но панель
+// уже несёт целевой конфиг (свежее создание записало whole provision).
+// Активация согласуется с выполненной записью на панели, а не оставляет
+// orphan-клиента в pending_add.
+func TestSyncService_SyncSubscription_PendingAdd_UpdateFailsPanelMatchesMarksActive(t *testing.T) {
+	t.Parallel()
+
+	db, err := testutil.NewTestDatabaseService(t)
+	require.NoError(t, err)
+
+	ctx := context.Background()
+
+	plan := &database.Plan{Name: "test-plan-sync-add-updatefail-match", DevicesLimit: 1, TrafficLimit: 1024}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(plan).Error)
+
+	node1 := &database.Node{Name: "sync-add-updatefail-match-node", Type: database.NodeType3xUI, IsActive: true, Host: "http://saufm", APIToken: "tsaufm", InboundIDs: `[1]`}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(node1).Error)
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(&database.PlanNode{PlanID: plan.ID, NodeID: node1.ID}).Error)
+
+	expiresAt := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Minute)
+	sub := &database.Subscription{
+		TelegramID:     9995,
+		Username:       "syncaddupdatefailmatch",
+		ClientID:       "c-syncaddupdatefailmatch",
+		SubscriptionID: "s-syncaddupdatefailmatch",
+		Status:         "active",
+		PlanID:         plan.ID,
+		ExpiresAt:      &expiresAt,
+	}
+	require.NoError(t, db.CreateSubscription(ctx, sub, ""))
+	require.NoError(t, db.CreateSubscriptionNode(ctx, &database.SubscriptionNode{SubscriptionID: sub.ID, NodeID: node1.ID, Status: database.SyncStatusPendingAdd}))
+
+	email := XUIEmail(sub.Username, sub.TelegramID)
+	reader := &testutil.XUIClient{}
+	reader.GetClientByEmailFunc = func(context.Context, string) (*xui.ClientRecord, error) {
+		return &xui.ClientRecord{
+			Client: xui.ClientConfig{
+				Email:           email,
+				ID:              sub.ClientID,
+				SubID:           sub.SubscriptionID,
+				TotalGB:         plan.TrafficLimit,
+				ExpiresAt:       expiresAt.UnixMilli(),
+				Enable:          true,
+				TgID:            sub.TelegramID,
+				Reset:           config.SubscriptionResetDay,
+				ResetDay:        0,
+				ResetMax:        0,
+				TrafficReset:    "monthly",
+				TrafficResetDay: 1,
+			},
+			InboundIDs: []int{1},
+		}, nil
+	}
+
+	mockVPN := &mockVPNClient{updateError: errors.New("update failed")}
+	svc := NewSyncService(db, NodeClients{node1.ID: {Provision: mockVPN, Reader: reader}}, []database.Node{*node1})
+
+	require.NoError(t, svc.SyncSubscription(ctx, sub.ID))
+
+	rows, err := db.GetBySubscriptionID(ctx, sub.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, database.SyncStatusActive, rows[0].Status, "matching panel write must activate the binding")
+	assert.Equal(t, 0, rows[0].RetryCount)
+	assert.Nil(t, rows[0].RetryAt)
+	assert.Nil(t, rows[0].LastError)
+	assert.True(t, mockVPN.updateCalled)
+	assert.True(t, mockVPN.resetTrafficCalled, "best-effort traffic reset still runs after reconciliation")
+}
+
+// TestSyncService_SyncSubscription_PendingAdd_UpdateFailsPanelMismatchParks
+// — клиент на панели существует, но не несёт целевой конфиг (silent-no-op
+// v3.13 вокруг клиента со старыми лимитами): активировать нельзя, биндинг
+// остаётся pending_add и паркуется терминально (retry_count=0), чтобы
+// Ping-восстановление ноды не воскрешало детерминированный отказ.
+func TestSyncService_SyncSubscription_PendingAdd_UpdateFailsPanelMismatchParks(t *testing.T) {
+	t.Parallel()
+
+	db, err := testutil.NewTestDatabaseService(t)
+	require.NoError(t, err)
+
+	ctx := context.Background()
+
+	plan := &database.Plan{Name: "test-plan-sync-add-updatefail-mismatch", DevicesLimit: 1, TrafficLimit: 1024}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(plan).Error)
+
+	node1 := &database.Node{Name: "sync-add-updatefail-mismatch-node", Type: database.NodeType3xUI, IsActive: true, Host: "http://saufsm", APIToken: "tsaufsm", InboundIDs: `[1]`}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(node1).Error)
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(&database.PlanNode{PlanID: plan.ID, NodeID: node1.ID}).Error)
+
+	expiresAt := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Minute)
+	sub := &database.Subscription{
+		TelegramID:     9996,
+		Username:       "syncaddupdatefailmismatch",
+		ClientID:       "c-syncaddupdatefailmismatch",
+		SubscriptionID: "s-syncaddupdatefailmismatch",
+		Status:         "active",
+		PlanID:         plan.ID,
+		ExpiresAt:      &expiresAt,
+	}
+	require.NoError(t, db.CreateSubscription(ctx, sub, ""))
+	require.NoError(t, db.CreateSubscriptionNode(ctx, &database.SubscriptionNode{SubscriptionID: sub.ID, NodeID: node1.ID, Status: database.SyncStatusPendingAdd}))
+
+	email := XUIEmail(sub.Username, sub.TelegramID)
+	reader := &testutil.XUIClient{}
+	reader.GetClientByEmailFunc = func(context.Context, string) (*xui.ClientRecord, error) {
+		// Клиент существует, но лимит — от старого тарифа: update нужен,
+		// активировать свежую привязку нельзя.
+		return &xui.ClientRecord{
+			Client: xui.ClientConfig{
+				Email:           email,
+				ID:              sub.ClientID,
+				SubID:           sub.SubscriptionID,
+				TotalGB:         1 << 20,
+				ExpiresAt:       expiresAt.UnixMilli(),
+				Enable:          true,
+				TgID:            sub.TelegramID,
+				Reset:           config.SubscriptionResetDay,
+				ResetDay:        0,
+				ResetMax:        0,
+				TrafficReset:    "monthly",
+				TrafficResetDay: 1,
+			},
+			InboundIDs: []int{1},
+		}, nil
+	}
+
+	mockVPN := &mockVPNClient{updateError: errors.New("update failed")}
+	svc := NewSyncService(db, NodeClients{node1.ID: {Provision: mockVPN, Reader: reader}}, []database.Node{*node1})
+
+	require.NoError(t, svc.SyncSubscription(ctx, sub.ID))
+
+	rows, err := db.GetBySubscriptionID(ctx, sub.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, database.SyncStatusPendingAdd, rows[0].Status)
+	assert.Equal(t, 0, rows[0].RetryCount, "терминальный отказ не растёт в ладдере")
+	require.NotNil(t, rows[0].RetryAt)
+	assert.True(t, rows[0].RetryAt.After(time.Now().UTC().AddDate(1, 0, 0)), "parked retry_at is beyond every planning horizon")
+	require.NotNil(t, rows[0].LastError)
+	assert.Contains(t, *rows[0].LastError, "update failed")
+}
+
 func TestSyncService_SyncSubscription_PendingRemove_NotFound(t *testing.T) {
 	t.Parallel()
 
@@ -2592,7 +2736,7 @@ func TestSyncPendingNodes_ReleasesParkedBindingsWhenNodeRecovers(t *testing.T) {
 	db.GetNodesWithParkedSyncFunc = func(context.Context, time.Time) ([]uint, error) {
 		return []uint{7}, nil
 	}
-	db.ReleaseParkedNodesOnNodeFunc = func(_ context.Context, nodeID uint, _ time.Time) (int64, error) {
+	db.ReleaseParkedNodesOnNodeFunc = func(_ context.Context, nodeID uint, _ time.Time, _ int) (int64, error) {
 		releasedNodeID = nodeID
 
 		return 3, nil
@@ -2625,7 +2769,7 @@ func TestSyncPendingNodes_KeepsParkedBindingsWhenNodeStillDown(t *testing.T) {
 	db.GetNodesWithParkedSyncFunc = func(context.Context, time.Time) ([]uint, error) {
 		return []uint{7}, nil
 	}
-	db.ReleaseParkedNodesOnNodeFunc = func(context.Context, uint, time.Time) (int64, error) {
+	db.ReleaseParkedNodesOnNodeFunc = func(context.Context, uint, time.Time, int) (int64, error) {
 		releaseCalled = true
 
 		return 0, nil
@@ -2725,11 +2869,69 @@ func TestSyncService_SyncNodes_IncompleteFanoutRetriesInsteadOfParking(t *testin
 	assert.True(t, retryAt[0].Before(parkedRetryAt), "узел не должен быть запаркован")
 }
 
+func TestReleaseRecoveredNodes_OnlyReleasesLadderExhausted(t *testing.T) {
+	t.Parallel()
+
+	db, err := testutil.NewTestDatabaseService(t)
+	require.NoError(t, err)
+
+	ctx := context.Background()
+
+	plan := &database.Plan{Name: "test-plan-release-gate", DevicesLimit: 1, TrafficLimit: 1024}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(plan).Error)
+
+	node := &database.Node{Name: "release-gate-node", Type: database.NodeType3xUI, IsActive: true, Host: "http://rg", APIToken: "trg", InboundIDs: `[1]`}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(node).Error)
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(&database.PlanNode{PlanID: plan.ID, NodeID: node.ID}).Error)
+
+	mkSub := func(tg int64, user string) *database.Subscription {
+		sub := &database.Subscription{
+			TelegramID: tg, Username: user, ClientID: "c-" + user, SubscriptionID: "s-" + user,
+			Status: "active", PlanID: plan.ID, ExpiresAt: testutil.PtrTime(time.Now().Add(24 * time.Hour)),
+		}
+		require.NoError(t, db.CreateSubscription(ctx, sub, ""))
+		require.NoError(t, db.CreateSubscriptionNode(ctx, &database.SubscriptionNode{SubscriptionID: sub.ID, NodeID: node.ID, Status: database.SyncStatusPendingAdd}))
+
+		return sub
+	}
+
+	parkedAt := time.Date(9999, 12, 31, 23, 59, 0, 0, time.UTC)
+	parkedErr := "terminal panel refusal"
+
+	// Исчерпанный ладдер ретраебельных ошибок (retry_count == maxSyncRetries) —
+	// кандидат на освобождение после восстановления ноды.
+	exhaustedSub := mkSub(8881, "releasegateexhausted")
+	require.NoError(t, db.UpdateRetry(ctx, exhaustedSub.ID, node.ID, maxSyncRetries, &parkedAt, &parkedErr))
+
+	// Терминальный отказ панели (retry_count=0) — не воскрешается доступностью.
+	terminalSub := mkSub(8882, "releasegateterminal")
+	require.NoError(t, db.UpdateRetry(ctx, terminalSub.ID, node.ID, 0, &parkedAt, &parkedErr))
+
+	svc := NewSyncService(db, NodeClients{node.ID: {Reader: &testutil.XUIClient{}}}, []database.Node{*node})
+
+	svc.releaseRecoveredNodes(ctx)
+
+	exhaustedRows, err := db.GetBySubscriptionID(ctx, exhaustedSub.ID)
+	require.NoError(t, err)
+	require.Len(t, exhaustedRows, 1)
+	assert.Zero(t, exhaustedRows[0].RetryCount)
+	assert.Nil(t, exhaustedRows[0].RetryAt, "исчерпавший ладдер биндинг освобождается после восстановления")
+	assert.Nil(t, exhaustedRows[0].LastError)
+
+	terminalRows, err := db.GetBySubscriptionID(ctx, terminalSub.ID)
+	require.NoError(t, err)
+	require.Len(t, terminalRows, 1)
+	assert.Equal(t, 0, terminalRows[0].RetryCount)
+	require.NotNil(t, terminalRows[0].RetryAt)
+	assert.True(t, terminalRows[0].RetryAt.After(time.Now().UTC().AddDate(1, 0, 0)),
+		"терминальный отказ остаётся запаркован: доступность ноды не значит, что повтор update исправит отказ")
+}
+
 func TestReleaseRecoveredNodes_SkipsPreviouslyHealthyNode(t *testing.T) {
 	db := testutil.NewServiceStoreFake()
 	db.GetNodesWithParkedSyncFunc = func(context.Context, time.Time) ([]uint, error) { return []uint{7}, nil }
 	called := false
-	db.ReleaseParkedNodesOnNodeFunc = func(context.Context, uint, time.Time) (int64, error) { called = true; return 0, nil }
+	db.ReleaseParkedNodesOnNodeFunc = func(context.Context, uint, time.Time, int) (int64, error) { called = true; return 0, nil }
 	svc := NewSyncService(db, NodeClients{7: {Reader: &testutil.XUIClient{}}}, nil)
 	previous := map[uint]bool{7: true}
 	svc.nodeHealth.Store(&previous)

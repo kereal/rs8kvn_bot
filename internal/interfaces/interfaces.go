@@ -345,7 +345,11 @@ type SyncStore interface {
 	MarkTrafficResetDone(ctx context.Context, subID, nodeID uint) error
 	// Parked-node recovery: парковка снимается, когда нода снова отвечает.
 	GetNodesWithParkedSync(ctx context.Context, parkedAfter time.Time) ([]uint, error)
-	ReleaseParkedNodesOnNode(ctx context.Context, nodeID uint, parkedAfter time.Time) (int64, error)
+	// ReleaseParkedNodesOnNode освобождает только биндинги, запаркованные
+	// после исчерпания лестницы ретраебельных ошибок (retry_count >=
+	// minRetryCount). Терминальные отказы панели (retry_count <
+	// minRetryCount) не воскрешаются доступностью ноды.
+	ReleaseParkedNodesOnNode(ctx context.Context, nodeID uint, parkedAfter time.Time, minRetryCount int) (int64, error)
 	// CountSubscriptionNodesByStatus и CountParkedSubscriptionNodes питают
 	// gauge-метрики состояния синка.
 	CountSubscriptionNodesByStatus(ctx context.Context) (map[string]int64, error)

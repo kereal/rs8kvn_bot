@@ -254,11 +254,14 @@ func (s *Service) GetNodesWithParkedSync(ctx context.Context, parkedAfter time.T
 
 // ReleaseParkedNodesOnNode снимает парковку с биндингов ноды: сбрасывает
 // retry-состояние, чтобы ближайший проход синка подхватил записи снова.
-// Возвращает число освобождённых записей.
-func (s *Service) ReleaseParkedNodesOnNode(ctx context.Context, nodeID uint, parkedAfter time.Time) (int64, error) {
+// Освобождаются только записи, которые были запаркованы после исчерпания
+// лестницы ретраебельных ошибок (retry_count >= minRetryCount): терминальный
+// отказ панели (retry_count < minRetryCount) не воскрешается доступностью ноды
+// — повтор детерминированного отказа бессмыслен. Возвращает число освобождённых записей.
+func (s *Service) ReleaseParkedNodesOnNode(ctx context.Context, nodeID uint, parkedAfter time.Time, minRetryCount int) (int64, error) {
 	result := s.db.WithContext(ctx).
 		Model(&SubscriptionNode{}).
-		Where("node_id = ? AND retry_at > ?", nodeID, parkedAfter).
+		Where("node_id = ? AND retry_at > ? AND retry_count >= ?", nodeID, parkedAfter, minRetryCount).
 		Updates(map[string]any{
 			"retry_count": 0,
 			"retry_at":    nil,
