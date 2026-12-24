@@ -33,6 +33,7 @@ type mockVPNClient struct {
 	deleteError        error
 	updateError        error
 	resetTrafficError  error
+	resetTrafficBlock  bool // ResetTraffic ждёт истечения переданного ctx
 	createProvision    vpn.SubscriptionProvision
 	deleteProvision    vpn.SubscriptionProvision
 	updateProvision    vpn.SubscriptionProvision
@@ -59,9 +60,14 @@ func (m *mockVPNClient) DeleteSubscription(ctx context.Context, provision vpn.Su
 	return m.deleteError
 }
 
-func (m *mockVPNClient) ResetTraffic(_ context.Context, _ vpn.SubscriptionProvision) error {
+func (m *mockVPNClient) ResetTraffic(ctx context.Context, _ vpn.SubscriptionProvision) error {
 	m.resetTrafficCalled = true
 	m.resetTrafficCalls++
+
+	if m.resetTrafficBlock {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 
 	return m.resetTrafficError
 }
@@ -1469,6 +1475,166 @@ func TestSyncService_SyncSubscription_PendingUpdate_ResetTrafficBestEffort(t *te
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, database.SyncStatusActive, rows[0].Status, "node must still be marked active despite reset failure")
+}
+
+// Запрошенная ревью проверка: сброс успешен → запись active неуспешна →
+// появляется новый расход → повторная попытка не стирает его.
+func TestSyncService_PendingAdd_ResetTrafficIsOneTimeAcrossRetries(t *testing.T) {
+	t.Parallel()
+
+	db, err := testutil.NewTestDatabaseService(t)
+	require.NoError(t, err)
+
+	ctx := context.Background()
+
+	plan := &database.Plan{Name: "test-plan-sync-add-reset-once", DevicesLimit: 1, TrafficLimit: 1024}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(plan).Error)
+
+	node1 := &database.Node{Name: "sync-add-reset-once-node", IsActive: true, Host: "http://saro", APIToken: "taro", InboundIDs: `[1]`}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(node1).Error)
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(&database.PlanNode{PlanID: plan.ID, NodeID: node1.ID}).Error)
+
+	sub := &database.Subscription{
+		TelegramID:     9997,
+		Username:       "syncaddresetonce",
+		ClientID:       "c-syncaddresetonce",
+		SubscriptionID: "s-syncaddresetonce",
+		Status:         "active",
+		PlanID:         plan.ID,
+		ExpiresAt:      testutil.PtrTime(time.Now().Add(24 * time.Hour)),
+	}
+	require.NoError(t, db.CreateSubscription(ctx, sub, ""))
+	require.NoError(t, db.CreateSubscriptionNode(ctx, &database.SubscriptionNode{SubscriptionID: sub.ID, NodeID: node1.ID, Status: database.SyncStatusPendingAdd}))
+
+	store := &failActiveMarkStore{SyncStore: db, failNextActiveWrite: true}
+	client := &mockVPNClient{}
+	svc := NewSyncService(store, NodeClients{node1.ID: {Provision: client}}, []database.Node{*node1})
+
+	// Pass 1: create+update and the one-time reset succeed, the mark-active
+	// write fails — the binding stays pending_add with traffic_reset_done=1.
+	require.NoError(t, svc.SyncSubscription(ctx, sub.ID))
+	require.Equal(t, 1, client.resetTrafficCalls, "first pass must perform the one-time reset")
+
+	rows, err := db.GetBySubscriptionID(ctx, sub.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, database.SyncStatusPendingAdd, rows[0].Status)
+	assert.True(t, rows[0].TrafficResetDone, "successful reset must be persisted across the failed active write")
+
+	// Between passes the user accrues new usage. Pass 2 must only re-deliver
+	// settings and mark active — it must NOT reset the counter again.
+	store.failNextActiveWrite = false
+	require.NoError(t, svc.SyncSubscription(ctx, sub.ID))
+	require.Equal(t, 1, client.resetTrafficCalls, "retry after a failed active write must not reset again and wipe new usage")
+
+	rows, err = db.GetBySubscriptionID(ctx, sub.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, database.SyncStatusActive, rows[0].Status)
+}
+
+// Регрессия: если сброс трафика съедает весь бюджет контекста синка (на
+// платёжном пути paymentSyncTimeout=20s при долгих ретраях панели), старая
+// реализация передавала в запись статуса уже истёкший ctx — GORM не выполнял
+// запрос, привязка застревала в pending_add, а ошибка не проходила через
+// handleSyncError (retry_count не рос, восстановление — только следующим
+// проходом воркера). Фикс ограничивает сброс собственным бюджетом
+// (resetBudget), оставляя родительскому ctx запас на authoritative-запись active.
+func TestSyncService_PendingAdd_ResetTrafficBudgeted_MarkActiveStillSucceeds(t *testing.T) {
+	t.Parallel()
+
+	db, err := testutil.NewTestDatabaseService(t)
+	require.NoError(t, err)
+
+	parentCtx, parentCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer parentCancel()
+
+	ctx := parentCtx
+
+	plan := &database.Plan{Name: "test-plan-sync-add-reset-budget", DevicesLimit: 1, TrafficLimit: 1024}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(plan).Error)
+
+	node1 := &database.Node{Name: "sync-add-reset-budget-node", IsActive: true, Host: "http://sarb", APIToken: "tarb", InboundIDs: `[1]`}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(node1).Error)
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(&database.PlanNode{PlanID: plan.ID, NodeID: node1.ID}).Error)
+
+	sub := &database.Subscription{
+		TelegramID:     9995,
+		Username:       "syncaddresetbudget",
+		ClientID:       "c-syncaddresetbudget",
+		SubscriptionID: "s-syncaddresetbudget",
+		Status:         "active",
+		PlanID:         plan.ID,
+		ExpiresAt:      testutil.PtrTime(time.Now().Add(24 * time.Hour)),
+	}
+	require.NoError(t, db.CreateSubscription(ctx, sub, ""))
+	require.NoError(t, db.CreateSubscriptionNode(ctx, &database.SubscriptionNode{SubscriptionID: sub.ID, NodeID: node1.ID, Status: database.SyncStatusPendingAdd}))
+
+	// Reset блокируется до истечения своего ctx: без фикса это был бы весь
+	// родительский бюджет (500ms), и запись active упала бы на истёкшем ctx.
+	// С фиксом сброс ограничен resetBudget (200ms) — родителю остаётся запас.
+	mock := &mockVPNClient{resetTrafficBlock: true}
+	svc := NewSyncService(db, NodeClients{node1.ID: {Provision: mock}}, []database.Node{*node1})
+	svc.resetBudget = 200 * time.Millisecond
+
+	require.NoError(t, svc.SyncSubscription(ctx, sub.ID),
+		"сброс без ограничения исчерпал бы бюджет родителя; запись active обязана пройти")
+
+	assert.True(t, mock.resetTrafficCalled, "reset должен быть вызван и ограничен своим бюджетом")
+
+	rows, err := db.GetBySubscriptionID(context.Background(), sub.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, database.SyncStatusActive, rows[0].Status, "mark active должен выполниться на живом родительском ctx")
+}
+
+// Фактическая смена тарифа снова требует сброс: traffic_reset_done из
+// предыдущего цикла не отменяет ResetTraffic при новом pending_update.
+func TestSyncService_PendingUpdate_ResetReArmsOnPlanChange(t *testing.T) {
+	t.Parallel()
+
+	db, err := testutil.NewTestDatabaseService(t)
+	require.NoError(t, err)
+
+	ctx := context.Background()
+
+	plan := &database.Plan{Name: "test-plan-sync-update-rearm", DevicesLimit: 1, TrafficLimit: 2048}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(plan).Error)
+
+	node1 := &database.Node{Name: "sync-update-rearm-node", IsActive: true, Host: "http://suru", APIToken: "turu", InboundIDs: `[1]`}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(node1).Error)
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(&database.PlanNode{PlanID: plan.ID, NodeID: node1.ID}).Error)
+
+	sub := &database.Subscription{
+		TelegramID:     9998,
+		Username:       "syncupdaterearm",
+		ClientID:       "c-syncupdaterearm",
+		SubscriptionID: "s-syncupdaterearm",
+		Status:         "active",
+		PlanID:         plan.ID,
+		ExpiresAt:      testutil.PtrTime(time.Now().Add(24 * time.Hour)),
+	}
+	require.NoError(t, db.CreateSubscription(ctx, sub, ""))
+	// A binding from a previous cycle that already consumed its reset.
+	require.NoError(t, db.CreateSubscriptionNode(ctx, &database.SubscriptionNode{
+		SubscriptionID:   sub.ID,
+		NodeID:           node1.ID,
+		Status:           database.SyncStatusActive,
+		TrafficResetDone: true,
+	}))
+
+	client := &mockVPNClient{}
+	svc := NewSyncService(db, NodeClients{node1.ID: {Provision: client}}, []database.Node{*node1})
+
+	// First plan change: active→pending_update re-arms the reset.
+	require.NoError(t, svc.ApplyPlanToSubscription(ctx, sub.ID))
+	require.NoError(t, svc.SyncSubscription(ctx, sub.ID))
+	require.Equal(t, 1, client.resetTrafficCalls, "an actual plan change must reset even after a previous cycle already reset")
+
+	// Second plan change after the cycle completed: reset runs again.
+	require.NoError(t, svc.ApplyPlanToSubscription(ctx, sub.ID))
+	require.NoError(t, svc.SyncSubscription(ctx, sub.ID))
+	require.Equal(t, 2, client.resetTrafficCalls, "every actual plan change resets the counter once")
 }
 
 func TestSyncService_SyncSubscription_PendingRemove_InactiveNodeDropsBinding(t *testing.T) {

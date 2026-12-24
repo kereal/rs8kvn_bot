@@ -42,6 +42,10 @@ type SyncService struct {
 	locksMu     sync.Mutex
 	locks       map[uint]*subscriptionSyncLock
 	lockTimeout time.Duration
+	// resetBudget — потолок времени на best-effort сброс трафика перед
+	// записью статуса active; выделяется как дочерний контекст из ctx синка,
+	// чтобы сброс не съел весь бюджет родителя (тесты переопределяют поле).
+	resetBudget time.Duration
 }
 
 type subscriptionSyncLock struct {
@@ -62,6 +66,7 @@ func NewSyncService(db interfaces.SyncStore, clients NodeClients, nodes []databa
 		nodes:       nodes,
 		locks:       make(map[uint]*subscriptionSyncLock),
 		lockTimeout: 2 * time.Minute,
+		resetBudget: resetTrafficBudget,
 	}
 }
 
@@ -568,7 +573,14 @@ func (s *SyncService) processPendingUpdate(ctx context.Context, sn *database.Sub
 	// traffic_reset_done переживает ретраи: после успешного сброса ошибка
 	// записи active не должна стереть накопленный трафик следующей попыткой.
 	if !sn.TrafficResetDone {
-		err = client.ResetTraffic(ctx, provision)
+		// Сброс — best-effort операция, но он не должен съесть весь бюджет
+		// контекста родителя: запись статуса ниже — authoritative-операция, и
+		// обязана выполниться даже если enable-сброс панели не успел. Свой
+		// дедлайн сохраняет отмену родителя (shutdown), просто ограничивает
+		// сброс, чтобы у mark active осталось время.
+		resetCtx, resetCancel := context.WithTimeout(ctx, s.resetBudget)
+		err = client.ResetTraffic(resetCtx, provision)
+		resetCancel()
 		if err != nil {
 			logger.Warn("reset traffic after plan change failed (best-effort)",
 				zap.Uint("subscription_id", sub.ID),
@@ -741,7 +753,14 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 	// цикл провижининга: traffic_reset_done переживает ретраи после упавшей
 	// записи active, повторная доставка настроек не стирает накопленный трафик.
 	if !sn.TrafficResetDone {
-		err = client.ResetTraffic(ctx, provision)
+		// Сброс — best-effort операция, но он не должен съесть весь бюджет
+		// контекста родителя: запись статуса ниже — authoritative-операция, и
+		// обязана выполниться даже если enable-сброс панели не успел. Свой
+		// дедлайн сохраняет отмену родителя (shutdown), просто ограничивает
+		// сброс, чтобы у mark active осталось время.
+		resetCtx, resetCancel := context.WithTimeout(ctx, s.resetBudget)
+		err = client.ResetTraffic(resetCtx, provision)
+		resetCancel()
 		if err != nil {
 			logger.Warn("reset traffic after provisioning failed (best-effort)",
 				zap.Uint("subscription_id", sub.ID),
@@ -1145,6 +1164,14 @@ func clearRetry(sn *database.SubscriptionNode) {
 // reached 1373 — ~57 days of hourly retries against a permanently refusing
 // panel), so the cap is deliberate.
 const maxSyncRetries = 10
+
+// resetTrafficBudget ограничивает best-effort сброс трафика при смене тарифа.
+// Платёжные пути дают синку бюджет paymentSyncTimeout (20s): сброс не должен
+// исчерпать его целиком, иначе запись статуса active (authoritative) упадёт
+// с истёкшим контекстом и привязка застрянет в pending_add до следующего
+// прохода. 10s ≈ один полный запрос панели (XUIRequestTimeout), оставляет
+// родителю запас на mark active. Отмена родителя (shutdown) сохраняется.
+const resetTrafficBudget = 10 * time.Second
 
 // parkedRetryAt parks a node beyond every planning horizon once its retries
 // are exhausted or its error is not retryable: GetPendingSync selects records
