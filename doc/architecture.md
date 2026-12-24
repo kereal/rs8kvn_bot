@@ -854,7 +854,7 @@ type Client interface {
 
 **Сквозной сценарий:**
 1. Подписка создана → запись `pending_add` в `subscription_nodes`
-2. `SyncService` вызывает `ThreeXUIClient.CreateSubscription` → клиент добавлен на панели → статус `active`
+2. `SyncService` вызывает `ThreeXUIClient.CreateSubscription` → затем всегда `UpdateSubscription` (панель v3.13 молча пропускает `add` уже привязанного клиента) → best-effort `ResetTraffic` → статус `active`
 3. Запрос subserver `/sub/{id}` → HTTP GET на `subscription_url/subID` → 3x-ui возвращает прокси-конфиги
 4. Подписка удалена → `pending_remove` → `DeleteClient` на панели → строка удалена
 
@@ -900,12 +900,12 @@ type Client interface {
 
 ```
 ┌──────────────┐
-│ pending_add  │ ── CreateSubscription() ──→ ┌──────────┐
-└──────────────┘                              │  active  │
-┌──────────────┐ ── UpdateSubscription() ──→ └──────────┘
-│pending_update│                                   │
-└──────────────┘                                   │ DeleteSubscription()
-┌──────────────┐ ◄────────────────────────────────┘
+│ pending_add  │ ── Create + Update + ResetTraffic() ──→ ┌──────────┐
+└──────────────┘                                         │  active  │
+┌──────────────┐ ── Update + ResetTraffic() ────────────→ └──────────┘
+│pending_update│                                              │
+└──────────────┘                                              │ DeleteSubscription()
+┌──────────────┐ ◄───────────────────────────────────────────┘
 │pending_remove│ ── delete row ──→ (gone)
 └──────────────┘
 ```
