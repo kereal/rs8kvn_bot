@@ -973,6 +973,8 @@ best-effort: для `revoked` подписки план не рассматри�
 
 - **Email:** `trial_{subID}` для триала, `{username}` для обычной подписки.
 - **Профиль:** в панель уходит `reset: 30` (`config.SubscriptionResetDay`, дней от создания); авто-сброс работает только при `ExpiresAt > 0`. Новый клиент создаётся на free-плане с `ExpiresAt = NULL`.
+- **Free-план:** канонический план `free` всегда пишется с продуктовым профилем (`reset: 30`, `resetDay: 0`, `resetMax: 0`, `trafficReset: monthly`, `trafficResetDay: 1`), даже при обновлении существующего клиента. Профиль из панели (`reset=0`/`never` после premium) не переносится на free — иначе даунгрейд теряет ежемесячный сброс и автопродление. Для платных планов update по-прежнему сохраняет профиль панели.
+- **Create + update:** после `clients/add` синхронизация всегда отправляет `clients/update` с тем же provision и best-effort `resetTraffic/{email}`. Причина — 3x-ui v3.13 молча пропускает `add` для клиента, уже привязанного к инбаунду (см. «Контракт API панели 3x-ui» §4.1); без update панель оставляет старые лимиты/профиль, а при даунгрейде старый счётчик трафика может превысить новый лимит.
 - **Flow:** читается из inbound (`GET /panel/api/inbounds/get/{id}`); `tcp` → `xtls-rprx-vision`, `xhttp/h2/ws/grpc` → `""`. Неудачное чтение валит вызов — flow не угадывается (раздел 4.8).
 - **Мульти-inbound:** `nodes.inbound_ids` — JSON-массив; создание отправляет все инбаунды одной flow-группы одним вызовом `{client, inboundIds}` (раздел 4.5).
 
@@ -1274,11 +1276,18 @@ Go struct field ClientConfig.client.id of type string`) — фикстуры с
 
 ### 4.1. `add` идемпотентен при совпадающем subId
 
-`ClientService.Create` (исходник панели) при уже существующем email:
+`ClientService.Create` (исходник панели v3.11.0) при уже существующем email:
 
 - если `subId` **совпадает** — ошибки нет: панель переиспользует сохранённые
   `uuid`/`password`/`auth` и переписывает настройки клиента;
 - если `subId` **отличается** — `email already in use: <email>`.
+
+В **v3.13** поведение изменилось: если клиент с тем же email уже привязан к
+запрошенному инбаунду, `add` возвращает `success=true`, но настройки не
+переписывает (silent no-op). Поэтому `SyncService.processPendingAdd` после
+`CreateSubscription` всегда вызывает `UpdateSubscription` с тем же provision:
+это покрывает и silent no-op v3.13, и `ErrSubscriptionAlreadyExists` при
+разошедшемся `subId`.
 
 Бот всегда шлёт стабильный `subId` подписки, поэтому повторный `add` того же
 клиента на той же ноде **не является ошибкой панели**. Ветка
