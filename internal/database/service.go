@@ -152,7 +152,7 @@ func warmGORMSchema(db *gorm.DB) {
 		&Node{}, &Order{}, &Invite{}, &Broadcast{}, &BroadcastRecipient{},
 		&TrialRequest{}, &AuditLog{},
 		&BroadcastOverview{}, &InviteOverview{}, &NodeOverview{}, &OrderOverview{},
-		&PlanOverview{}, &ProductOverview{}, &RevenueDay{}, &RevenueStats{},
+		&PlanOverview{}, &ProductOverview{}, &RevenueDay{},
 		&RevenueTotals{}, &SubscriptionNodeView{}, &SubscriptionOverview{}, &SyncQueueRow{},
 	}
 
