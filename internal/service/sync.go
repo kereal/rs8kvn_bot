@@ -532,21 +532,17 @@ func (s *SyncService) fallbackUpdateToCreate(ctx context.Context, sn *database.S
 }
 
 // processPendingUpdate updates an existing VPN subscription client configuration.
-// Used when a plan change requires updating traffic limits or expiry on an active node.
-// The auto-renew profile is preserved from the panel (read-modify-write):
-// manual admin edits must not be overwritten by product defaults.
+// Used when a plan change requires updating traffic limits, expiry or the
+// auto-renew profile on an active node. The target plan's product settings
+// always win over whatever profile the client had on its previous plan.
 func (s *SyncService) processPendingUpdate(ctx context.Context, sn *database.SubscriptionNode, sub *database.Subscription) error {
 	client, ok := s.nodeClients().Provision(sn.NodeID)
 	if !ok {
 		return s.retryUnavailableNode(ctx, sn, sub, "pending_update")
 	}
 
-	provision, err := s.buildNodeProvision(ctx, sub, sn.NodeID, profilePreserve)
+	provision, err := s.buildNodeProvision(ctx, sub)
 	if err != nil {
-		if errors.Is(err, vpn.ErrSubscriptionNotFound) {
-			return s.fallbackUpdateToCreate(ctx, sn, err)
-		}
-
 		s.handleSyncError(ctx, sn, err)
 
 		return fmt.Errorf("build provision for pending update node %d: %w", sn.NodeID, err)
@@ -589,38 +585,20 @@ func (s *SyncService) processPendingUpdate(ctx context.Context, sn *database.Sub
 	return nil
 }
 
-// profilePolicy selects the auto-renew profile policy of the provision build.
-type profilePolicy int
-
-const (
-	// profileDefault writes the product default profile: monthly traffic
-	// reset on day 1, renewal interval config.SubscriptionResetDay,
-	// unlimited renewals. Used by the add path.
-	profileDefault profilePolicy = iota
-	// profilePreserve copies the current panel profile into the provision
-	// (read-modify-write), so manual admin edits survive a plan change.
-	profilePreserve
-)
-
 // buildNodeProvision is the single assembly point of vpn.SubscriptionProvision
-// for the sync add and update paths: common client fields plus an auto-renew
-// profile chosen by policy. Previously both paths carried a copy of this
+// for the sync add and update paths: common client fields plus the target
+// plan's auto-renew profile. Previously both paths carried a copy of this
 // build, which already produced a production drift (create wrote reset=-1).
 //
-// A trial always gets a profile without a reset cycle (reset=0,
-// trafficReset=never): the trial quota never renews, regardless of the path
-// policy or the client's current panel profile. The profile is sent explicitly
-// because the panel does not merge profiles on write — an omitted trafficReset
-// is normalized to "never" (doc/architecture.md, «Контракт API панели
-// 3x-ui», §4.2).
-//
-// With profilePreserve the profile is read from the panel
-// (GET /clients/get/{email}) — the only source of the full profile. A missing
-// client yields the sentinel vpn.ErrSubscriptionNotFound (no fallback to
-// create); any other read error fails the item, because writing the default
-// profile would erase manual admin edits. Nodes without a readable panel
-// (proxman, fetch) have no profile to preserve and get the product default.
-func (s *SyncService) buildNodeProvision(ctx context.Context, sub *database.Subscription, nodeID uint, policy profilePolicy) (vpn.SubscriptionProvision, error) {
+// Every transition applies the target plan's product settings: a trial always
+// gets a profile without a reset cycle (reset=0, trafficReset=never); any
+// other limited plan gets the product default (monthly traffic reset on day 1,
+// renewal interval config.SubscriptionResetDay, unlimited renewals); an
+// unlimited plan sends no profile and no panel expiry. The profile is sent
+// explicitly because the panel does not merge profiles on write — an omitted
+// trafficReset is normalized to "never" (doc/architecture.md, «Контракт API
+// панели 3x-ui», §4.2).
+func (s *SyncService) buildNodeProvision(ctx context.Context, sub *database.Subscription) (vpn.SubscriptionProvision, error) {
 	plan, err := s.db.GetPlanByID(ctx, sub.PlanID)
 	if err != nil {
 		return vpn.SubscriptionProvision{}, fmt.Errorf("load plan for subscription sync: %w", err)
@@ -642,43 +620,16 @@ func (s *SyncService) buildNodeProvision(ctx context.Context, sub *database.Subs
 	}
 
 	if plan.TrafficLimit > 0 {
-		// Trials must never auto-renew even though the trial plan carries a
-		// traffic limit (which would otherwise enable it via reset=-1 → 30).
-		// The trial profile is sent explicitly (never) because the panel does
-		// not merge profiles on write — see buildNodeProvision.
+		// Trials never auto-renew even though the trial plan carries a traffic
+		// limit (which would otherwise enable it via reset=-1 → 30). Other
+		// limited plans — free and paid alike — always get the product default
+		// profile, not the profile left on the panel by the previous plan.
 		switch plan.Name {
 		case database.TrialPlanName:
 			provision.ResetDays = 0
 			provision.TrafficReset = "never"
-		case database.FreePlanName:
-			// Free plan is a product contract, not an admin-editable profile:
-			// after a paid plan the panel profile is reset=0/never, and copying
-			// it back would turn the limited free plan into an unlimited
-			// no-renewal client. Always write the monthly default.
-			defaultRenewProfile(&provision)
 		default:
-			switch policy {
-			case profileDefault:
-				defaultRenewProfile(&provision)
-			case profilePreserve:
-				reader, hasReader := s.nodeClients().Reader(nodeID)
-				if !hasReader {
-					defaultRenewProfile(&provision)
-
-					break
-				}
-
-				profile, profErr := panelRenewProfile(ctx, reader, syncIdentifier(sub))
-				if profErr != nil {
-					return vpn.SubscriptionProvision{}, fmt.Errorf("node %d: %w", nodeID, profErr)
-				}
-
-				provision.ResetDays = profile.Reset
-				provision.ResetDay = profile.ResetDay
-				provision.ResetMax = profile.ResetMax
-				provision.TrafficReset = profile.TrafficReset
-				provision.TrafficResetDay = profile.TrafficResetDay
-			}
+			defaultRenewProfile(&provision)
 		}
 
 		if sub.ExpiresAt != nil {
@@ -704,23 +655,6 @@ func defaultRenewProfile(provision *vpn.SubscriptionProvision) {
 	provision.TrafficResetDay = 1
 }
 
-// panelRenewProfile reads the client's current auto-renew profile from the
-// panel. The panel base is the source of truth: a read failure (including a
-// missing client, mapped to vpn.ErrSubscriptionNotFound) aborts the build so
-// an update never overwrites manual admin edits with the default profile.
-func panelRenewProfile(ctx context.Context, reader interfaces.XUIClientReader, email string) (xui.ClientConfig, error) {
-	record, err := reader.GetClientByEmail(ctx, email)
-	if err != nil {
-		if errors.Is(err, xui.ErrClientNotFound) {
-			err = fmt.Errorf("%w: %w", vpn.ErrSubscriptionNotFound, err)
-		}
-
-		return xui.ClientConfig{}, fmt.Errorf("read panel profile: %w", err)
-	}
-
-	return record.Client, nil
-}
-
 // processPendingAdd creates a VPN subscription on the target node.
 // Handles idempotent "already exists" errors by synchronizing config and only then marking active.
 // The auto-renew profile is the product default written explicitly (monthly/1,
@@ -731,7 +665,7 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 		return s.retryUnavailableNode(ctx, sn, sub, "pending_add")
 	}
 
-	provision, err := s.buildNodeProvision(ctx, sub, sn.NodeID, profileDefault)
+	provision, err := s.buildNodeProvision(ctx, sub)
 	if err != nil {
 		s.handleSyncError(ctx, sn, err)
 
@@ -1538,9 +1472,9 @@ func (s *SyncService) ResetSubscriptionTraffic(ctx context.Context, subscription
 			continue
 		}
 
-		// profileDefault: сброс счётчика не должен зависеть от чтения профиля с
-		// панели — важен только идентификатор клиента.
-		provision, provErr := s.buildNodeProvision(ctx, sub, sn.NodeID, profileDefault)
+		// Сброс счётчика не должен зависеть от чтения профиля с панели —
+		// важен только идентификатор клиента.
+		provision, provErr := s.buildNodeProvision(ctx, sub)
 		if provErr != nil {
 			errs = append(errs, fmt.Errorf("node %d: %w", sn.NodeID, provErr))
 			result.Failed++
