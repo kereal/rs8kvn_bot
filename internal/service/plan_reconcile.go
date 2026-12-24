@@ -39,14 +39,21 @@ import (
 
 // statusUpdate builds the columns of one status transition. Every transition
 // resets retry state: otherwise a node parked by an exhausted retry ladder
-// would stay out of every scan even after a legitimate re-transition.
+// would stay out of every scan even after a legitimate re-transition. A
+// transition into pending_add or pending_update also re-arms the one-time
+// traffic reset (traffic_reset_done = 0), matching the DB-layer status update.
 func statusUpdate(status database.SyncStatus) map[string]any {
-	return map[string]any{
+	updates := map[string]any{
 		"status":      status,
 		"retry_count": 0,
 		"retry_at":    nil,
 		"last_error":  nil,
 	}
+	if status == database.SyncStatusPendingAdd || status == database.SyncStatusPendingUpdate {
+		updates["traffic_reset_done"] = 0
+	}
+
+	return updates
 }
 
 // planNodeStore is the consumer-defined seam the reconciliation core operates

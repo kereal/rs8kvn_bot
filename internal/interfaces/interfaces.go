@@ -339,6 +339,10 @@ type SyncStore interface {
 	MarkAllSubscriptionNodesPendingRemove(ctx context.Context, subscriptionID uint) error
 	MarkActiveNodesPendingUpdate(ctx context.Context, subID uint, targetNodeIDs []uint) error
 	UpdateRetry(ctx context.Context, subID, nodeID uint, retryCount int, retryAt *time.Time, lastErr *string) error
+	// MarkTrafficResetDone persists that the one-time traffic-counter reset of
+	// the current provisioning cycle has completed. Retries after a failed
+	// mark-active must not reset again and wipe usage accumulated since.
+	MarkTrafficResetDone(ctx context.Context, subID, nodeID uint) error
 	// Parked-node recovery: парковка снимается, когда нода снова отвечает.
 	GetNodesWithParkedSync(ctx context.Context, parkedAfter time.Time) ([]uint, error)
 	ReleaseParkedNodesOnNode(ctx context.Context, nodeID uint, parkedAfter time.Time) (int64, error)

@@ -556,6 +556,7 @@ type ServiceStoreFake struct {
 	UpdateSubscriptionAdminPlanFunc             func(ctx context.Context, p database.UpdateSubscriptionAdminPlanParams) (*database.Subscription, error)
 	MarkSubscriptionRevokedCASFunc              func(ctx context.Context, id uint) (bool, error)
 	UpdateSubscriptionNodeStatusFunc            func(ctx context.Context, subID, nodeID uint, status database.SyncStatus) error
+	MarkTrafficResetDoneFunc                    func(ctx context.Context, subID, nodeID uint) error
 	UpsertSubscriptionNodeFunc                  func(ctx context.Context, sn *database.SubscriptionNode) error
 }
 
@@ -1537,6 +1538,14 @@ func (m *ServiceStoreFake) UpdateSubscription(ctx context.Context, sub *database
 func (m *ServiceStoreFake) UpdateSubscriptionNodeStatus(ctx context.Context, subID, nodeID uint, status database.SyncStatus) error {
 	if m.UpdateSubscriptionNodeStatusFunc != nil {
 		return m.UpdateSubscriptionNodeStatusFunc(ctx, subID, nodeID, status)
+	}
+
+	return nil
+}
+
+func (m *ServiceStoreFake) MarkTrafficResetDone(ctx context.Context, subID, nodeID uint) error {
+	if m.MarkTrafficResetDoneFunc != nil {
+		return m.MarkTrafficResetDoneFunc(ctx, subID, nodeID)
 	}
 
 	return nil

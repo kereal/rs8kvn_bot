@@ -28,6 +28,7 @@ type mockVPNClient struct {
 	deleteCalled       bool
 	updateCalled       bool
 	resetTrafficCalled bool
+	resetTrafficCalls  int
 	createError        error
 	deleteError        error
 	updateError        error
@@ -60,6 +61,7 @@ func (m *mockVPNClient) DeleteSubscription(ctx context.Context, provision vpn.Su
 
 func (m *mockVPNClient) ResetTraffic(_ context.Context, _ vpn.SubscriptionProvision) error {
 	m.resetTrafficCalled = true
+	m.resetTrafficCalls++
 
 	return m.resetTrafficError
 }
@@ -77,6 +79,22 @@ func newTestSyncService(t *testing.T, db interfaces.SyncStore, nodes []database.
 	}
 
 	return NewSyncService(db, clients, nodes)
+}
+
+// failActiveMarkStore wraps a real SyncStore and injects a one-shot failure of
+// the mark-active write, so tests can exercise a successful one-time traffic
+// reset followed by a failed status transition and a subsequent retry.
+type failActiveMarkStore struct {
+	interfaces.SyncStore
+	failNextActiveWrite bool
+}
+
+func (s *failActiveMarkStore) UpdateSubscriptionNodeStatus(ctx context.Context, subID, nodeID uint, status database.SyncStatus) error {
+	if s.failNextActiveWrite && status == database.SyncStatusActive {
+		return errors.New("mark active write failed (injected)")
+	}
+
+	return s.SyncStore.UpdateSubscriptionNodeStatus(ctx, subID, nodeID, status)
 }
 
 func TestSyncService_ReconcilePlanNodes_AddMissing(t *testing.T) {

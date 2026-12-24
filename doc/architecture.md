@@ -648,6 +648,8 @@ SIGQUIT (kill -3) → graceful shutdown (also handled)
 │ retry_count               int      default: 0               │
 │ retry_at                 *time                               │
 │ last_error               *text                               │
+│ traffic_reset_done        bool     одноразовый сброс счётчика│
+│                                  трафика выполнен в цикле   │
 │ updated_at                time     autoUpdate               │
 └─────────────────────────────────────────────────────────────┘
 

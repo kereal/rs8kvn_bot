@@ -1,0 +1,16 @@
+-- Migration: 043_add_subscription_nodes_traffic_reset_done
+-- Description: Одноразовая пометка выполненного сброса счётчика трафика.
+--
+-- processPendingAdd / processPendingUpdate делают best-effort ResetTraffic
+-- один раз за цикл провижининга. Без durable-флага ошибка записи статуса
+-- active после успешного сброса приводила к повторному сбросу на следующей
+-- попытке, стирая трафик, израсходованный с момента сброса.
+--
+--   traffic_reset_done 0/1 — сброс уже выполнен в этом цикле.
+--
+-- Переходы в pending_add / pending_update (смена тарифа, реактивация,
+-- fallback create) обнуляют флаг в коде (UpdateSubscriptionNodeStatus,
+-- MarkActiveNodesPendingUpdate), снова требуя сброса при фактической смене
+-- тарифа. Новые строки по умолчанию получают 0 — сброс при первом
+-- провижининге сохраняется.
+ALTER TABLE subscription_nodes ADD COLUMN traffic_reset_done INTEGER NOT NULL DEFAULT 0;

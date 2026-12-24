@@ -562,15 +562,26 @@ func (s *SyncService) processPendingUpdate(ctx context.Context, sn *database.Sub
 		return fmt.Errorf("update VPN subscription node %d: %w", sn.NodeID, err)
 	}
 
-	// Сбрасываем счётчик трафика, чтобы трафик предыдущего тарифа
-	// не влиял на лимит нового. Best-effort: update уже прошёл успешно,
-	// сброс трафика — улучшение, а не критическая операция.
-	err = client.ResetTraffic(ctx, provision)
-	if err != nil {
-		logger.Warn("reset traffic after plan change failed (best-effort)",
-			zap.Uint("subscription_id", sub.ID),
-			zap.Uint("node_id", sn.NodeID),
-			zap.Error(err))
+	// Сбрасываем счётчик трафика один раз за цикл, чтобы трафик предыдущего
+	// тарифа не влиял на лимит нового. Best-effort: update уже прошёл успешно,
+	// сброс трафика — улучшение, а не критическая операция. Флаг
+	// traffic_reset_done переживает ретраи: после успешного сброса ошибка
+	// записи active не должна стереть накопленный трафик следующей попыткой.
+	if !sn.TrafficResetDone {
+		err = client.ResetTraffic(ctx, provision)
+		if err != nil {
+			logger.Warn("reset traffic after plan change failed (best-effort)",
+				zap.Uint("subscription_id", sub.ID),
+				zap.Uint("node_id", sn.NodeID),
+				zap.Error(err))
+		} else if dbErr := s.db.MarkTrafficResetDone(ctx, sn.SubscriptionID, sn.NodeID); dbErr != nil {
+			logger.Warn("failed to persist traffic reset state (best-effort)",
+				zap.Uint("subscription_id", sub.ID),
+				zap.Uint("node_id", sn.NodeID),
+				zap.Error(dbErr))
+		} else {
+			sn.TrafficResetDone = true
+		}
 	}
 
 	err = s.db.UpdateSubscriptionNodeStatus(ctx, sn.SubscriptionID, sn.NodeID, database.SyncStatusActive)
@@ -707,13 +718,24 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 	}
 
 	// Счётчик трафика прошлого тарифа не должен сразу превышать лимит нового.
-	// Best-effort: создание и update уже прошли, сброс — улучшение.
-	err = client.ResetTraffic(ctx, provision)
-	if err != nil {
-		logger.Warn("reset traffic after provisioning failed (best-effort)",
-			zap.Uint("subscription_id", sub.ID),
-			zap.Uint("node_id", sn.NodeID),
-			zap.Error(err))
+	// Best-effort: создание и update уже прошли, сброс — улучшение. Один раз за
+	// цикл провижининга: traffic_reset_done переживает ретраи после упавшей
+	// записи active, повторная доставка настроек не стирает накопленный трафик.
+	if !sn.TrafficResetDone {
+		err = client.ResetTraffic(ctx, provision)
+		if err != nil {
+			logger.Warn("reset traffic after provisioning failed (best-effort)",
+				zap.Uint("subscription_id", sub.ID),
+				zap.Uint("node_id", sn.NodeID),
+				zap.Error(err))
+		} else if dbErr := s.db.MarkTrafficResetDone(ctx, sn.SubscriptionID, sn.NodeID); dbErr != nil {
+			logger.Warn("failed to persist traffic reset state (best-effort)",
+				zap.Uint("subscription_id", sub.ID),
+				zap.Uint("node_id", sn.NodeID),
+				zap.Error(dbErr))
+		} else {
+			sn.TrafficResetDone = true
+		}
 	}
 
 	err = s.db.UpdateSubscriptionNodeStatus(ctx, sn.SubscriptionID, sn.NodeID, database.SyncStatusActive)

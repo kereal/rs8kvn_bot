@@ -80,17 +80,44 @@ func (s *Service) CreateSubscriptionNode(ctx context.Context, sn *SubscriptionNo
 }
 
 // UpdateSubscriptionNodeStatus sets the status for the subscription-node pair.
+// A transition into pending_add or pending_update re-arms the one-time traffic
+// reset (traffic_reset_done = 0): a plan change, a reactivated binding or a
+// fallback create must reset the counter once again, while a retry that only
+// re-delivers settings keeps the flag from a successful earlier reset.
 func (s *Service) UpdateSubscriptionNodeStatus(ctx context.Context, subID, nodeID uint, status SyncStatus) error {
+	updates := map[string]any{
+		"status":      status,
+		"retry_count": 0,
+		"retry_at":    nil,
+		"last_error":  nil,
+	}
+	if status == SyncStatusPendingAdd || status == SyncStatusPendingUpdate {
+		updates["traffic_reset_done"] = 0
+	}
+
 	result := s.db.WithContext(ctx).Model(&SubscriptionNode{}).
 		Where("subscription_id = ? AND node_id = ?", subID, nodeID).
-		Updates(map[string]any{
-			"status":      status,
-			"retry_count": 0,
-			"retry_at":    nil,
-			"last_error":  nil,
-		})
+		Updates(updates)
 	if result.Error != nil {
 		return fmt.Errorf("failed to update subscription node status: %w", result.Error)
+	}
+
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("subscription node not found for sub_id=%d node_id=%d: %w", subID, nodeID, ErrSubscriptionNodeNotFound)
+	}
+
+	return nil
+}
+
+// MarkTrafficResetDone persists that the one-time traffic-counter reset of the
+// current provisioning cycle has completed. A subsequent retry (e.g. after a
+// failed mark-active) must not reset again and wipe usage accumulated since.
+func (s *Service) MarkTrafficResetDone(ctx context.Context, subID, nodeID uint) error {
+	result := s.db.WithContext(ctx).Model(&SubscriptionNode{}).
+		Where("subscription_id = ? AND node_id = ?", subID, nodeID).
+		Update("traffic_reset_done", 1)
+	if result.Error != nil {
+		return fmt.Errorf("failed to mark traffic reset done: %w", result.Error)
 	}
 
 	if result.RowsAffected == 0 {
