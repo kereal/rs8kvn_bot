@@ -452,10 +452,13 @@ func TestSyncService_SyncSubscription_PendingAdd(t *testing.T) {
 	assert.Len(t, rows, 1)
 	assert.Equal(t, database.SyncStatusActive, rows[0].Status)
 	assert.True(t, mockVPN.createCalled, "CreateSubscription should be called on the VPN client")
+	assert.True(t, mockVPN.updateCalled, "UpdateSubscription must apply the provision after create (panel v3.13 skips an existing inbound client silently)")
 	assert.Equal(t, sub.ClientID, mockVPN.createProvision.ClientID)
 	assert.Equal(t, sub.SubscriptionID, mockVPN.createProvision.SubID)
 	assert.Equal(t, int64(1024), mockVPN.createProvision.TrafficBytes)
 	assert.Equal(t, XUIEmail(sub.Username, sub.TelegramID), mockVPN.createProvision.Username)
+	assert.Equal(t, mockVPN.createProvision, mockVPN.updateProvision)
+	assert.True(t, mockVPN.resetTrafficCalled, "stale traffic counter from the previous plan must be reset")
 }
 
 func TestSyncService_SyncSubscription_PendingAdd_UnlimitedPlan(t *testing.T) {
@@ -1758,11 +1761,12 @@ func TestSyncService_buildNodeProvision(t *testing.T) {
 	}
 
 	tests := []struct {
-		name    string
-		plan    *database.Plan
-		clients NodeClients
-		policy  profilePolicy
-		check   func(t *testing.T, provision vpn.SubscriptionProvision)
+		name     string
+		plan     *database.Plan
+		clients  NodeClients
+		policy   profilePolicy
+		noExpiry bool
+		check    func(t *testing.T, provision vpn.SubscriptionProvision)
 	}{
 		{
 			name:    "paid_create_writes_default_profile",
@@ -1849,7 +1853,7 @@ func TestSyncService_buildNodeProvision(t *testing.T) {
 			},
 		},
 		{
-			name:    "free_plan_gets_no_profile_and_no_expiry",
+			name:    "unlimited_plan_gets_no_profile_and_no_expiry",
 			plan:    freePlan,
 			clients: withReader(panelProfile),
 			policy:  profilePreserve,
@@ -1857,6 +1861,24 @@ func TestSyncService_buildNodeProvision(t *testing.T) {
 				assert.Zero(t, provision.ResetDays)
 				assert.Empty(t, provision.TrafficReset)
 				assert.True(t, provision.ExpiryTime.IsZero())
+			},
+		},
+		{
+			// Regression: downgrade paid → free used to copy the premium panel
+			// profile (reset=0/never) into the free client, leaving it without
+			// monthly reset and auto-renewal. Canonical free must always get
+			// the product default and a fresh 30-day expiry anchor.
+			name:     "free_plan_update_overrides_premium_profile_with_default",
+			plan:     &database.Plan{Name: database.FreePlanName, DevicesLimit: 1, TrafficLimit: 20 << 30},
+			clients:  withReader(xui.ClientConfig{Reset: 0, TrafficReset: "never"}),
+			policy:   profilePreserve,
+			noExpiry: true,
+			check: func(t *testing.T, provision vpn.SubscriptionProvision) {
+				assert.Equal(t, config.SubscriptionResetDay, provision.ResetDays)
+				assert.Equal(t, 0, provision.ResetMax)
+				assert.Equal(t, "monthly", provision.TrafficReset)
+				assert.Equal(t, 1, provision.TrafficResetDay)
+				assert.Equal(t, int64(20<<30), provision.TrafficBytes)
 			},
 		},
 	}
@@ -1877,7 +1899,9 @@ func TestSyncService_buildNodeProvision(t *testing.T) {
 				SubscriptionID: "s-prov",
 				Status:         "active",
 				PlanID:         tt.plan.ID,
-				ExpiresAt:      testutil.PtrTime(expiresAt),
+			}
+			if !tt.noExpiry {
+				sub.ExpiresAt = testutil.PtrTime(expiresAt)
 			}
 
 			svc := NewSyncService(db, tt.clients, nil)
@@ -1891,7 +1915,12 @@ func TestSyncService_buildNodeProvision(t *testing.T) {
 			assert.Equal(t, sub.SubscriptionID, provision.SubID)
 			assert.Equal(t, tt.plan.TrafficLimit, provision.TrafficBytes)
 			assert.Equal(t, sub.TelegramID, provision.TgID)
-			if tt.plan.TrafficLimit > 0 {
+			switch {
+			case tt.noExpiry:
+				want := time.Now().UTC().Truncate(time.Minute).AddDate(0, 0, config.SubscriptionResetDay)
+				assert.WithinDuration(t, want, provision.ExpiryTime, 2*time.Minute,
+					"free downgrade must get a fresh renewal anchor")
+			case tt.plan.TrafficLimit > 0:
 				assert.Equal(t, expiresAt, provision.ExpiryTime, "existing expiry must be carried as-is")
 			}
 

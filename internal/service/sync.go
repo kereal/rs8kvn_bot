@@ -646,10 +646,17 @@ func (s *SyncService) buildNodeProvision(ctx context.Context, sub *database.Subs
 		// traffic limit (which would otherwise enable it via reset=-1 → 30).
 		// The trial profile is sent explicitly (never) because the panel does
 		// not merge profiles on write — see buildNodeProvision.
-		if plan.Name == database.TrialPlanName {
+		switch {
+		case plan.Name == database.TrialPlanName:
 			provision.ResetDays = 0
 			provision.TrafficReset = "never"
-		} else {
+		case plan.Name == database.FreePlanName:
+			// Free plan is a product contract, not an admin-editable profile:
+			// after a paid plan the panel profile is reset=0/never, and copying
+			// it back would turn the limited free plan into an unlimited
+			// no-renewal client. Always write the monthly default.
+			defaultRenewProfile(&provision)
+		default:
 			switch policy {
 			case profileDefault:
 				defaultRenewProfile(&provision)
@@ -735,30 +742,43 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 		zap.Uint("subscription_id", sub.ID),
 		zap.Uint("node_id", sn.NodeID))
 
+	alreadyExists := false
+
 	err = client.CreateSubscription(ctx, provision)
 	if err != nil {
-		if errors.Is(err, vpn.ErrSubscriptionAlreadyExists) {
-			updateErr := client.UpdateSubscription(ctx, provision)
-			if updateErr != nil {
-				s.handleSyncError(ctx, sn, updateErr)
-				return fmt.Errorf("update existing VPN subscription node %d: %w", sn.NodeID, updateErr)
-			}
+		if !errors.Is(err, vpn.ErrSubscriptionAlreadyExists) {
+			s.handleSyncError(ctx, sn, err)
 
-			logger.Info("client already exists on node, configuration updated/synchronized",
-				zap.Uint("subscription_id", sub.ID),
-				zap.Uint("node_id", sn.NodeID))
-
-			err := s.db.UpdateSubscriptionNodeStatus(ctx, sn.SubscriptionID, sn.NodeID, database.SyncStatusActive)
-			if err != nil {
-				return fmt.Errorf("mark active: %w", err)
-			}
-
-			return nil
+			return err
 		}
 
+		alreadyExists = true
+	}
+
+	// Panel v3.13 silently skips a client that is already present on the
+	// requested inbound (the add call reports success without writing the new
+	// settings). Always follow create with update so a re-provisioned or
+	// downgraded client receives the current plan's limits and profile.
+	err = client.UpdateSubscription(ctx, provision)
+	if err != nil {
 		s.handleSyncError(ctx, sn, err)
 
-		return err
+		return fmt.Errorf("update VPN subscription node %d: %w", sn.NodeID, err)
+	}
+
+	if alreadyExists {
+		logger.Info("client already exists on node, configuration updated/synchronized",
+			zap.Uint("subscription_id", sub.ID),
+			zap.Uint("node_id", sn.NodeID))
+	}
+
+	// Счётчик трафика прошлого тарифа не должен сразу превышать лимит нового.
+	// Best-effort: создание и update уже прошли, сброс — улучшение.
+	if err := client.ResetTraffic(ctx, provision); err != nil {
+		logger.Warn("reset traffic after provisioning failed (best-effort)",
+			zap.Uint("subscription_id", sub.ID),
+			zap.Uint("node_id", sn.NodeID),
+			zap.Error(err))
 	}
 
 	err = s.db.UpdateSubscriptionNodeStatus(ctx, sn.SubscriptionID, sn.NodeID, database.SyncStatusActive)
@@ -766,9 +786,11 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 		return fmt.Errorf("mark active: %w", err)
 	}
 
-	logger.Debug("subscription created and marked active",
-		zap.Uint("subscription_id", sub.ID),
-		zap.Uint("node_id", sn.NodeID))
+	if !alreadyExists {
+		logger.Debug("subscription created and marked active",
+			zap.Uint("subscription_id", sub.ID),
+			zap.Uint("node_id", sn.NodeID))
+	}
 
 	return nil
 }
