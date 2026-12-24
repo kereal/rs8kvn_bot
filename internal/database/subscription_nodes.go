@@ -174,10 +174,11 @@ func (s *Service) MarkActiveNodesPendingUpdate(ctx context.Context, subID uint, 
 	result := s.db.WithContext(ctx).Model(&SubscriptionNode{}).
 		Where("subscription_id = ? AND node_id IN (?) AND status = ?", subID, targetNodeIDs, SyncStatusActive).
 		Updates(map[string]any{
-			"status":      SyncStatusPendingUpdate,
-			"retry_count": 0,
-			"retry_at":    nil,
-			"last_error":  nil,
+			"status":             SyncStatusPendingUpdate,
+			"retry_count":        0,
+			"retry_at":           nil,
+			"last_error":         nil,
+			"traffic_reset_done": 0,
 		})
 	if result.Error != nil {
 		return fmt.Errorf("mark active nodes pending update: %w", result.Error)
