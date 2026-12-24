@@ -40,7 +40,7 @@ RUN CGO_ENABLED=1 GOOS=linux go build \
 RUN upx -9 rs8kvn_bot
 
 # Runtime stage - minimal Alpine for production
-FROM alpine:3.24
+FROM alpine:3.25
 
 # Install runtime dependencies only
 # - ca-certificates: HTTPS connections
