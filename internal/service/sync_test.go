@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -1200,10 +1201,9 @@ func TestSyncService_SyncSubscription_PendingAdd_UpdateFailsPanelMatchesMarksAct
 	email := XUIEmail(sub.Username, sub.TelegramID)
 	reader := &testutil.XUIClient{}
 	reader.GetClientByEmailFunc = func(context.Context, string) (*xui.ClientRecord, error) {
-		return &xui.ClientRecord{
+		record := &xui.ClientRecord{
 			Client: xui.ClientConfig{
 				Email:           email,
-				ID:              sub.ClientID,
 				SubID:           sub.SubscriptionID,
 				TotalGB:         plan.TrafficLimit,
 				ExpiresAt:       expiresAt.UnixMilli(),
@@ -1216,10 +1216,13 @@ func TestSyncService_SyncSubscription_PendingAdd_UpdateFailsPanelMatchesMarksAct
 				TrafficResetDay: 1,
 			},
 			InboundIDs: []int{1},
-		}, nil
+		}
+		require.NoError(t, json.Unmarshal(fmt.Appendf(nil, `{"id":7,"uuid":%q}`, sub.ClientID), &record.Client))
+
+		return record, nil
 	}
 
-	mockVPN := &mockVPNClient{updateError: errors.New("update failed")}
+	mockVPN := &mockVPNClient{updateError: utils.ErrNon200Response}
 	svc := NewSyncService(db, NodeClients{node1.ID: {Provision: mockVPN, Reader: reader}}, []database.Node{*node1})
 
 	require.NoError(t, svc.SyncSubscription(ctx, sub.ID))
@@ -1306,6 +1309,62 @@ func TestSyncService_SyncSubscription_PendingAdd_UpdateFailsPanelMismatchParks(t
 	assert.True(t, rows[0].RetryAt.After(time.Now().UTC().AddDate(1, 0, 0)), "parked retry_at is beyond every planning horizon")
 	require.NotNil(t, rows[0].LastError)
 	assert.Contains(t, *rows[0].LastError, "update failed")
+}
+
+func TestClientConfigMatchesProvision_LegacyClientID(t *testing.T) {
+	t.Parallel()
+
+	provision := vpn.SubscriptionProvision{ClientID: "client-uuid"}
+	client := xui.ClientConfig{ID: provision.ClientID, Enable: true}
+
+	assert.True(t, clientConfigMatchesProvision(client, provision), "legacy string id identifies the client when uuid is absent")
+	client.UUID = "different-uuid"
+	assert.False(t, clientConfigMatchesProvision(client, provision), "a mismatched uuid must not be masked by id")
+}
+
+func TestSyncService_SyncSubscription_PendingAdd_UpdateRefusedAndPanelReadFailsRetries(t *testing.T) {
+	t.Parallel()
+
+	db, err := testutil.NewTestDatabaseService(t)
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	plan := &database.Plan{Name: "test-plan-sync-add-verify-retry", DevicesLimit: 1, TrafficLimit: 1024}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(plan).Error)
+	node := &database.Node{Name: "sync-add-verify-retry-node", Type: database.NodeType3xUI, IsActive: true, InboundIDs: `[1]`}
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(node).Error)
+	require.NoError(t, db.GetDB().WithContext(ctx).Create(&database.PlanNode{PlanID: plan.ID, NodeID: node.ID}).Error)
+
+	sub := &database.Subscription{
+		TelegramID:     9997,
+		Username:       "syncaddverifyretry",
+		ClientID:       "c-syncaddverifyretry",
+		SubscriptionID: "s-syncaddverifyretry",
+		Status:         "active",
+		PlanID:         plan.ID,
+	}
+	require.NoError(t, db.CreateSubscription(ctx, sub, ""))
+	require.NoError(t, db.CreateSubscriptionNode(ctx, &database.SubscriptionNode{SubscriptionID: sub.ID, NodeID: node.ID, Status: database.SyncStatusPendingAdd}))
+
+	readErr := &net.OpError{Op: "read", Err: errors.New("connection reset")}
+	reader := &testutil.XUIClient{GetClientByEmailFunc: func(context.Context, string) (*xui.ClientRecord, error) {
+		return nil, readErr
+	}}
+	mockVPN := &mockVPNClient{updateError: utils.ErrNon200Response}
+	svc := NewSyncService(db, NodeClients{node.ID: {Provision: mockVPN, Reader: reader}}, []database.Node{*node})
+
+	require.NoError(t, svc.SyncSubscription(ctx, sub.ID))
+
+	rows, err := db.GetBySubscriptionID(ctx, sub.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, database.SyncStatusPendingAdd, rows[0].Status)
+	assert.Equal(t, 1, rows[0].RetryCount)
+	require.NotNil(t, rows[0].RetryAt)
+	assert.True(t, rows[0].RetryAt.Before(time.Now().Add(time.Hour)))
+	require.NotNil(t, rows[0].LastError)
+	assert.Contains(t, *rows[0].LastError, utils.ErrNon200Response.Error())
+	assert.Contains(t, *rows[0].LastError, readErr.Error())
 }
 
 func TestSyncService_SyncSubscription_PendingRemove_NotFound(t *testing.T) {

@@ -732,13 +732,15 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 			reconciledAfterFailedUpdate = true
 		} else {
 			handledErr := err
-			if verifyErr != nil && isRetryableSyncError(verifyErr) && !isRetryableSyncError(err) {
+			retryable := isRetryableSyncError(err)
+			if !retryable && isRetryableSyncError(verifyErr) {
 				// Панель ответила отказом, но подтвердить/отвергнуть провизию
 				// не удалось из-за транзиентной ошибки чтения: ретрай позже
 				// осмыслен, ошибка уходит в ладдер, а не в парковку.
 				handledErr = errors.Join(err, verifyErr)
+				retryable = true
 			}
-			s.handleSyncError(ctx, sn, handledErr)
+			s.handleClassifiedSyncError(ctx, sn, handledErr, retryable)
 
 			return fmt.Errorf("update VPN subscription node %d: %w", sn.NodeID, err)
 		}
@@ -845,7 +847,12 @@ func clientConfigMatchesProvision(c xui.ClientConfig, p vpn.SubscriptionProvisio
 	if c.Email != p.Username || c.SubID != p.SubID {
 		return false
 	}
-	if p.ClientID != "" && c.ID != p.ClientID {
+	clientID := c.UUID
+	if clientID == "" {
+		// Older responses can carry the client UUID in the string id field.
+		clientID = c.ID
+	}
+	if p.ClientID != "" && clientID != p.ClientID {
 		return false
 	}
 	if c.TotalGB != p.TrafficBytes || !c.Enable {
@@ -1065,6 +1072,10 @@ func isRetryableSyncError(err error) bool {
 // (UpdateSubscriptionNodeStatus, UpsertSubscriptionNode,
 // MarkActiveNodesPendingUpdate) resets retry metadata and releases the node.
 func (s *SyncService) handleSyncError(ctx context.Context, sn *database.SubscriptionNode, err error) {
+	s.handleClassifiedSyncError(ctx, sn, err, isRetryableSyncError(err))
+}
+
+func (s *SyncService) handleClassifiedSyncError(ctx context.Context, sn *database.SubscriptionNode, err error, retryable bool) {
 	if utils.IsCtxErr(err) {
 		logger.Debug("sync aborted by context, retry metadata untouched",
 			zap.Uint("subscription_id", sn.SubscriptionID),
@@ -1075,7 +1086,6 @@ func (s *SyncService) handleSyncError(ctx context.Context, sn *database.Subscrip
 	}
 
 	errMsg := err.Error()
-	retryable := isRetryableSyncError(err)
 
 	if !retryable || sn.RetryCount >= maxSyncRetries {
 		switch {
