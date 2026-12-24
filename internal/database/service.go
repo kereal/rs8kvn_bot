@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -131,7 +132,36 @@ func NewService(dbPath string) (*Service, error) {
 		logger.Info("Inserted default trial/free plans")
 	}
 
+	warmGORMSchema(db)
+
 	return &Service{db: db, path: originalPath}, nil
+}
+
+// warmGORMSchema pre-parses the GORM schema for every model and admin view
+// type once, sequentially, before the handle is handed to concurrent consumers.
+// GORM caches a Schema pointer before parseRelation has finished, so two
+// goroutines that trigger the same type's first parse concurrently race on its
+// Relations map (BuildQuerySQL reads it while parseRelation writes it — a data
+// race surfaced under -race when parallel requests first-touch a type).
+// Warming the schema cache at construction removes that lazy-parse window.
+// DryRun runs the query callbacks (which parse the schema) without executing
+// against the database.
+func warmGORMSchema(db *gorm.DB) {
+	models := []any{
+		&Plan{}, &Product{}, &PlanNode{}, &Subscription{}, &SubscriptionNode{},
+		&Node{}, &Order{}, &Invite{}, &Broadcast{}, &BroadcastRecipient{},
+		&TrialRequest{}, &AuditLog{},
+		&BroadcastOverview{}, &InviteOverview{}, &NodeOverview{}, &OrderOverview{},
+		&PlanOverview{}, &ProductOverview{}, &RevenueDay{}, &RevenueStats{},
+		&RevenueTotals{}, &SubscriptionNodeView{}, &SubscriptionOverview{}, &SyncQueueRow{},
+	}
+
+	for _, model := range models {
+		dst := reflect.New(reflect.TypeOf(model).Elem()).Interface()
+		// Best-effort: a DryRun schema parse cannot fail for a valid struct, but
+		// an unexpected table/field combination must not block startup.
+		_ = db.Session(&gorm.Session{DryRun: true}).Model(model).Find(dst).Error
+	}
 }
 
 func sqliteBusyTimeoutDSN(path string) string {
