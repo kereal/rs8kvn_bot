@@ -92,6 +92,7 @@ func newTestSyncService(t *testing.T, db interfaces.SyncStore, nodes []database.
 // reset followed by a failed status transition and a subsequent retry.
 type failActiveMarkStore struct {
 	interfaces.SyncStore
+
 	failNextActiveWrite bool
 }
 

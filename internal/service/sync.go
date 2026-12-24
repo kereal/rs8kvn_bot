@@ -586,13 +586,16 @@ func (s *SyncService) processPendingUpdate(ctx context.Context, sn *database.Sub
 				zap.Uint("subscription_id", sub.ID),
 				zap.Uint("node_id", sn.NodeID),
 				zap.Error(err))
-		} else if dbErr := s.db.MarkTrafficResetDone(ctx, sn.SubscriptionID, sn.NodeID); dbErr != nil {
-			logger.Warn("failed to persist traffic reset state (best-effort)",
-				zap.Uint("subscription_id", sub.ID),
-				zap.Uint("node_id", sn.NodeID),
-				zap.Error(dbErr))
 		} else {
-			sn.TrafficResetDone = true
+			dbErr := s.db.MarkTrafficResetDone(ctx, sn.SubscriptionID, sn.NodeID)
+			if dbErr != nil {
+				logger.Warn("failed to persist traffic reset state (best-effort)",
+					zap.Uint("subscription_id", sub.ID),
+					zap.Uint("node_id", sn.NodeID),
+					zap.Error(dbErr))
+			} else {
+				sn.TrafficResetDone = true
+			}
 		}
 	}
 
@@ -727,7 +730,6 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 				zap.Error(err))
 
 			reconciledAfterFailedUpdate = true
-			err = nil
 		} else {
 			handledErr := err
 			if verifyErr != nil && isRetryableSyncError(verifyErr) && !isRetryableSyncError(err) {
@@ -766,13 +768,16 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 				zap.Uint("subscription_id", sub.ID),
 				zap.Uint("node_id", sn.NodeID),
 				zap.Error(err))
-		} else if dbErr := s.db.MarkTrafficResetDone(ctx, sn.SubscriptionID, sn.NodeID); dbErr != nil {
-			logger.Warn("failed to persist traffic reset state (best-effort)",
-				zap.Uint("subscription_id", sub.ID),
-				zap.Uint("node_id", sn.NodeID),
-				zap.Error(dbErr))
 		} else {
-			sn.TrafficResetDone = true
+			dbErr := s.db.MarkTrafficResetDone(ctx, sn.SubscriptionID, sn.NodeID)
+			if dbErr != nil {
+				logger.Warn("failed to persist traffic reset state (best-effort)",
+					zap.Uint("subscription_id", sub.ID),
+					zap.Uint("node_id", sn.NodeID),
+					zap.Error(dbErr))
+			} else {
+				sn.TrafficResetDone = true
+			}
 		}
 	}
 
