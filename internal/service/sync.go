@@ -646,11 +646,11 @@ func (s *SyncService) buildNodeProvision(ctx context.Context, sub *database.Subs
 		// traffic limit (which would otherwise enable it via reset=-1 → 30).
 		// The trial profile is sent explicitly (never) because the panel does
 		// not merge profiles on write — see buildNodeProvision.
-		switch {
-		case plan.Name == database.TrialPlanName:
+		switch plan.Name {
+		case database.TrialPlanName:
 			provision.ResetDays = 0
 			provision.TrafficReset = "never"
-		case plan.Name == database.FreePlanName:
+		case database.FreePlanName:
 			// Free plan is a product contract, not an admin-editable profile:
 			// after a paid plan the panel profile is reset=0/never, and copying
 			// it back would turn the limited free plan into an unlimited
@@ -774,7 +774,8 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 
 	// Счётчик трафика прошлого тарифа не должен сразу превышать лимит нового.
 	// Best-effort: создание и update уже прошли, сброс — улучшение.
-	if err := client.ResetTraffic(ctx, provision); err != nil {
+	err = client.ResetTraffic(ctx, provision)
+	if err != nil {
 		logger.Warn("reset traffic after provisioning failed (best-effort)",
 			zap.Uint("subscription_id", sub.ID),
 			zap.Uint("node_id", sn.NodeID),
