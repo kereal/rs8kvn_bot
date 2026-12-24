@@ -7,7 +7,7 @@
     "repository": {
       "url": "https://github.com/kereal/rs8kvn_bot.git",
       "provider": "github",
-      "revision": "300b5646189ef287ff268095da4183ff17858bbe"
+      "revision": "65db09ec3a70860991f59a3fee8976acdbfd3c6a"
     },
     "quality_profile": "showcase",
     "views": [
@@ -103,7 +103,8 @@
       "sources": [
         {
           "path": "internal/database/models.go",
-          "line": 45
+          "line": 50,
+          "end_line": 56
         }
       ]
     },

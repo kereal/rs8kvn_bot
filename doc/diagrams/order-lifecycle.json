@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/kereal/rs8kvn_bot.git",
-      "revision": "300b5646189ef287ff268095da4183ff17858bbe"
+      "revision": "65db09ec3a70860991f59a3fee8976acdbfd3c6a"
     }
   },
   "mainPath": [
@@ -24,8 +24,8 @@
       "sources": [
         {
           "path": "internal/database/orders.go",
-          "line": 190,
-          "end_line": 220
+          "line": 187,
+          "end_line": 280
         },
         {
           "path": "internal/service/order_platega.go",
@@ -42,7 +42,7 @@
       "sources": [
         {
           "path": "internal/database/orders.go",
-          "line": 402,
+          "line": 405,
           "end_line": 477
         }
       ]
@@ -55,13 +55,13 @@
       "sources": [
         {
           "path": "internal/database/orders.go",
-          "line": 89,
-          "end_line": 95
+          "line": 94,
+          "end_line": 108
         },
         {
           "path": "internal/service/order_reconcile.go",
-          "line": 25,
-          "end_line": 52
+          "line": 30,
+          "end_line": 53
         }
       ]
     },
@@ -73,13 +73,13 @@
       "sources": [
         {
           "path": "internal/database/orders.go",
-          "line": 801,
-          "end_line": 815
+          "line": 837,
+          "end_line": 855
         },
         {
           "path": "internal/database/orders.go",
-          "line": 591,
-          "end_line": 690
+          "line": 640,
+          "end_line": 835
         }
       ]
     }
@@ -137,7 +137,8 @@
       "items": [
         "Per-payment lock: конкурентные вебхуки одного provider_payment_id сериализуются (таймаут 30s)",
         "CAS-переход и продление подписки и аудит — в одной транзакции",
-        "Повторная доставка того же charge — тихий no-op"
+        "Повторная доставка того же charge — тихий no-op",
+        "Оплата revoked/canceled подписки: заказ остаётся paid, entitlement не выдаётся (activated=false), аудит payment_confirmed без активации"
       ]
     },
     {

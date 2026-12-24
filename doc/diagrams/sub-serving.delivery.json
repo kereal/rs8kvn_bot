@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "receiptId": "3ced0667-cec0-4a6f-9092-af4e9f87451c",
+  "receiptId": "dc780a2a-bba3-46ab-a3fd-aa84d5e3c17c",
   "status": "current",
   "command": "deliver",
   "type": "sequence",
   "input": "/home/kereal/rs8kvn_bot/doc/diagrams/sub-serving.sequence.json",
   "output": "/home/kereal/rs8kvn_bot/doc/diagrams/sub-serving.html",
   "specification": {
-    "sha256": "9ed78048c315bd5486969971a1419cb48ff2ce3eceb17d28a2e005f7b0e60c6d",
-    "bytes": 7924
+    "sha256": "c575a70a66f4eb90b4aea236a355b0e40cdba3031d93ab52d6815097f566a056",
+    "bytes": 9540
   },
   "artifact": {
-    "sha256": "d6ecade0447d3871b061be2542dfa201026e79c79744b6207af1596057882da5",
+    "sha256": "c8d02a7548490c4260327b016326a7a251e4c7e71ba38a81998d40681632d844",
     "bytes": 945260
   }
 }

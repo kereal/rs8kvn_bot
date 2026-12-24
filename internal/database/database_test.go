@@ -1635,7 +1635,9 @@ func TestSubscriptionNodeParking(t *testing.T) {
 	retrySoon := time.Now().UTC().Add(30 * time.Minute)
 
 	require.NoError(t, svc.CreateSubscriptionNode(ctx, &SubscriptionNode{SubscriptionID: sub.ID, NodeID: node.ID, Status: SyncStatusPendingAdd}))
-	require.NoError(t, svc.UpdateRetry(ctx, sub.ID, node.ID, 3, &parkedAt, &parkedErr))
+	// Запаркованный после исчерпания лестницы биндинг (retry_count == max) —
+	// кандидат на освобождение после восстановления ноды.
+	require.NoError(t, svc.UpdateRetry(ctx, sub.ID, node.ID, 10, &parkedAt, &parkedErr))
 
 	parkedAfter := time.Now().UTC().Add(parkedRetryThresholdForTest)
 
@@ -1651,7 +1653,7 @@ func TestSubscriptionNodeParking(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), counts[string(SyncStatusPendingAdd)])
 
-	released, err := svc.ReleaseParkedNodesOnNode(ctx, node.ID, parkedAfter)
+	released, err := svc.ReleaseParkedNodesOnNode(ctx, node.ID, parkedAfter, 10)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), released)
 
@@ -1661,6 +1663,22 @@ func TestSubscriptionNodeParking(t *testing.T) {
 	assert.Zero(t, rows[0].RetryCount)
 	assert.Nil(t, rows[0].RetryAt)
 	assert.Nil(t, rows[0].LastError)
+
+	// Терминальный отказ панели паркуется с retry_count=0 (handleSyncError) и
+	// доступностью ноды не освобождается: повтор детерминированного отказа
+	// бессмыслен.
+	require.NoError(t, svc.UpdateRetry(ctx, sub.ID, node.ID, 0, &parkedAt, &parkedErr))
+
+	released, err = svc.ReleaseParkedNodesOnNode(ctx, node.ID, parkedAfter, 10)
+	require.NoError(t, err)
+	assert.Zero(t, released, "терминальный отказ (retry_count=0) не освобождается по Ping")
+
+	rows, err = svc.GetBySubscriptionID(ctx, sub.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Zero(t, rows[0].RetryCount)
+	require.NotNil(t, rows[0].RetryAt)
+	assert.True(t, rows[0].RetryAt.After(time.Now().UTC().AddDate(1, 0, 0)), "терминальная парковка сохраняется")
 
 	// Обычный бэккофф-ретрай парковкой не считается и освобождением не снимается.
 	require.NoError(t, svc.UpdateRetry(ctx, sub.ID, node.ID, 1, &retrySoon, &parkedErr))

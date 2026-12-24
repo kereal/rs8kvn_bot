@@ -544,7 +544,7 @@ type ServiceStoreFake struct {
 	MarkActiveNodesPendingUpdateFunc            func(ctx context.Context, subID uint, targetNodeIDs []uint) error
 	MarkPaymentCreationUncertainFunc            func(ctx context.Context, orderID uint, uncertain bool) (bool, error)
 	ReleaseReminderFunc                         func(ctx context.Context, id uint, bit int, expiresAt time.Time) error
-	ReleaseParkedNodesOnNodeFunc                func(ctx context.Context, nodeID uint, parkedAfter time.Time) (int64, error)
+	ReleaseParkedNodesOnNodeFunc                func(ctx context.Context, nodeID uint, parkedAfter time.Time, minRetryCount int) (int64, error)
 	ReleaseTrafficReminderFunc                  func(ctx context.Context, id uint, bit int) error
 	SaveOrderPaymentAmountsFunc                 func(ctx context.Context, orderID uint, callbackAmountCents int64, providerFeeCents *int64) error
 	SavePaymentDetailsFunc                      func(ctx context.Context, orderID uint, providerPaymentID string, paymentURL string, paymentExpiresAt time.Time) error
@@ -556,6 +556,7 @@ type ServiceStoreFake struct {
 	UpdateSubscriptionAdminPlanFunc             func(ctx context.Context, p database.UpdateSubscriptionAdminPlanParams) (*database.Subscription, error)
 	MarkSubscriptionRevokedCASFunc              func(ctx context.Context, id uint) (bool, error)
 	UpdateSubscriptionNodeStatusFunc            func(ctx context.Context, subID, nodeID uint, status database.SyncStatus) error
+	MarkTrafficResetDoneFunc                    func(ctx context.Context, subID, nodeID uint) error
 	UpsertSubscriptionNodeFunc                  func(ctx context.Context, sn *database.SubscriptionNode) error
 }
 
@@ -1135,10 +1136,10 @@ func (m *ServiceStoreFake) GetNodesWithParkedSync(ctx context.Context, parkedAft
 }
 
 func (m *ServiceStoreFake) ReleaseParkedNodesOnNode(
-	ctx context.Context, nodeID uint, parkedAfter time.Time,
+	ctx context.Context, nodeID uint, parkedAfter time.Time, minRetryCount int,
 ) (int64, error) {
 	if m.ReleaseParkedNodesOnNodeFunc != nil {
-		return m.ReleaseParkedNodesOnNodeFunc(ctx, nodeID, parkedAfter)
+		return m.ReleaseParkedNodesOnNodeFunc(ctx, nodeID, parkedAfter, minRetryCount)
 	}
 
 	return 0, nil
@@ -1537,6 +1538,14 @@ func (m *ServiceStoreFake) UpdateSubscription(ctx context.Context, sub *database
 func (m *ServiceStoreFake) UpdateSubscriptionNodeStatus(ctx context.Context, subID, nodeID uint, status database.SyncStatus) error {
 	if m.UpdateSubscriptionNodeStatusFunc != nil {
 		return m.UpdateSubscriptionNodeStatusFunc(ctx, subID, nodeID, status)
+	}
+
+	return nil
+}
+
+func (m *ServiceStoreFake) MarkTrafficResetDone(ctx context.Context, subID, nodeID uint) error {
+	if m.MarkTrafficResetDoneFunc != nil {
+		return m.MarkTrafficResetDoneFunc(ctx, subID, nodeID)
 	}
 
 	return nil

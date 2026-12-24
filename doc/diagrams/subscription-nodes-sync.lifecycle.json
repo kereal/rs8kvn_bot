@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/kereal/rs8kvn_bot.git",
-      "revision": "300b5646189ef287ff268095da4183ff17858bbe"
+      "revision": "65db09ec3a70860991f59a3fee8976acdbfd3c6a"
     }
   },
   "mainPath": [
@@ -24,13 +24,13 @@
       "sources": [
         {
           "path": "internal/service/subscription.go",
-          "line": 1288,
-          "end_line": 1296
+          "line": 1416,
+          "end_line": 1424
         },
         {
           "path": "internal/database/models.go",
-          "line": 340,
-          "end_line": 356
+          "line": 364,
+          "end_line": 397
         }
       ]
     },
@@ -42,8 +42,8 @@
       "sources": [
         {
           "path": "internal/service/sync.go",
-          "line": 686,
-          "end_line": 725
+          "line": 734,
+          "end_line": 773
         }
       ]
     },
@@ -55,13 +55,13 @@
       "sources": [
         {
           "path": "internal/service/sync.go",
-          "line": 1274,
-          "end_line": 1304
+          "line": 1358,
+          "end_line": 1388
         },
         {
           "path": "internal/database/subscription_nodes.go",
-          "line": 104,
-          "end_line": 107
+          "line": 139,
+          "end_line": 142
         }
       ]
     },
@@ -73,8 +73,8 @@
       "sources": [
         {
           "path": "internal/service/sync.go",
-          "line": 184,
-          "end_line": 223
+          "line": 241,
+          "end_line": 270
         }
       ]
     },
@@ -86,13 +86,13 @@
       "sources": [
         {
           "path": "internal/service/sync.go",
-          "line": 845,
-          "end_line": 878
+          "line": 928,
+          "end_line": 961
         },
         {
           "path": "internal/service/sync.go",
-          "line": 936,
-          "end_line": 943
+          "line": 1019,
+          "end_line": 1026
         }
       ]
     },
@@ -104,8 +104,8 @@
       "sources": [
         {
           "path": "internal/service/sync.go",
-          "line": 774,
-          "end_line": 803
+          "line": 819,
+          "end_line": 853
         }
       ]
     }

@@ -63,3 +63,6 @@ admin/node_modules/
 
 # Archify local review receipts/finalize evidence
 .archify/
+
+# Local omp per-project config
+.omp/

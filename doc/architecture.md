@@ -648,6 +648,8 @@ SIGQUIT (kill -3) → graceful shutdown (also handled)
 │ retry_count               int      default: 0               │
 │ retry_at                 *time                               │
 │ last_error               *text                               │
+│ traffic_reset_done        bool     одноразовый сброс счётчика│
+│                                  трафика выполнен в цикле   │
 │ updated_at                time     autoUpdate               │
 └─────────────────────────────────────────────────────────────┘
 
@@ -854,7 +856,7 @@ type Client interface {
 
 **Сквозной сценарий:**
 1. Подписка создана → запись `pending_add` в `subscription_nodes`
-2. `SyncService` вызывает `ThreeXUIClient.CreateSubscription` → клиент добавлен на панели → статус `active`
+2. `SyncService` вызывает `ThreeXUIClient.CreateSubscription` → затем всегда `UpdateSubscription` (панель v3.13 молча пропускает `add` уже привязанного клиента) → best-effort `ResetTraffic` → статус `active`
 3. Запрос subserver `/sub/{id}` → HTTP GET на `subscription_url/subID` → 3x-ui возвращает прокси-конфиги
 4. Подписка удалена → `pending_remove` → `DeleteClient` на панели → строка удалена
 
@@ -900,12 +902,12 @@ type Client interface {
 
 ```
 ┌──────────────┐
-│ pending_add  │ ── CreateSubscription() ──→ ┌──────────┐
-└──────────────┘                              │  active  │
-┌──────────────┐ ── UpdateSubscription() ──→ └──────────┘
-│pending_update│                                   │
-└──────────────┘                                   │ DeleteSubscription()
-┌──────────────┐ ◄────────────────────────────────┘
+│ pending_add  │ ── Create + Update + ResetTraffic() ──→ ┌──────────┐
+└──────────────┘                                         │  active  │
+┌──────────────┐ ── Update + ResetTraffic() ────────────→ └──────────┘
+│pending_update│                                              │
+└──────────────┘                                              │ DeleteSubscription()
+┌──────────────┐ ◄───────────────────────────────────────────┘
 │pending_remove│ ── delete row ──→ (gone)
 └──────────────┘
 ```
@@ -951,6 +953,7 @@ best-effort: для `revoked` подписки план не рассматри�
 - Ретраебельные (сетевые таймауты по `utils.IsRetryable`, транзиентная недоступность ноды `errNodeUnavailable`, contention write-lock SQLite по `isTransientDBError` — `SQLITE_BUSY`/`SQLITE_LOCKED`, типизированно или по тексту, но никогда внутри не-200-тела): `retry_count` растёт, `retry_at` выставляется экспоненциальным backoff с потолком `maxSyncRetries` (10, ~5.6 ч)
 - Неретраебельные (панель ответила и отказала: не-200, запись не найдена, уже занято; терминальные ошибки БД вроде нарушений констрейнтов) — парковка сразу, без ладдера
 - Исчерпанный ладдер паркует ноду: `retry_at` уводится в далёкое будущее (`parkedRetryAt`), терминальная причина остаётся в `last_error`; любой легитимный повторный переход статуса сбрасывает retry-метаданные и освобождает ноду (нет пятого статуса, нет миграции)
+- Освобождение парковки по восстановлению ноды (`Ping` OK, `releaseRecoveredNodes`) распространяется только на биндинги, запаркованные после исчерпания ладдера (`retry_count == maxSyncRetries`). Терминальный отказ панели (`retry_count < maxSyncRetries`) доступностью ноды не воскрешается: повтор детерминированного отказа бессмыслен
 - Колонка `last_error` хранит последнее сообщение об ошибке
 - `SyncPendingNodes` возвращает агрегированную ошибку (`errors.Join`) при частичных сбоях
 - `pending_update`, чей клиент на панели исчез (`vpn.ErrSubscriptionNotFound`), переоткрывается как `pending_add` (путь создания) вместо ретрая невозможного update
@@ -973,6 +976,8 @@ best-effort: для `revoked` подписки план не рассматри�
 
 - **Email:** `trial_{subID}` для триала, `{username}` для обычной подписки.
 - **Профиль:** в панель уходит `reset: 30` (`config.SubscriptionResetDay`, дней от создания); авто-сброс работает только при `ExpiresAt > 0`. Новый клиент создаётся на free-плане с `ExpiresAt = NULL`.
+- **Переход между планами:** при смене тарифа на панель всегда пишутся настройки целевого плана, а не профиль, оставшийся от предыдущего. Для любого плана с лимитом трафика (free и платные) это продуктовый профиль (`reset: 30`, `resetDay: 0`, `resetMax: 0`, `trafficReset: monthly`, `trafficResetDay: 1`); для trial — `reset=0`/`trafficReset=never`; для безлимитного плана профиль не задаётся (`reset=0`/`never`) и панельная expiry не выставляется. Профиль из панели (`reset=0`/`never` после premium или правки админа) при плановой синхронизации не переносится.
+- **Create + update:** после `clients/add` синхронизация всегда отправляет `clients/update` с тем же provision и best-effort `resetTraffic/{email}`. Причина — 3x-ui v3.13 молча пропускает `add` для клиента, уже привязанного к инбаунду (см. «Контракт API панели 3x-ui» §4.1); без update панель оставляет старые лимиты/профиль, а при даунгрейде старый счётчик трафика может превысить новый лимит. Если update после успешного `add` отказывает терминально, `SyncService` сверяет клиента на панели (`GET /clients/get/{email}`): при совпадении целевого конфига привязка активируется — запись уже выполнена и повторять отказавший update незачем; при временной ошибке чтения привязка остаётся `pending_add` и планируется повтор; в остальных случаях привязка паркуется.
 - **Flow:** читается из inbound (`GET /panel/api/inbounds/get/{id}`); `tcp` → `xtls-rprx-vision`, `xhttp/h2/ws/grpc` → `""`. Неудачное чтение валит вызов — flow не угадывается (раздел 4.8).
 - **Мульти-inbound:** `nodes.inbound_ids` — JSON-массив; создание отправляет все инбаунды одной flow-группы одним вызовом `{client, inboundIds}` (раздел 4.5).
 
@@ -1274,11 +1279,18 @@ Go struct field ClientConfig.client.id of type string`) — фикстуры с
 
 ### 4.1. `add` идемпотентен при совпадающем subId
 
-`ClientService.Create` (исходник панели) при уже существующем email:
+`ClientService.Create` (исходник панели v3.11.0) при уже существующем email:
 
 - если `subId` **совпадает** — ошибки нет: панель переиспользует сохранённые
   `uuid`/`password`/`auth` и переписывает настройки клиента;
 - если `subId` **отличается** — `email already in use: <email>`.
+
+В **v3.13** поведение изменилось: если клиент с тем же email уже привязан к
+запрошенному инбаунду, `add` возвращает `success=true`, но настройки не
+переписывает (silent no-op). Поэтому `SyncService.processPendingAdd` после
+`CreateSubscription` всегда вызывает `UpdateSubscription` с тем же provision:
+это покрывает и silent no-op v3.13, и `ErrSubscriptionAlreadyExists` при
+разошедшемся `subId`.
 
 Бот всегда шлёт стабильный `subId` подписки, поэтому повторный `add` того же
 клиента на той же ноде **не является ошибкой панели**. Ветка
@@ -1298,9 +1310,11 @@ Go struct field ClientConfig.client.id of type string`) — фикстуры с
 
 `GET /clients/traffic/{email}` **не отдаёт** `trafficReset` и
 `trafficResetDay` (в ответе есть `reset`, `resetDay`, `resetMax`,
-`resetWeekday`, но не `trafficReset*`). Поэтому перед `UpdateClient` профиль
-обязательно перечитывается через `GET /clients/get/{email}` — иначе панель
-затрёт его значением `never`, и месячный сброс трафика перестанет срабатывать.
+`resetWeekday`, но не `trafficReset*`). Панель не мержит профиль на записи,
+поэтому `UpdateClient` всегда получает полный профиль: при плановой
+синхронизации `SyncService` строит его из целевого плана, а операции,
+сохраняющие текущий профиль (например, повторное включение после сброса
+трафика), читают полную карточку через `GET /clients/get/{email}`.
 
 ### 4.3. Валидация на стороне панели
 
@@ -1426,9 +1440,11 @@ flow-допустимый инбаунд, которого нет в списк�
 `reset`, `resetDay`, `resetMax`, `resetWeekday`, но нет `trafficReset*`.
 Правило чтения:
 
-- для обновления клиента (`UpdateClient`) профиль всегда перечитывается через
-  `GET /clients/get/{email}` и передаётся в запрос целиком; список inbound'ов
-  для обновления берётся из `obj.inboundIds` этого же ответа;
+- `SyncService` при создании и обновлении клиента всегда передаёт профиль
+  целевого плана целиком: при смене тарифа профиль панели не сохраняется;
+- операции, которые должны сохранить текущий профиль (повторное включение
+  после сброса трафика и т. п.), перечитывают его через
+  `GET /clients/get/{email}` и передают в запрос целиком;
 - пропуск профиля недопустим: панель не мержит профиль, отсутствующий
   `trafficReset` записывается как `never` (раздел 4.2), и периодический сброс
   трафика перестаёт срабатывать.

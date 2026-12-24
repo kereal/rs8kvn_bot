@@ -42,6 +42,10 @@ type SyncService struct {
 	locksMu     sync.Mutex
 	locks       map[uint]*subscriptionSyncLock
 	lockTimeout time.Duration
+	// resetBudget — потолок времени на best-effort сброс трафика перед
+	// записью статуса active; выделяется как дочерний контекст из ctx синка,
+	// чтобы сброс не съел весь бюджет родителя (тесты переопределяют поле).
+	resetBudget time.Duration
 }
 
 type subscriptionSyncLock struct {
@@ -62,6 +66,7 @@ func NewSyncService(db interfaces.SyncStore, clients NodeClients, nodes []databa
 		nodes:       nodes,
 		locks:       make(map[uint]*subscriptionSyncLock),
 		lockTimeout: 2 * time.Minute,
+		resetBudget: resetTrafficBudget,
 	}
 }
 
@@ -532,21 +537,17 @@ func (s *SyncService) fallbackUpdateToCreate(ctx context.Context, sn *database.S
 }
 
 // processPendingUpdate updates an existing VPN subscription client configuration.
-// Used when a plan change requires updating traffic limits or expiry on an active node.
-// The auto-renew profile is preserved from the panel (read-modify-write):
-// manual admin edits must not be overwritten by product defaults.
+// Used when a plan change requires updating traffic limits, expiry or the
+// auto-renew profile on an active node. The target plan's product settings
+// always win over whatever profile the client had on its previous plan.
 func (s *SyncService) processPendingUpdate(ctx context.Context, sn *database.SubscriptionNode, sub *database.Subscription) error {
 	client, ok := s.nodeClients().Provision(sn.NodeID)
 	if !ok {
 		return s.retryUnavailableNode(ctx, sn, sub, "pending_update")
 	}
 
-	provision, err := s.buildNodeProvision(ctx, sub, sn.NodeID, profilePreserve)
+	provision, err := s.buildNodeProvision(ctx, sub)
 	if err != nil {
-		if errors.Is(err, vpn.ErrSubscriptionNotFound) {
-			return s.fallbackUpdateToCreate(ctx, sn, err)
-		}
-
 		s.handleSyncError(ctx, sn, err)
 
 		return fmt.Errorf("build provision for pending update node %d: %w", sn.NodeID, err)
@@ -566,15 +567,36 @@ func (s *SyncService) processPendingUpdate(ctx context.Context, sn *database.Sub
 		return fmt.Errorf("update VPN subscription node %d: %w", sn.NodeID, err)
 	}
 
-	// Сбрасываем счётчик трафика, чтобы трафик предыдущего тарифа
-	// не влиял на лимит нового. Best-effort: update уже прошёл успешно,
-	// сброс трафика — улучшение, а не критическая операция.
-	err = client.ResetTraffic(ctx, provision)
-	if err != nil {
-		logger.Warn("reset traffic after plan change failed (best-effort)",
-			zap.Uint("subscription_id", sub.ID),
-			zap.Uint("node_id", sn.NodeID),
-			zap.Error(err))
+	// Сбрасываем счётчик трафика один раз за цикл, чтобы трафик предыдущего
+	// тарифа не влиял на лимит нового. Best-effort: update уже прошёл успешно,
+	// сброс трафика — улучшение, а не критическая операция. Флаг
+	// traffic_reset_done переживает ретраи: после успешного сброса ошибка
+	// записи active не должна стереть накопленный трафик следующей попыткой.
+	if !sn.TrafficResetDone {
+		// Сброс — best-effort операция, но он не должен съесть весь бюджет
+		// контекста родителя: запись статуса ниже — authoritative-операция, и
+		// обязана выполниться даже если enable-сброс панели не успел. Свой
+		// дедлайн сохраняет отмену родителя (shutdown), просто ограничивает
+		// сброс, чтобы у mark active осталось время.
+		resetCtx, resetCancel := context.WithTimeout(ctx, s.resetBudget)
+		err = client.ResetTraffic(resetCtx, provision)
+		resetCancel()
+		if err != nil {
+			logger.Warn("reset traffic after plan change failed (best-effort)",
+				zap.Uint("subscription_id", sub.ID),
+				zap.Uint("node_id", sn.NodeID),
+				zap.Error(err))
+		} else {
+			dbErr := s.db.MarkTrafficResetDone(ctx, sn.SubscriptionID, sn.NodeID)
+			if dbErr != nil {
+				logger.Warn("failed to persist traffic reset state (best-effort)",
+					zap.Uint("subscription_id", sub.ID),
+					zap.Uint("node_id", sn.NodeID),
+					zap.Error(dbErr))
+			} else {
+				sn.TrafficResetDone = true
+			}
+		}
 	}
 
 	err = s.db.UpdateSubscriptionNodeStatus(ctx, sn.SubscriptionID, sn.NodeID, database.SyncStatusActive)
@@ -589,38 +611,20 @@ func (s *SyncService) processPendingUpdate(ctx context.Context, sn *database.Sub
 	return nil
 }
 
-// profilePolicy selects the auto-renew profile policy of the provision build.
-type profilePolicy int
-
-const (
-	// profileDefault writes the product default profile: monthly traffic
-	// reset on day 1, renewal interval config.SubscriptionResetDay,
-	// unlimited renewals. Used by the add path.
-	profileDefault profilePolicy = iota
-	// profilePreserve copies the current panel profile into the provision
-	// (read-modify-write), so manual admin edits survive a plan change.
-	profilePreserve
-)
-
 // buildNodeProvision is the single assembly point of vpn.SubscriptionProvision
-// for the sync add and update paths: common client fields plus an auto-renew
-// profile chosen by policy. Previously both paths carried a copy of this
+// for the sync add and update paths: common client fields plus the target
+// plan's auto-renew profile. Previously both paths carried a copy of this
 // build, which already produced a production drift (create wrote reset=-1).
 //
-// A trial always gets a profile without a reset cycle (reset=0,
-// trafficReset=never): the trial quota never renews, regardless of the path
-// policy or the client's current panel profile. The profile is sent explicitly
-// because the panel does not merge profiles on write — an omitted trafficReset
-// is normalized to "never" (doc/architecture.md, «Контракт API панели
-// 3x-ui», §4.2).
-//
-// With profilePreserve the profile is read from the panel
-// (GET /clients/get/{email}) — the only source of the full profile. A missing
-// client yields the sentinel vpn.ErrSubscriptionNotFound (no fallback to
-// create); any other read error fails the item, because writing the default
-// profile would erase manual admin edits. Nodes without a readable panel
-// (proxman, fetch) have no profile to preserve and get the product default.
-func (s *SyncService) buildNodeProvision(ctx context.Context, sub *database.Subscription, nodeID uint, policy profilePolicy) (vpn.SubscriptionProvision, error) {
+// Every transition applies the target plan's product settings: a trial always
+// gets a profile without a reset cycle (reset=0, trafficReset=never); any
+// other limited plan gets the product default (monthly traffic reset on day 1,
+// renewal interval config.SubscriptionResetDay, unlimited renewals); an
+// unlimited plan sends no profile and no panel expiry. The profile is sent
+// explicitly because the panel does not merge profiles on write — an omitted
+// trafficReset is normalized to "never" (doc/architecture.md, «Контракт API
+// панели 3x-ui», §4.2).
+func (s *SyncService) buildNodeProvision(ctx context.Context, sub *database.Subscription) (vpn.SubscriptionProvision, error) {
 	plan, err := s.db.GetPlanByID(ctx, sub.PlanID)
 	if err != nil {
 		return vpn.SubscriptionProvision{}, fmt.Errorf("load plan for subscription sync: %w", err)
@@ -642,36 +646,16 @@ func (s *SyncService) buildNodeProvision(ctx context.Context, sub *database.Subs
 	}
 
 	if plan.TrafficLimit > 0 {
-		// Trials must never auto-renew even though the trial plan carries a
-		// traffic limit (which would otherwise enable it via reset=-1 → 30).
-		// The trial profile is sent explicitly (never) because the panel does
-		// not merge profiles on write — see buildNodeProvision.
-		if plan.Name == database.TrialPlanName {
+		// Trials never auto-renew even though the trial plan carries a traffic
+		// limit (which would otherwise enable it via reset=-1 → 30). Other
+		// limited plans — free and paid alike — always get the product default
+		// profile, not the profile left on the panel by the previous plan.
+		switch plan.Name {
+		case database.TrialPlanName:
 			provision.ResetDays = 0
 			provision.TrafficReset = "never"
-		} else {
-			switch policy {
-			case profileDefault:
-				defaultRenewProfile(&provision)
-			case profilePreserve:
-				reader, hasReader := s.nodeClients().Reader(nodeID)
-				if !hasReader {
-					defaultRenewProfile(&provision)
-
-					break
-				}
-
-				profile, profErr := panelRenewProfile(ctx, reader, syncIdentifier(sub))
-				if profErr != nil {
-					return vpn.SubscriptionProvision{}, fmt.Errorf("node %d: %w", nodeID, profErr)
-				}
-
-				provision.ResetDays = profile.Reset
-				provision.ResetDay = profile.ResetDay
-				provision.ResetMax = profile.ResetMax
-				provision.TrafficReset = profile.TrafficReset
-				provision.TrafficResetDay = profile.TrafficResetDay
-			}
+		default:
+			defaultRenewProfile(&provision)
 		}
 
 		if sub.ExpiresAt != nil {
@@ -697,23 +681,6 @@ func defaultRenewProfile(provision *vpn.SubscriptionProvision) {
 	provision.TrafficResetDay = 1
 }
 
-// panelRenewProfile reads the client's current auto-renew profile from the
-// panel. The panel base is the source of truth: a read failure (including a
-// missing client, mapped to vpn.ErrSubscriptionNotFound) aborts the build so
-// an update never overwrites manual admin edits with the default profile.
-func panelRenewProfile(ctx context.Context, reader interfaces.XUIClientReader, email string) (xui.ClientConfig, error) {
-	record, err := reader.GetClientByEmail(ctx, email)
-	if err != nil {
-		if errors.Is(err, xui.ErrClientNotFound) {
-			err = fmt.Errorf("%w: %w", vpn.ErrSubscriptionNotFound, err)
-		}
-
-		return xui.ClientConfig{}, fmt.Errorf("read panel profile: %w", err)
-	}
-
-	return record.Client, nil
-}
-
 // processPendingAdd creates a VPN subscription on the target node.
 // Handles idempotent "already exists" errors by synchronizing config and only then marking active.
 // The auto-renew profile is the product default written explicitly (monthly/1,
@@ -724,7 +691,7 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 		return s.retryUnavailableNode(ctx, sn, sub, "pending_add")
 	}
 
-	provision, err := s.buildNodeProvision(ctx, sub, sn.NodeID, profileDefault)
+	provision, err := s.buildNodeProvision(ctx, sub)
 	if err != nil {
 		s.handleSyncError(ctx, sn, err)
 
@@ -735,30 +702,85 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 		zap.Uint("subscription_id", sub.ID),
 		zap.Uint("node_id", sn.NodeID))
 
+	alreadyExists := false
+	reconciledAfterFailedUpdate := false
+
 	err = client.CreateSubscription(ctx, provision)
 	if err != nil {
-		if errors.Is(err, vpn.ErrSubscriptionAlreadyExists) {
-			updateErr := client.UpdateSubscription(ctx, provision)
-			if updateErr != nil {
-				s.handleSyncError(ctx, sn, updateErr)
-				return fmt.Errorf("update existing VPN subscription node %d: %w", sn.NodeID, updateErr)
-			}
+		if !errors.Is(err, vpn.ErrSubscriptionAlreadyExists) {
+			s.handleSyncError(ctx, sn, err)
 
-			logger.Info("client already exists on node, configuration updated/synchronized",
-				zap.Uint("subscription_id", sub.ID),
-				zap.Uint("node_id", sn.NodeID))
-
-			err := s.db.UpdateSubscriptionNodeStatus(ctx, sn.SubscriptionID, sn.NodeID, database.SyncStatusActive)
-			if err != nil {
-				return fmt.Errorf("mark active: %w", err)
-			}
-
-			return nil
+			return err
 		}
 
-		s.handleSyncError(ctx, sn, err)
+		alreadyExists = true
+	}
 
-		return err
+	// Panel v3.13 silently skips a client that is already present on the
+	// requested inbound (the add call reports success without writing the new
+	// settings). Always follow create with update so a re-provisioned or
+	// downgraded client receives the current plan's limits and profile.
+	err = client.UpdateSubscription(ctx, provision)
+	if err != nil {
+		reconciled, verifyErr := s.reconcilePanelProvision(ctx, sn.NodeID, provision)
+		if verifyErr == nil && reconciled {
+			logger.Warn("update VPN subscription failed, panel already has matching provision; marking active",
+				zap.Uint("subscription_id", sub.ID),
+				zap.Uint("node_id", sn.NodeID),
+				zap.Error(err))
+
+			reconciledAfterFailedUpdate = true
+		} else {
+			handledErr := err
+			retryable := isRetryableSyncError(err)
+			if !retryable && isRetryableSyncError(verifyErr) {
+				// Панель ответила отказом, но подтвердить/отвергнуть провизию
+				// не удалось из-за транзиентной ошибки чтения: ретрай позже
+				// осмыслен, ошибка уходит в ладдер, а не в парковку.
+				handledErr = errors.Join(err, verifyErr)
+				retryable = true
+			}
+			s.handleClassifiedSyncError(ctx, sn, handledErr, retryable)
+
+			return fmt.Errorf("update VPN subscription node %d: %w", sn.NodeID, err)
+		}
+	}
+
+	if alreadyExists && !reconciledAfterFailedUpdate {
+		logger.Info("client already exists on node, configuration updated/synchronized",
+			zap.Uint("subscription_id", sub.ID),
+			zap.Uint("node_id", sn.NodeID))
+	}
+
+	// Счётчик трафика прошлого тарифа не должен сразу превышать лимит нового.
+	// Best-effort: создание и update уже прошли, сброс — улучшение. Один раз за
+	// цикл провижининга: traffic_reset_done переживает ретраи после упавшей
+	// записи active, повторная доставка настроек не стирает накопленный трафик.
+	if !sn.TrafficResetDone {
+		// Сброс — best-effort операция, но он не должен съесть весь бюджет
+		// контекста родителя: запись статуса ниже — authoritative-операция, и
+		// обязана выполниться даже если enable-сброс панели не успел. Свой
+		// дедлайн сохраняет отмену родителя (shutdown), просто ограничивает
+		// сброс, чтобы у mark active осталось время.
+		resetCtx, resetCancel := context.WithTimeout(ctx, s.resetBudget)
+		err = client.ResetTraffic(resetCtx, provision)
+		resetCancel()
+		if err != nil {
+			logger.Warn("reset traffic after provisioning failed (best-effort)",
+				zap.Uint("subscription_id", sub.ID),
+				zap.Uint("node_id", sn.NodeID),
+				zap.Error(err))
+		} else {
+			dbErr := s.db.MarkTrafficResetDone(ctx, sn.SubscriptionID, sn.NodeID)
+			if dbErr != nil {
+				logger.Warn("failed to persist traffic reset state (best-effort)",
+					zap.Uint("subscription_id", sub.ID),
+					zap.Uint("node_id", sn.NodeID),
+					zap.Error(dbErr))
+			} else {
+				sn.TrafficResetDone = true
+			}
+		}
 	}
 
 	err = s.db.UpdateSubscriptionNodeStatus(ctx, sn.SubscriptionID, sn.NodeID, database.SyncStatusActive)
@@ -766,11 +788,138 @@ func (s *SyncService) processPendingAdd(ctx context.Context, sn *database.Subscr
 		return fmt.Errorf("mark active: %w", err)
 	}
 
-	logger.Debug("subscription created and marked active",
-		zap.Uint("subscription_id", sub.ID),
-		zap.Uint("node_id", sn.NodeID))
+	if !alreadyExists {
+		logger.Debug("subscription created and marked active",
+			zap.Uint("subscription_id", sub.ID),
+			zap.Uint("node_id", sn.NodeID))
+	}
 
 	return nil
+}
+
+// reconcilePanelProvision проверяет состояние клиента на панели после сбоя
+// UpdateSubscription. Add мог применить provision целиком (свежее создание),
+// а у v3.13 add возвращает success у уже привязанного клиента, ничего не
+// переписав. Если клиент уже несёт именно тот конфиг, который должен был
+// записать update, привязка активируется без повтора отказавшей операции:
+// восстановление согласовано с уже выполненной записью на панели.
+// Нода без читаемой панели (proxman/fetch — update no-op и не падает)
+// возвращает false без ошибки. ErrClientNotFound означает, что клиента нет —
+// активировать нельзя.
+func (s *SyncService) reconcilePanelProvision(ctx context.Context, nodeID uint, provision vpn.SubscriptionProvision) (bool, error) {
+	reader, ok := s.nodeClients().Reader(nodeID)
+	if !ok {
+		return false, nil
+	}
+
+	record, err := reader.GetClientByEmail(ctx, provision.Username)
+	if err != nil {
+		return false, err
+	}
+
+	if !clientConfigMatchesProvision(record.Client, provision) {
+		return false, nil
+	}
+
+	for _, node := range s.runtimeNodes() {
+		if node.ID != nodeID {
+			continue
+		}
+
+		expected := node.ResolveInboundIDs()
+		if len(expected) > 0 && !inboundSetEquals(expected, record.InboundIDs) {
+			return false, nil
+		}
+		break
+	}
+
+	return true, nil
+}
+
+// clientConfigMatchesProvision проверяет, что клиент на панели уже несёт тот
+// конфиг, который SyncService собирался записать update'ом. Сверка применяет
+// те же нормализации, что и update: пустой trafficReset считается "never"
+// (панель нормализует пустое значение), прошедший expiry при resetDays > 0
+// совпадением не считается (doUpdateClient перенёс бы его на следующий цикл).
+// comment на сверку не влияет: add/update пишут его поверх, и он не участвует
+// в провизии.
+func clientConfigMatchesProvision(c xui.ClientConfig, p vpn.SubscriptionProvision) bool {
+	if c.Email != p.Username || c.SubID != p.SubID {
+		return false
+	}
+	clientID := c.UUID
+	if clientID == "" {
+		// Older responses can carry the client UUID in the string id field.
+		clientID = c.ID
+	}
+	if p.ClientID != "" && clientID != p.ClientID {
+		return false
+	}
+	if c.TotalGB != p.TrafficBytes || !c.Enable {
+		return false
+	}
+	if c.ExpiresAt != provisionExpiryMillis(p.ExpiryTime) {
+		return false
+	}
+	if p.ResetDays > 0 && !p.ExpiryTime.IsZero() && p.ExpiryTime.Before(time.Now().UTC()) {
+		return false
+	}
+	if c.Reset != p.ResetDays || c.ResetDay != p.ResetDay || c.ResetMax != p.ResetMax {
+		return false
+	}
+
+	expected := p.TrafficReset
+	if expected == "" {
+		expected = "never"
+	}
+	actual := c.TrafficReset
+	if actual == "" {
+		actual = "never"
+	}
+	if actual != expected {
+		return false
+	}
+	if expected != "never" && c.TrafficResetDay != p.TrafficResetDay {
+		return false
+	}
+	if p.TgID != 0 && c.TgID != p.TgID {
+		return false
+	}
+
+	return true
+}
+
+// provisionExpiryMillis воспроизводит конвертацию expiry в миллисекунды,
+// которую панель видит в payload add/update (getExpiresAtMillis в internal/xui).
+func provisionExpiryMillis(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+
+	return t.UnixMilli()
+}
+
+// inboundSetEquals сравнивает членство клиента в инбаундах с целевым набором
+// ноды (ResolveInboundIDs) как множества: порядок внутри набора не значим.
+func inboundSetEquals(expected []int, actual []int) bool {
+	if len(expected) != len(actual) {
+		return false
+	}
+	if len(expected) == 0 {
+		return true
+	}
+
+	actualSet := make(map[int]struct{}, len(actual))
+	for _, id := range actual {
+		actualSet[id] = struct{}{}
+	}
+	for _, id := range expected {
+		if _, ok := actualSet[id]; !ok {
+			return false
+		}
+	}
+
+	return true
 }
 
 // processPendingRemove deletes a VPN subscription from the target node.
@@ -886,6 +1035,23 @@ func (s *SyncService) dropBindingForInactiveNode(ctx context.Context, sn *databa
 	return nil
 }
 
+// isRetryableSyncError reports whether a sync operation failure should climb
+// the retry ladder instead of parking. Network-level errors (utils.IsRetryable),
+// transient node unavailability (errNodeUnavailable), a partially-applied
+// inbound fan-out (xui.ErrIncompleteFanout) and SQLite write-lock contention
+// all clear on their own or on a later attempt; anything the panel answered
+// with stays terminal.
+func isRetryableSyncError(err error) bool {
+	// Lock contention is only retried when the request never reached a
+	// decision point: a non-200 front response may quote "database is locked"
+	// in its body, and a refused request stays refused on retry.
+	// ErrIncompleteFanout = клиент записан не на все инбаунды: повтор приводит
+	// его к полному членству, парковка оставила бы подписку полурабочей.
+	return utils.IsRetryable(err) || errors.Is(err, errNodeUnavailable) ||
+		errors.Is(err, xui.ErrIncompleteFanout) ||
+		(!errors.Is(err, utils.ErrNon200Response) && isTransientDBError(err))
+}
+
 // handleSyncError updates retry metadata for a failed sync operation.
 //
 // Policy:
@@ -906,6 +1072,10 @@ func (s *SyncService) dropBindingForInactiveNode(ctx context.Context, sn *databa
 // (UpdateSubscriptionNodeStatus, UpsertSubscriptionNode,
 // MarkActiveNodesPendingUpdate) resets retry metadata and releases the node.
 func (s *SyncService) handleSyncError(ctx context.Context, sn *database.SubscriptionNode, err error) {
+	s.handleClassifiedSyncError(ctx, sn, err, isRetryableSyncError(err))
+}
+
+func (s *SyncService) handleClassifiedSyncError(ctx context.Context, sn *database.SubscriptionNode, err error, retryable bool) {
 	if utils.IsCtxErr(err) {
 		logger.Debug("sync aborted by context, retry metadata untouched",
 			zap.Uint("subscription_id", sn.SubscriptionID),
@@ -916,14 +1086,6 @@ func (s *SyncService) handleSyncError(ctx context.Context, sn *database.Subscrip
 	}
 
 	errMsg := err.Error()
-	// Lock contention is only retried when the request never reached a
-	// decision point: a non-200 front response may quote "database is locked"
-	// in its body, and a refused request stays refused on retry.
-	// ErrIncompleteFanout = клиент записан не на все инбаунды: повтор приводит
-	// его к полному членству, парковка оставила бы подписку полурабочей.
-	retryable := utils.IsRetryable(err) || errors.Is(err, errNodeUnavailable) ||
-		errors.Is(err, xui.ErrIncompleteFanout) ||
-		(!errors.Is(err, utils.ErrNon200Response) && isTransientDBError(err))
 
 	if !retryable || sn.RetryCount >= maxSyncRetries {
 		switch {
@@ -1017,6 +1179,14 @@ func clearRetry(sn *database.SubscriptionNode) {
 // reached 1373 — ~57 days of hourly retries against a permanently refusing
 // panel), so the cap is deliberate.
 const maxSyncRetries = 10
+
+// resetTrafficBudget ограничивает best-effort сброс трафика при смене тарифа.
+// Платёжные пути дают синку бюджет paymentSyncTimeout (20s): сброс не должен
+// исчерпать его целиком, иначе запись статуса active (authoritative) упадёт
+// с истёкшим контекстом и привязка застрянет в pending_add до следующего
+// прохода. 10s ≈ один полный запрос панели (XUIRequestTimeout), оставляет
+// родителю запас на mark active. Отмена родителя (shutdown) сохраняется.
+const resetTrafficBudget = 10 * time.Second
 
 // parkedRetryAt parks a node beyond every planning horizon once its retries
 // are exhausted or its error is not retryable: GetPendingSync selects records
@@ -1200,6 +1370,13 @@ var syncStatusGauges = []database.SyncStatus{
 // парковка ставится сразу; но после восстановления панели или ротации токена
 // повод повторять уже есть. Без этого запаркованные подписки оставались без
 // провизии до смены плана или оплаты, то есть навсегда.
+//
+// Освобождаются только биндинги, запаркованные после исчерпания лестницы
+// ретраебельных ошибок (retry_count == maxSyncRetries). Терминальный отказ
+// панели (retry_count < maxSyncRetries, см. handleSyncError) Ping не
+// воскрешает: доступность ноды сама по себе не подтверждает, что повтор update
+// исправит отказ, а повторный ретрай детерминированного отказа лишь зациклил
+// бы парковку.
 func (s *SyncService) releaseRecoveredNodes(ctx context.Context) {
 	parkedAfter := time.Now().UTC().Add(parkedRetryThreshold)
 
@@ -1233,7 +1410,7 @@ func (s *SyncService) releaseRecoveredNodes(ctx context.Context) {
 			continue
 		}
 
-		released, relErr := s.db.ReleaseParkedNodesOnNode(ctx, nodeID, parkedAfter)
+		released, relErr := s.db.ReleaseParkedNodesOnNode(ctx, nodeID, parkedAfter, maxSyncRetries)
 		if relErr != nil {
 			logger.Warn("sync: failed to release parked bindings",
 				zap.Uint("node_id", nodeID),
@@ -1515,9 +1692,9 @@ func (s *SyncService) ResetSubscriptionTraffic(ctx context.Context, subscription
 			continue
 		}
 
-		// profileDefault: сброс счётчика не должен зависеть от чтения профиля с
-		// панели — важен только идентификатор клиента.
-		provision, provErr := s.buildNodeProvision(ctx, sub, sn.NodeID, profileDefault)
+		// Сброс счётчика не должен зависеть от чтения профиля с панели —
+		// важен только идентификатор клиента.
+		provision, provErr := s.buildNodeProvision(ctx, sub)
 		if provErr != nil {
 			errs = append(errs, fmt.Errorf("node %d: %w", sn.NodeID, provErr))
 			result.Failed++

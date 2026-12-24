@@ -2,16 +2,16 @@
   "schema_version": 1,
   "diagram_type": "sequence",
   "meta": {
-    "title": "Админская рассылка (/broadcast)",
+    "title": "Админская рассылка (админ-панель)",
     "output": "doc/diagrams/broadcast.html",
     "viewBox": [
       980,
-      624
+      820
     ],
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/kereal/rs8kvn_bot.git",
-      "revision": "300b5646189ef287ff268095da4183ff17858bbe"
+      "revision": "65db09ec3a70860991f59a3fee8976acdbfd3c6a"
     },
     "views": [
       {
@@ -19,10 +19,10 @@
         "label": "Создание",
         "focus": [
           "admin",
-          "bot",
+          "panel",
           "db"
         ],
-        "note": "Пошаговый wizard; подтверждение сохраняет только карточку кампании (audience snapshot — потом, в воркере)."
+        "note": "Форма админ-панели: preview аудитории и POST /admin/api/broadcasts; сохраняется карточка кампании (audience snapshot — в воркере)."
       },
       {
         "id": "delivery",
@@ -39,10 +39,10 @@
         "label": "Управление",
         "focus": [
           "admin",
-          "bot",
+          "panel",
           "subs"
         ],
-        "note": "Отмена активной кампании, повтор failed и деактивация заблокировавших."
+        "note": "Отмена активной кампании, повтор failed и деактивация заблокировавших — через HTTP API админ-панели."
       }
     ]
   },
@@ -51,31 +51,37 @@
       "id": "admin",
       "type": "external",
       "label": "Админ",
-      "sublabel": "Telegram",
+      "sublabel": "браузер / панель",
       "sources": [
         {
-          "path": "internal/bot/handler.go",
-          "label": "ручная команда"
+          "path": "admin/src/views/Broadcasts.svelte",
+          "label": "форма и список рассылок"
         }
       ]
     },
     {
-      "id": "bot",
+      "id": "panel",
       "type": "backend",
-      "label": "Bot Handler",
-      "sublabel": "wizard + callbacks",
+      "label": "Admin API",
+      "sublabel": "admin/broadcasts.go",
       "sources": [
         {
-          "path": "internal/bot/broadcast_flow.go",
-          "line": 71,
-          "end_line": 96,
-          "label": "/broadcast и wizard"
+          "path": "admin/broadcasts.go",
+          "line": 224,
+          "end_line": 301,
+          "label": "preview + create"
         },
         {
-          "path": "internal/bot/broadcast_callbacks.go",
-          "line": 11,
-          "end_line": 21,
-          "label": "callback id"
+          "path": "admin/broadcasts.go",
+          "line": 395,
+          "end_line": 465,
+          "label": "cancel + retry"
+        },
+        {
+          "path": "admin/broadcasts.go",
+          "line": 495,
+          "end_line": 545,
+          "label": "deactivate-blocked"
         }
       ]
     },
@@ -87,14 +93,14 @@
       "sources": [
         {
           "path": "internal/bot/broadcast_worker.go",
-          "line": 41,
-          "end_line": 133,
+          "line": 50,
+          "end_line": 174,
           "label": "worker loop + claim"
         },
         {
           "path": "internal/bot/broadcast_constants.go",
-          "line": 57,
-          "end_line": 62,
+          "line": 31,
+          "end_line": 38,
           "label": "интервалы"
         }
       ]
@@ -107,14 +113,14 @@
       "sources": [
         {
           "path": "internal/database/models.go",
-          "line": 252,
-          "end_line": 259,
+          "line": 283,
+          "end_line": 291,
           "label": "статусы"
         },
         {
           "path": "internal/database/broadcast_recipients.go",
-          "line": 163,
-          "end_line": 237,
+          "line": 172,
+          "end_line": 228,
           "label": "snapshot + claim"
         }
       ]
@@ -158,31 +164,36 @@
       "from": 246,
       "to": 470,
       "label": "Доставка и восстановление"
+    },
+    {
+      "from": 540,
+      "to": 690,
+      "label": "Управление"
     }
   ],
   "messages": [
     {
-      "id": "open",
+      "id": "preview",
       "from": "admin",
-      "to": "bot",
+      "to": "panel",
       "y": 172,
-      "label": "/broadcast → имя → текст → фильтры → preview",
-      "variant": "emphasis"
+      "label": "POST /broadcasts/preview: аудитория",
+      "variant": "default"
     },
     {
-      "id": "confirm",
+      "id": "create",
       "from": "admin",
-      "to": "bot",
+      "to": "panel",
       "y": 200,
-      "label": "подтверждение или расписание (MSK)",
+      "label": "POST /api/broadcasts: расписание + фильтр",
       "variant": "emphasis"
     },
     {
       "id": "create-row",
-      "from": "bot",
+      "from": "panel",
       "to": "db",
       "y": 228,
-      "label": "CreateBroadcast: status=scheduled + planned_at",
+      "label": "CreateBroadcast: scheduled + planned_at",
       "variant": "emphasis"
     },
     {
@@ -260,23 +271,63 @@
     {
       "id": "report",
       "from": "worker",
-      "to": "bot",
+      "to": "tg",
       "y": 508,
-      "label": "отчёт админу (счётчики)",
+      "label": "отчёт админу в Telegram (счётчики)",
       "variant": "return"
+    },
+    {
+      "id": "cancel",
+      "from": "admin",
+      "to": "panel",
+      "y": 556,
+      "label": "POST /{id}/cancel",
+      "variant": "default"
+    },
+    {
+      "id": "cancel-db",
+      "from": "panel",
+      "to": "db",
+      "y": 584,
+      "label": "CancelBroadcast + audit",
+      "variant": "dashed"
+    },
+    {
+      "id": "retry",
+      "from": "admin",
+      "to": "panel",
+      "y": 612,
+      "label": "POST /{id}/retry",
+      "variant": "dashed"
+    },
+    {
+      "id": "deactivate",
+      "from": "admin",
+      "to": "panel",
+      "y": 640,
+      "label": "POST /{id}/deactivate-blocked",
+      "variant": "default"
+    },
+    {
+      "id": "deactivate-subs",
+      "from": "panel",
+      "to": "subs",
+      "y": 668,
+      "label": "DeactivateBlockedBroadcastRecipients",
+      "variant": "security"
     }
   ],
   "activations": [
     {
       "participant": "admin",
       "from": 172,
-      "to": 210,
+      "to": 680,
       "type": "external"
     },
     {
-      "participant": "bot",
+      "participant": "panel",
       "from": 172,
-      "to": 238,
+      "to": 680,
       "type": "backend"
     },
     {
@@ -288,14 +339,20 @@
     {
       "participant": "db",
       "from": 224,
-      "to": 486,
+      "to": 680,
       "type": "database"
     },
     {
       "participant": "tg",
       "from": 364,
-      "to": 400,
+      "to": 516,
       "type": "external"
+    },
+    {
+      "participant": "subs",
+      "from": 652,
+      "to": 680,
+      "type": "backend"
     }
   ],
   "cards": [
@@ -303,7 +360,7 @@
       "dot": "cyan",
       "title": "Статусы кампании",
       "items": [
-        "scheduled — создана, отправка не начиналась (будущий planned_at остаётся scheduled)",
+        "scheduled — создана через панель, отправка не начиналась (будущий planned_at остаётся scheduled)",
         "running — claim + отправка; незавершённый проход тоже остаётся running",
         "completed / failed / canceled — терминальные; failed только при ошибке БД или разборе фильтра",
         "canceled — администратор или терминальная гонка; отчёт содержит только обработанных получателей"
@@ -331,9 +388,10 @@
       "dot": "amber",
       "title": "Управление после финала",
       "items": [
-        "Повтор ошибок: failed/sending → pending, кампания reopen в running",
+        "Создание, расписание, отмена, retry и деактивация — HTTP API админ-панели (admin/broadcasts.go)",
+        "Повтор ошибок: ResetBroadcastRetry → failed/scheduled, кампания reopen в scheduled",
         "Отключить заблокировавших: blocked + unreachable → revoked через deprovision",
-        "Кнопки появляются только по фактическому статусу и счётчикам"
+        "Кнопки панели появляются только по фактическому статусу и счётчикам"
       ]
     }
   ]

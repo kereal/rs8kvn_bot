@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "receiptId": "df693e1b-2bc9-4860-bdbd-0e1cab479640",
+  "receiptId": "c3eeb42a-1aa0-449c-8a0f-79d716dd4ee3",
   "status": "current",
   "command": "deliver",
   "type": "workflow",
   "input": "/home/kereal/rs8kvn_bot/doc/diagrams/marketing-funnel.workflow.json",
   "output": "/home/kereal/rs8kvn_bot/doc/diagrams/marketing-funnel.html",
   "specification": {
-    "sha256": "eb663865bef55c61914a513bd6f0dd6081429e0aae4cb4049f8b0cb479e5013d",
-    "bytes": 14008
+    "sha256": "8a55f72cfc8909d3821a01d411ee05b2e9b637d221e13c2a2887e875ffd0faf3",
+    "bytes": 14242
   },
   "artifact": {
-    "sha256": "1b1480e9f9b37b439730c7f9d78d9da5326cfd058fe6c9b49cf2fd4711dcaf62",
-    "bytes": 964932
+    "sha256": "e81e2c6de4231a28cb5454627386e3f5b217d4b7adbe284cca814897e9d4b02e",
+    "bytes": 965255
   }
 }

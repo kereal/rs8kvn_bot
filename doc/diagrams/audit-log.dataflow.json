@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/kereal/rs8kvn_bot.git",
-      "revision": "300b5646189ef287ff268095da4183ff17858bbe"
+      "revision": "65db09ec3a70860991f59a3fee8976acdbfd3c6a"
     },
     "views": [
       {
@@ -20,9 +20,10 @@
           "providers",
           "subs_svc",
           "order_svc",
-          "bcast_worker"
+          "bcast_worker",
+          "admin_panel"
         ],
-        "note": "Актеры и сервисы-писатели: user/admin/worker/payment_provider/system."
+        "note": "Актеры и сервисы-писатели: user/admin(bot)/admin-panel/worker/payment_provider/system."
       },
       {
         "id": "atomic",
@@ -75,8 +76,8 @@
       "sources": [
         {
           "path": "internal/database/audit_log.go",
-          "line": 30,
-          "end_line": 36
+          "line": 31,
+          "end_line": 40
         }
       ]
     },
@@ -110,8 +111,8 @@
       "sources": [
         {
           "path": "internal/database/audit_log.go",
-          "line": 30,
-          "end_line": 36
+          "line": 31,
+          "end_line": 40
         },
         {
           "path": "internal/service/order_platega.go",
@@ -131,7 +132,7 @@
         {
           "path": "internal/database/audit_log_repo.go",
           "line": 51,
-          "end_line": 55
+          "end_line": 65
         }
       ]
     },
@@ -145,8 +146,8 @@
       "sources": [
         {
           "path": "internal/service/subscription.go",
-          "line": 49,
-          "end_line": 62
+          "line": 54,
+          "end_line": 65
         }
       ]
     },
@@ -180,13 +181,18 @@
       "sources": [
         {
           "path": "internal/bot/broadcast_worker.go",
-          "line": 132,
-          "end_line": 132
+          "line": 148,
+          "end_line": 171
         },
         {
           "path": "internal/bot/broadcast_worker.go",
-          "line": 440,
-          "end_line": 447
+          "line": 433,
+          "end_line": 433
+        },
+        {
+          "path": "internal/bot/broadcast_worker.go",
+          "line": 471,
+          "end_line": 476
         }
       ]
     },
@@ -221,8 +227,8 @@
         },
         {
           "path": "internal/database/orders.go",
-          "line": 502,
-          "end_line": 515
+          "line": 536,
+          "end_line": 549
         }
       ]
     },
@@ -237,8 +243,8 @@
       "sources": [
         {
           "path": "internal/database/audit_log.go",
-          "line": 84,
-          "end_line": 106
+          "line": 126,
+          "end_line": 141
         },
         {
           "path": "internal/database/migrations/039_create_audit_log.up.sql",
@@ -262,8 +268,8 @@
         },
         {
           "path": "cmd/bot/main.go",
-          "line": 518,
-          "end_line": 521
+          "line": 685,
+          "end_line": 688
         }
       ]
     },
@@ -278,7 +284,7 @@
         {
           "path": "internal/database/audit_log_repo.go",
           "line": 67,
-          "end_line": 83
+          "end_line": 115
         },
         {
           "path": "internal/service/order_stars.go",
@@ -298,7 +304,32 @@
         {
           "path": "internal/database/audit_log_repo.go",
           "line": 117,
-          "end_line": 174
+          "end_line": 170
+        }
+      ]
+    },
+    {
+      "id": "admin_panel",
+      "type": "frontend",
+      "label": "Админ-панель",
+      "sublabel": "actor_type=admin · actor_id=0",
+      "stage": 0,
+      "row": 4,
+      "sources": [
+        {
+          "path": "admin/subscriptions.go",
+          "line": 349,
+          "end_line": 350
+        },
+        {
+          "path": "admin/broadcasts.go",
+          "line": 810,
+          "end_line": 819
+        },
+        {
+          "path": "internal/database/audit_log.go",
+          "line": 991,
+          "end_line": 995
         }
       ]
     }
@@ -415,6 +446,30 @@
       "label": "SELECT (не подключено в runtime)",
       "classification": "опциональная возможность",
       "variant": "dashed"
+    },
+    {
+      "id": "admin-panel-subs",
+      "from": "admin_panel",
+      "to": "subs_svc",
+      "label": "revoke / plan / traffic / delete",
+      "classification": "actor_type=admin, actor_id=0",
+      "variant": "default"
+    },
+    {
+      "id": "admin-panel-db",
+      "from": "admin_panel",
+      "to": "db_be",
+      "label": "CRUD планов/продуктов/нод/инвайтов",
+      "classification": "insertAuditLogBestEffort",
+      "variant": "default"
+    },
+    {
+      "id": "admin-panel-bcast",
+      "from": "admin_panel",
+      "to": "audit_store",
+      "label": "broadcast CRUD",
+      "classification": "logBroadcastAudit → INSERT",
+      "variant": "default"
     }
   ],
   "cards": [
@@ -423,8 +478,9 @@
       "title": "Best-effort по умолчанию",
       "items": [
         "logAudit сервисов и insertAuditLogBestEffort воркеров пишут журнал не влияя на бизнес-операцию: ошибка — Warn в лог.",
-        "Контракт зафиксирован в AuditLogger (internal/database/audit_log.go:112-114).",
-        "Типы сущностей и событий — открытые реестры констант Go, без CHECK и миграций."
+        "Контракт зафиксирован в AuditLogger (internal/database/audit_log.go:146-152).",
+        "Типы сущностей и событий — открытые реестры констант Go, без CHECK и миграций.",
+        "Действия админ-панели пишутся с actor_type=admin, actor_id=0: WithAuditAdmin в сервисах и Audit*-конструкторы в админ-репозиториях."
       ]
     },
     {
@@ -432,7 +488,7 @@
       "title": "Атомарность платёжных транзакций",
       "items": [
         "В ConfirmOrderPaidCAS событие payment_confirmed пишется InsertAuditLogInTx в той же транзакции, что и продление подписки.",
-        "Откат транзакции откатывает и событие — журнал отражает только зафиксированные факты (internal/database/orders.go:502-508).",
+        "Откат транзакции откатывает и событие — журнал отражает только зафиксированные факты (internal/database/orders.go:536-542).",
         "Тот же приём в отмене и chargeback-таймлайне заказа."
       ]
     },

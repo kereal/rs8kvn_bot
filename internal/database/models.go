@@ -393,7 +393,13 @@ type SubscriptionNode struct {
 	RetryCount     int        `gorm:"not null;default:0;column:retry_count"`
 	RetryAt        *time.Time `gorm:"column:retry_at"`
 	LastError      *string    `gorm:"type:text;column:last_error"`
-	UpdatedAt      time.Time  `gorm:"not null;autoUpdateTime;column:updated_at"`
+	// TrafficResetDone отмечает, что одноразовый сброс счётчика трафика этого
+	// цикла провижининга уже выполнен. Переходы в pending_add/pending_update
+	// обнуляют его (см. UpdateSubscriptionNodeStatus, MarkActiveNodesPendingUpdate),
+	// так что смена тарифа снова требует сброс, а ретрай после упавшей записи
+	// active не стирает накопленный с момента сброса трафик.
+	TrafficResetDone bool      `gorm:"not null;default:false;column:traffic_reset_done"`
+	UpdatedAt        time.Time `gorm:"not null;autoUpdateTime;column:updated_at"`
 }
 
 // TrialRequest tracks trial requests for rate limiting.

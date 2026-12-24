@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/kereal/rs8kvn_bot.git",
-      "revision": "300b5646189ef287ff268095da4183ff17858bbe"
+      "revision": "65db09ec3a70860991f59a3fee8976acdbfd3c6a"
     }
   },
   "mainPath": [
@@ -26,13 +26,13 @@
       "sources": [
         {
           "path": "internal/service/subscription.go",
-          "line": 189,
-          "end_line": 191
+          "line": 217,
+          "end_line": 220
         },
         {
           "path": "internal/service/subscription.go",
-          "line": 1182,
-          "end_line": 1190
+          "line": 1310,
+          "end_line": 1318
         }
       ]
     },
@@ -44,8 +44,8 @@
       "sources": [
         {
           "path": "internal/database/orders.go",
-          "line": 473,
-          "end_line": 505
+          "line": 501,
+          "end_line": 542
         }
       ]
     },
@@ -71,13 +71,13 @@
       "sources": [
         {
           "path": "internal/service/subscription.go",
-          "line": 1317,
-          "end_line": 1364
+          "line": 350,
+          "end_line": 420
         },
         {
           "path": "internal/database/subscriptions.go",
-          "line": 382,
-          "end_line": 431
+          "line": 501,
+          "end_line": 550
         }
       ]
     },
@@ -89,8 +89,8 @@
       "sources": [
         {
           "path": "internal/service/subscription.go",
-          "line": 703,
-          "end_line": 730
+          "line": 828,
+          "end_line": 857
         }
       ]
     },
@@ -102,8 +102,8 @@
       "sources": [
         {
           "path": "internal/service/subscription.go",
-          "line": 397,
-          "end_line": 461
+          "line": 431,
+          "end_line": 468
         }
       ]
     },
@@ -115,8 +115,8 @@
       "sources": [
         {
           "path": "internal/service/subscription.go",
-          "line": 469,
-          "end_line": 529
+          "line": 580,
+          "end_line": 660
         }
       ]
     }
